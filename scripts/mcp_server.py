@@ -89,14 +89,33 @@ def open_token_heatmap() -> types.CallToolResult:
 @mcp.tool(
     name="get_heatmap_data",
     title="获取热力图最新统计数据",
-    description="供前端刷新热力图与里程碑统计。",
+    description="供前端刷新热力图与时间窗筛选统计。",
     meta=APP_ONLY_META,
 )
-def get_heatmap_data() -> types.CallToolResult:
-    data = heatmap_stats.collect_heatmap_data(DATA_DIR)
+def get_heatmap_data(window_days: int = 0) -> types.CallToolResult:
+    data = heatmap_stats.collect_heatmap_data(DATA_DIR, window_days=window_days)
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=_fmt_summary(data))],
         structuredContent=data,
+    )
+
+
+@mcp.tool(
+    name="get_session_detail",
+    title="按需加载单场对话完整解剖数据",
+    description="供前端 Command-K 或榜单按需查询任意历史对话详细构成。",
+    meta=APP_ONLY_META,
+)
+def get_session_detail(conv_id: str) -> types.CallToolResult:
+    detail = heatmap_stats.get_single_session_detail(DATA_DIR, conv_id=conv_id)
+    if not detail:
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text="未找到对应对话明细")],
+            isError=True,
+        )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"已加载：{detail.get('title', conv_id)}")],
+        structuredContent=detail,
     )
 
 

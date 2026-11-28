@@ -105,6 +105,23 @@ def _parse_workspace_name(raw_ws: str) -> str:
 
 
 def _load_conv_meta():
+    sig_parts = []
+    for root in APP_DATA_ROOTS:
+        db = os.path.join(root, "conversation_summaries.db")
+        annot_dir = os.path.join(root, "annotations")
+        try:
+            db_mt = os.stat(db).st_mtime if os.path.exists(db) else 0.0
+        except OSError:
+            db_mt = 0.0
+        try:
+            an_mt = os.stat(annot_dir).st_mtime if os.path.isdir(annot_dir) else 0.0
+        except OSError:
+            an_mt = 0.0
+        sig_parts.append((db_mt, an_mt))
+    meta_sig = tuple(sig_parts)
+    if _MEM_CACHE.get("meta_sig") == meta_sig and _MEM_CACHE.get("meta_val") is not None:
+        return _MEM_CACHE["meta_val"]
+
     titles = {}
     children = set()
     workspaces = {}
@@ -155,7 +172,10 @@ def _load_conv_meta():
                         pass
             except OSError:
                 pass
-    return titles, children, workspaces, parent_map, max_nesting
+    meta_val = (titles, children, workspaces, parent_map, max_nesting)
+    _MEM_CACHE["meta_sig"] = meta_sig
+    _MEM_CACHE["meta_val"] = meta_val
+    return meta_val
 
 
 def _load_disk_cache(data_dir):
@@ -297,6 +317,7 @@ CONTAINER_SKIP_DIRS = {
     "users", "administrator", "documents", "desktop", "downloads", "outputs",
     "files-pasted-by-the-user-agent", "codex", "scratch", "plugins", "antigravity",
     "antigravity-ide", "antigravity-cli", ".gemini", ".system_generated", "config",
+    "appdata", "local", "temp", "c盘搬迁归档", "builtin", "obs", "cursor动画素材库",
 }
 
 
@@ -387,7 +408,7 @@ def _parse_line_dt(d, mtime_float):
     return datetime.fromtimestamp(mtime_float).astimezone()
 
 
-def _parse_transcript_for_heatmap(path: str):
+def _parse_transcript_for_heatmap(path: str, cutoff_day: str = ""):
     """Aggregate per-day, 7x24 punchcard, per-model, weekly evolution, tool/ext/MCP/shell/file/ctx & peak stats."""
     try:
         st = os.stat(path)
@@ -423,6 +444,44 @@ def _parse_transcript_for_heatmap(path: str):
     weekend_calls = 0
     media_events = 0
     epochs = []
+    run_durations = []
+    prompt_eff = {"short": [0, 0.0, 0], "detailed": [0, 0.0, 0]}  # [cnt, sum_min, sum_tools]
+    top_runs = []  # [mins, fresh, tools, prompt_snip, day_k]
+    multi_tool_steps = 0
+    max_parallel_tools = 0
+    _run_u_dt = None
+    _run_last_m_dt = None
+    _run_len = 0
+    _run_snip = ""
+    _run_fresh = 0
+    _run_tools = 0
+    _run_day = ""
+
+    def _flush_run():
+        nonlocal _run_u_dt, _run_last_m_dt, _run_fresh, _run_tools, _run_len, _run_snip, _run_day
+        if _run_u_dt and _run_last_m_dt and _run_last_m_dt > _run_u_dt:
+            mins = (_run_last_m_dt - _run_u_dt).total_seconds() / 60.0
+            if 0.05 <= mins <= 240.0:
+                mins_r = round(mins, 1)
+                run_durations.append(mins_r)
+                if _run_len > 0:
+                    if _run_len < 30:
+                        prompt_eff["short"][0] += 1
+                        prompt_eff["short"][1] += mins
+                        prompt_eff["short"][2] += _run_tools
+                    elif _run_len >= 100:
+                        prompt_eff["detailed"][0] += 1
+                        prompt_eff["detailed"][1] += mins
+                        prompt_eff["detailed"][2] += _run_tools
+                if _run_snip and (mins_r >= 1.0 or _run_fresh >= 50000):
+                    top_runs.append([mins_r, _run_fresh, _run_tools, _run_snip, _run_day])
+        _run_u_dt = None
+        _run_last_m_dt = None
+        _run_fresh = 0
+        _run_tools = 0
+        _run_len = 0
+        _run_snip = ""
+        _run_day = ""
 
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
@@ -444,6 +503,17 @@ def _parse_transcript_for_heatmap(path: str):
                 except Exception:
                     continue
 
+                if cutoff_day:
+                    if d.get("model"):
+                        last_model = d["model"]
+                    dt_cut = _parse_line_dt(d, st.st_mtime) if d.get("created_at") else None
+                    if dt_cut and dt_cut.strftime("%Y-%m-%d") < cutoff_day:
+                        if (d.get("source") == "USER_EXPLICIT" or d.get("type") == "USER_INPUT") and not first_prompt:
+                            txt0 = str(d.get("content") or "").strip()
+                            if txt0:
+                                first_prompt = _clean_user_prompt_snippet(txt0)
+                        continue
+
                 if d.get("type") == "CHECKPOINT":
                     checkpoints += 1
 
@@ -457,12 +527,20 @@ def _parse_transcript_for_heatmap(path: str):
                 if src == "USER_EXPLICIT" or typ == "USER_INPUT":
                     txt = str(d.get("content") or "").strip()
                     if txt:
+                        _flush_run()
                         user_prompts += 1
                         user_chars += len(txt)
-                        if not first_prompt:
-                            snip = _clean_user_prompt_snippet(txt)
-                            if snip:
-                                first_prompt = snip
+                        snip = _clean_user_prompt_snippet(txt)
+                        if not first_prompt and snip:
+                            first_prompt = snip
+                        u_dt = _parse_line_dt(d, st.st_mtime) if d.get("created_at") else None
+                        if u_dt:
+                            _run_u_dt = u_dt
+                            raw_body = re.sub(r"<ADDITIONAL_METADATA>.*?</ADDITIONAL_METADATA>", "", txt, flags=re.S)
+                            raw_body = re.sub(r"</?USER_REQUEST>", "", raw_body).strip()
+                            _run_len = len(raw_body)
+                            _run_snip = snip or raw_body[:36]
+                            _run_day = u_dt.strftime("%Y-%m-%d")
 
                 tcs = d.get("tool_calls") or []
                 th = d.get("thinking")
@@ -473,8 +551,19 @@ def _parse_transcript_for_heatmap(path: str):
                 need_dt = bool((isinstance(tcs, list) and tcs) or th or in_t or ca_t or ou_t)
                 dt = _parse_line_dt(d, st.st_mtime) if need_dt else None
                 day_k = dt.strftime("%Y-%m-%d") if dt else ""
+                if src == "MODEL" and dt and _run_u_dt:
+                    _run_last_m_dt = dt
+                    if in_t or ou_t:
+                        _run_fresh += in_t + ou_t
 
                 if isinstance(tcs, list) and tcs:
+                    tc_in_line = len([tc for tc in tcs if isinstance(tc, dict) and (tc.get("name") or (tc.get("tool") or {}).get("name"))])
+                    if tc_in_line > 1:
+                        multi_tool_steps += 1
+                    if tc_in_line > max_parallel_tools:
+                        max_parallel_tools = tc_in_line
+                    if _run_u_dt:
+                        _run_tools += tc_in_line
                     tc_in_line = 0
                     for tc in tcs:
                         if isinstance(tc, dict):
@@ -585,6 +674,7 @@ def _parse_transcript_for_heatmap(path: str):
                 wm[model] = wm.get(model, 0) + in_t + ou_t
     except Exception:
         return None
+    _flush_run()
 
     longest_flow_sec = 0
     total_flow_sec = 0
@@ -603,7 +693,7 @@ def _parse_transcript_for_heatmap(path: str):
 
     day_keys = sorted(daily.keys())
     return {
-        "v6": 5,
+        "v6": 6,
         "mtime": st.st_mtime,
         "size": st.st_size,
         "daily": daily,
@@ -611,6 +701,11 @@ def _parse_transcript_for_heatmap(path: str):
         "first_day": day_keys[0] if day_keys else "",
         "last_day": day_keys[-1] if day_keys else "",
         "first_prompt": first_prompt,
+        "run_durations": run_durations,
+        "prompt_eff": prompt_eff,
+        "top_runs": sorted(top_runs, key=lambda r: -r[0])[:8],
+        "multi_tool_steps": multi_tool_steps,
+        "max_parallel_tools": max_parallel_tools,
         "hourly": hourly,
         "hourly_fresh": hourly_fresh,
         "punchcard": punchcard,
@@ -959,8 +1054,172 @@ EXT_LANG_MAP = {
 }
 
 
-def collect_heatmap_data(data_dir=None):
+def _resolve_conv_workspace(ws_name: str, parsed: dict) -> str:
+    """Resolve effective project name using dominant touched codebase ops to prevent stray-read lock-in."""
+    p_cnts = {}
+    for _frw in (parsed.get("file_rw") or {}).values():
+        _pdir = _frw[4] if len(_frw) > 4 else ""
+        if (
+            _pdir
+            and _pdir.lower() not in GENERIC_DIRS
+            and _pdir.lower() not in CONTAINER_SKIP_DIRS
+            and not _pdir.startswith("new-chat-")
+            and ":" not in _pdir
+        ):
+            p_cnts[_pdir] = p_cnts.get(_pdir, 0) + int(_frw[0]) + int(_frw[1])
+    dom_proj, dom_ops = max(p_cnts.items(), key=lambda kv: kv[1]) if p_cnts else ("", 0)
+    ws_touched_ops = p_cnts.get(ws_name, 0) if ws_name else 0
+    if ws_name and ws_name.lower() not in CONTAINER_SKIP_DIRS and ws_name.lower() not in GENERIC_DIRS:
+        if dom_proj and dom_proj != ws_name and dom_ops >= max(15, ws_touched_ops * 5):
+            return dom_proj
+        if ws_name == "防守底层逻辑" and ws_touched_ops < 10 and dom_ops >= 3:
+            return dom_proj
+        if ws_name == "防守底层逻辑" and ws_touched_ops == 0:
+            return "通用探索与日常任务"
+        return ws_name
+    if dom_proj:
+        return dom_proj
+    return "通用探索与临时会话"
+
+
+def _resolve_conv_title(cid: str, parsed: dict, is_child: bool, titles: dict) -> str:
+    raw_db_title = (titles.get(cid) or "").strip()
+    is_generic_title = (not raw_db_title) or raw_db_title.lower() in ("新的对话", "new conversation", "untitled")
+    fp_snip = (parsed.get("first_prompt") or "").strip()
+    if is_generic_title and fp_snip:
+        return fp_snip
+    if raw_db_title:
+        return raw_db_title
+    return f"子代理 {cid[:6]}" if is_child else f"对话 {cid[:8]}"
+
+
+def _build_conv_detail_payload(
+    cid: str,
+    parsed: dict,
+    conv_title: str,
+    ws_key: str,
+    parent_children_cnt: int,
+    conv_in: int,
+    conv_ca: int,
+    conv_out: int,
+    conv_fresh: int,
+    conv_wo_usd: float,
+    conv_act_usd: float,
+    conv_model_fresh: dict,
+    conv_model_calls: dict,
+    conv_model_names: dict,
+):
+    c_calls = int(parsed.get("conv_calls") or 0)
+    c_ckpts = int(parsed.get("checkpoints") or 0)
+    c_errs = int(parsed.get("error_events") or 0)
+    c_tools = parsed.get("tools") or {}
+    c_exts = parsed.get("file_exts") or {}
+    c_max_ctx = int(parsed.get("max_ctx") or 0)
+    c_flow_min = round(int(parsed.get("total_flow_sec") or 0) / 60)
+    c_saved_usd = round(max(0.0, conv_wo_usd - conv_act_usd), 2)
+    c_est_usd = round(conv_act_usd, 2)
+    top_cm = max(conv_model_fresh.items(), key=lambda kv: kv[1])[0] if conv_model_fresh else "orchestrator-neon"
+    arch_k = _classify_conv_archetype(conv_title, c_tools, c_exts, c_errs, c_calls, parent_children_cnt)
+    arch_lbl, arch_col, _ = ARCHETYPE_DEFS[arch_k]
+    c_prompt_t = conv_in + conv_ca
+    c_tot_all = conv_in + conv_ca + conv_out
+
+    row = {
+        "id": cid,
+        "title": conv_title,
+        "workspace": ws_key,
+        "calls": c_calls,
+        "fresh": conv_fresh,
+        "output": conv_out,
+        "topModel": top_cm,
+        "maxCtx": c_max_ctx,
+        "checkpoints": c_ckpts,
+        "archetype": arch_k,
+        "archetypeLabel": arch_lbl,
+        "archetypeColor": arch_col,
+        "estUsd": c_est_usd,
+        "savedUsd": c_saved_usd,
+        "flowMin": c_flow_min,
+    }
+    detail = {
+        "id": cid,
+        "title": conv_title,
+        "workspace": ws_key,
+        "firstDate": parsed.get("first_day") or "",
+        "lastDate": parsed.get("last_day") or "",
+        "calls": c_calls,
+        "input": conv_in,
+        "cache": conv_ca,
+        "output": conv_out,
+        "fresh": conv_fresh,
+        "total": c_tot_all,
+        "cacheHitRate": round((conv_ca / c_prompt_t) * 100, 1) if c_prompt_t > 0 else 0.0,
+        "maxCtx": c_max_ctx,
+        "checkpoints": c_ckpts,
+        "flowMin": c_flow_min,
+        "userPrompts": int(parsed.get("user_prompts") or 0),
+        "toolsTotal": sum(int(v) for v in c_tools.values()),
+        "errorEvents": c_errs,
+        "filesCount": len(parsed.get("unique_files") or []),
+        "archetype": arch_k,
+        "archetypeLabel": arch_lbl,
+        "archetypeColor": arch_col,
+        "topModel": top_cm,
+        "estUsd": c_est_usd,
+        "savedUsd": c_saved_usd,
+        "models": [
+            {
+                "model": mid,
+                "displayName": conv_model_names.get(mid, mid),
+                "fresh": mfr,
+                "calls": conv_model_calls.get(mid, 0),
+                "sharePct": round((mfr / max(1, conv_fresh)) * 100, 1),
+            }
+            for mid, mfr in sorted(conv_model_fresh.items(), key=lambda kv: -kv[1])[:5]
+        ],
+        "topTools": [
+            {"name": k, "label": lbl, "count": cnt}
+            for k, (lbl, cnt) in sorted(
+                {
+                    "cmd": ("终端命令执行", int(c_tools.get("run_command", 0))),
+                    "write": ("代码编写改写", sum(int(c_tools.get(k, 0)) for k in WRITE_TOOLS)),
+                    "read": ("源码阅读检视", sum(int(c_tools.get(k, 0)) for k in READ_TOOLS)),
+                    "scout": (
+                        "联网与浏览器",
+                        int(c_tools.get("search_web", 0))
+                        + int(c_tools.get("read_url_content", 0))
+                        + int(c_tools.get("webview_browser", 0))
+                        + sum(int(v) for k, v in c_tools.items() if str(k).startswith("browser_")),
+                    ),
+                    "multi": (
+                        "多代理与调度",
+                        int(c_tools.get("invoke_subagent", 0))
+                        + int(c_tools.get("send_message", 0))
+                        + int(c_tools.get("run_workflow", 0))
+                        + int(c_tools.get("schedule", 0)),
+                    ),
+                    "mcp": (
+                        "MCP 外部插件",
+                        int(c_tools.get("call_mcp_tool", 0))
+                        + int(c_tools.get("list_resources", 0))
+                        + int(c_tools.get("read_resource", 0)),
+                    ),
+                }.items(),
+                key=lambda kv: -kv[1][1],
+            )
+            if cnt > 0
+        ],
+    }
+    return row, detail
+
+
+def collect_heatmap_data(data_dir=None, window_days=0):
     data_dir = get_data_dir(data_dir)
+    wdays = int(window_days or 0)
+    if wdays not in (7, 30):
+        wdays = 0
+    cutoff_str = (datetime.now().date() - timedelta(days=wdays - 1)).strftime("%Y-%m-%d") if wdays > 0 else ""
+
     candidates = []
     for root in APP_DATA_ROOTS:
         pattern = os.path.join(root, "brain", "*", ".system_generated", "logs", "transcript.jsonl")
@@ -994,9 +1253,10 @@ def collect_heatmap_data(data_dir=None):
     except OSError:
         prefs_mtime = 0.0
 
-    sig = (data_dir, today_now_str, len(uniq_stat), sum_size, max_mtime, prefs_mtime)
-    if _MEM_CACHE.get("result_sig") == sig and _MEM_CACHE.get("result_data") is not None:
-        return _MEM_CACHE["result_data"]
+    sig = (data_dir, today_now_str, wdays, len(uniq_stat), sum_size, max_mtime, prefs_mtime)
+    results_cache = _MEM_CACHE.setdefault("results", {})
+    if sig in results_cache:
+        return results_cache[sig]
 
     titles, child_cids, conv_workspaces, parent_map, max_nesting = _load_conv_meta()
 
@@ -1005,6 +1265,7 @@ def collect_heatmap_data(data_dir=None):
         disk_cache = _load_disk_cache(data_dir)
         _MEM_CACHE["disk"] = disk_cache
 
+    details_mem = _MEM_CACHE.setdefault("all_details", {})
     cache_dirty = False
     daily_agg = {}
     daily_ops_agg = {}
@@ -1026,6 +1287,11 @@ def collect_heatmap_data(data_dir=None):
     conv_peak_ctxs = []
     error_cats_agg = {"api_net": 0, "edit_match": 0, "file_missing": 0, "state_arg": 0}
     parent_children_agg = {}
+    run_durations_agg = []
+    prompt_eff_agg = {"short": [0, 0.0, 0], "detailed": [0, 0.0, 0]}
+    top_runs_agg = []
+    multi_tool_steps_agg = 0
+    max_parallel_tools_agg = 0
 
     total_thinking_calls = 0
     total_thinking_chars = 0
@@ -1047,7 +1313,7 @@ def collect_heatmap_data(data_dir=None):
 
     for cid, fp, st in uniq_stat:
         cached = disk_cache.get(fp)
-        if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v6") == 5:
+        if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v6") == 6:
             parsed = cached
         else:
             parsed = _parse_transcript_for_heatmap(fp)
@@ -1059,6 +1325,15 @@ def collect_heatmap_data(data_dir=None):
         if not parsed.get("daily"):
             continue
 
+        if cutoff_str:
+            last_d = parsed.get("last_day") or ""
+            if not last_d or last_d < cutoff_str:
+                continue
+            if (parsed.get("first_day") or "") < cutoff_str:
+                parsed = _parse_transcript_for_heatmap(fp, cutoff_day=cutoff_str)
+                if not parsed or not parsed.get("daily"):
+                    continue
+
         is_child = cid in child_cids
         if is_child:
             sub_conv_count += 1
@@ -1068,16 +1343,8 @@ def collect_heatmap_data(data_dir=None):
         else:
             main_conv_count += 1
 
-        raw_db_title = (titles.get(cid) or "").strip()
-        is_generic_title = (not raw_db_title) or raw_db_title.lower() in ("新的对话", "new conversation", "untitled")
-        fp_snip = (parsed.get("first_prompt") or "").strip()
+        conv_title = _resolve_conv_title(cid, parsed, is_child, titles)
         ws_name = conv_workspaces.get(cid) or ""
-        if is_generic_title and fp_snip:
-            conv_title = fp_snip
-        elif raw_db_title:
-            conv_title = raw_db_title
-        else:
-            conv_title = f"子代理 {cid[:6]}" if is_child else f"对话 {cid[:8]}"
 
         total_thinking_calls += int(parsed.get("thinking_calls") or 0)
         total_thinking_chars += int(parsed.get("thinking_chars") or 0)
@@ -1204,119 +1471,63 @@ def collect_heatmap_data(data_dir=None):
         if c_max_ctx > 0:
             conv_peak_ctxs.append(c_max_ctx)
 
-        if not is_child and conv_fresh > 0:
-            top_cm = max(conv_model_fresh.items(), key=lambda kv: kv[1])[0] if conv_model_fresh else "orchestrator-neon"
-            # Smart project attribution: avoid dumping unrelated tasks into a broad default IDE folder
-            p_cnts = {}
-            for _fk, _frw in (parsed.get("file_rw") or {}).items():
-                _pdir = _frw[4] if len(_frw) > 4 else ""
-                if _pdir and _pdir.lower() not in GENERIC_DIRS and _pdir.lower() not in CONTAINER_SKIP_DIRS:
-                    p_cnts[_pdir] = p_cnts.get(_pdir, 0) + int(_frw[0]) + int(_frw[1])
-            dom_proj, dom_ops = max(p_cnts.items(), key=lambda kv: kv[1]) if p_cnts else ("", 0)
-            ws_touched_ops = p_cnts.get(ws_name, 0) if ws_name else 0
-            if ws_name and ws_name.lower() not in CONTAINER_SKIP_DIRS and ws_name.lower() not in GENERIC_DIRS:
-                if dom_proj and dom_proj != ws_name and ws_touched_ops == 0 and dom_ops >= 3:
-                    eff_ws = dom_proj
-                elif ws_name == "防守底层逻辑" and ws_touched_ops == 0:
-                    eff_ws = "通用探索与日常任务"
-                else:
-                    eff_ws = ws_name
-            elif dom_proj:
-                eff_ws = dom_proj
-            else:
-                eff_ws = "通用探索与临时会话"
-            ws_key = eff_ws
-            c_calls = int(parsed.get("conv_calls") or 0)
-            c_ckpts = int(parsed.get("checkpoints") or 0)
-            c_errs = int(parsed.get("error_events") or 0)
-            c_tools = parsed.get("tools") or {}
-            c_exts = parsed.get("file_exts") or {}
-            c_flow_min = round(int(parsed.get("total_flow_sec") or 0) / 60)
-            c_saved_usd = round(max(0.0, conv_wo_usd - conv_act_usd), 2)
-            c_est_usd = round(conv_act_usd, 2)
-            arch_k = _classify_conv_archetype(conv_title, c_tools, c_exts, c_errs, c_calls, parent_children_agg.get(cid, 0))
-            arch_lbl, arch_col, _ = ARCHETYPE_DEFS[arch_k]
-            conv_rows.append(
-                {
-                    "id": cid,
-                    "title": conv_title,
-                    "workspace": ws_key,
-                    "calls": c_calls,
-                    "fresh": conv_fresh,
-                    "output": conv_out,
-                    "topModel": top_cm,
-                    "maxCtx": c_max_ctx,
-                    "checkpoints": c_ckpts,
-                    "archetype": arch_k,
-                    "archetypeLabel": arch_lbl,
-                    "archetypeColor": arch_col,
-                    "estUsd": c_est_usd,
-                    "savedUsd": c_saved_usd,
-                    "flowMin": c_flow_min,
-                }
-            )
-            c_prompt_t = conv_in + conv_ca
-            c_tot_all = conv_in + conv_ca + conv_out
-            conv_detail_raw[cid] = {
-                "id": cid,
-                "title": conv_title,
-                "workspace": ws_key,
-                "firstDate": parsed.get("first_day") or "",
-                "lastDate": parsed.get("last_day") or "",
-                "calls": c_calls,
-                "input": conv_in,
-                "cache": conv_ca,
-                "output": conv_out,
-                "fresh": conv_fresh,
-                "total": c_tot_all,
-                "cacheHitRate": round((conv_ca / c_prompt_t) * 100, 1) if c_prompt_t > 0 else 0.0,
-                "maxCtx": c_max_ctx,
-                "checkpoints": c_ckpts,
-                "flowMin": c_flow_min,
-                "userPrompts": int(parsed.get("user_prompts") or 0),
-                "toolsTotal": sum(int(v) for v in c_tools.values()),
-                "errorEvents": c_errs,
-                "filesCount": len(parsed.get("unique_files") or []),
-                "archetype": arch_k,
-                "archetypeLabel": arch_lbl,
-                "archetypeColor": arch_col,
-                "topModel": top_cm,
-                "estUsd": c_est_usd,
-                "savedUsd": c_saved_usd,
-                "models": [
+        if not is_child:
+            ws_key = _resolve_conv_workspace(ws_name, parsed)
+            r_durs = parsed.get("run_durations") or []
+            if r_durs:
+                run_durations_agg.extend(float(x) for x in r_durs)
+            pe_cur = parsed.get("prompt_eff") or {}
+            for _pk in ("short", "detailed"):
+                _pv = pe_cur.get(_pk) or [0, 0.0, 0]
+                prompt_eff_agg[_pk][0] += int(_pv[0])
+                prompt_eff_agg[_pk][1] += float(_pv[1])
+                prompt_eff_agg[_pk][2] += int(_pv[2])
+            multi_tool_steps_agg += int(parsed.get("multi_tool_steps") or 0)
+            max_parallel_tools_agg = max(max_parallel_tools_agg, int(parsed.get("max_parallel_tools") or 0))
+            for _tr in (parsed.get("top_runs") or []):
+                top_runs_agg.append(
                     {
-                        "model": mid,
-                        "displayName": conv_model_names.get(mid, mid),
-                        "fresh": mfr,
-                        "calls": conv_model_calls.get(mid, 0),
-                        "sharePct": round((mfr / max(1, conv_fresh)) * 100, 1),
+                        "mins": float(_tr[0]),
+                        "fresh": int(_tr[1]),
+                        "tools": int(_tr[2]),
+                        "prompt": str(_tr[3] or ""),
+                        "date": str(_tr[4] or ""),
+                        "convId": cid,
+                        "title": conv_title,
+                        "workspace": ws_key,
                     }
-                    for mid, mfr in sorted(conv_model_fresh.items(), key=lambda kv: -kv[1])[:5]
-                ],
-                "topTools": [
-                    {"name": k, "label": lbl, "count": cnt}
-                    for k, (lbl, cnt) in sorted(
-                        {
-                            "cmd": ("终端命令执行", int(c_tools.get("run_command", 0))),
-                            "write": ("代码编写改写", sum(int(c_tools.get(k, 0)) for k in WRITE_TOOLS)),
-                            "read": ("源码阅读检视", sum(int(c_tools.get(k, 0)) for k in READ_TOOLS)),
-                            "scout": ("联网与浏览器", int(c_tools.get("search_web", 0)) + int(c_tools.get("read_url_content", 0)) + int(c_tools.get("webview_browser", 0)) + sum(int(v) for k, v in c_tools.items() if str(k).startswith("browser_"))),
-                            "multi": ("多代理与调度", int(c_tools.get("invoke_subagent", 0)) + int(c_tools.get("send_message", 0)) + int(c_tools.get("run_workflow", 0)) + int(c_tools.get("schedule", 0))),
-                            "mcp": ("MCP 外部插件", int(c_tools.get("call_mcp_tool", 0)) + int(c_tools.get("list_resources", 0)) + int(c_tools.get("read_resource", 0))),
-                        }.items(),
-                        key=lambda kv: -kv[1][1],
-                    )
-                    if cnt > 0
-                ],
-            }
-            wrow = workspaces_agg.get(ws_key)
-            if not wrow:
-                wrow = {"name": ws_key, "convs": 0, "calls": 0, "fresh": 0, "output": 0}
-                workspaces_agg[ws_key] = wrow
-            wrow["convs"] += 1
-            wrow["calls"] += c_calls
-            wrow["fresh"] += conv_fresh
-            wrow["output"] += conv_out
+                )
+
+            if conv_fresh > 0:
+                c_calls = int(parsed.get("conv_calls") or 0)
+                conv_row, conv_det = _build_conv_detail_payload(
+                    cid,
+                    parsed,
+                    conv_title,
+                    ws_key,
+                    parent_children_agg.get(cid, 0),
+                    conv_in,
+                    conv_ca,
+                    conv_out,
+                    conv_fresh,
+                    conv_wo_usd,
+                    conv_act_usd,
+                    conv_model_fresh,
+                    conv_model_calls,
+                    conv_model_names,
+                )
+                conv_rows.append(conv_row)
+                conv_detail_raw[cid] = conv_det
+                if not cutoff_str or (parsed.get("first_day") or "") >= cutoff_str:
+                    details_mem[cid] = conv_det
+                wrow = workspaces_agg.get(ws_key)
+                if not wrow:
+                    wrow = {"name": ws_key, "convs": 0, "calls": 0, "fresh": 0, "output": 0}
+                    workspaces_agg[ws_key] = wrow
+                wrow["convs"] += 1
+                wrow["calls"] += c_calls
+                wrow["fresh"] += conv_fresh
+                wrow["output"] += conv_out
 
         for day_k, (c, inp, ca, out) in parsed["daily"].items():
             day = daily_agg.get(day_k)
@@ -1928,19 +2139,96 @@ def collect_heatmap_data(data_dir=None):
         },
     ]
 
-    # Select conversation details to serialize (keep payload fast & complete for every visible card)
+    # Single-Prompt Agent Autonomy Runs
+    run_sorted = sorted(run_durations_agg)
+    run_n = len(run_sorted)
+    run_safe = max(1, run_n)
+    b_auto = [
+        ("lt1m", "<1m", sum(1 for x in run_sorted if x < 1.0)),
+        ("b1_5m", "1–5m", sum(1 for x in run_sorted if 1.0 <= x < 5.0)),
+        ("b5_15m", "5–15m", sum(1 for x in run_sorted if 5.0 <= x < 15.0)),
+        ("gte15m", "≥15m", sum(1 for x in run_sorted if x >= 15.0)),
+    ]
+    sh_c, sh_m, sh_t = prompt_eff_agg["short"]
+    dt_c, dt_m, dt_t = prompt_eff_agg["detailed"]
+    seen_run_cids = set()
+    top_runs_sorted = []
+    for _tr_item in sorted(top_runs_agg, key=lambda x: (-x["mins"], -x["fresh"])):
+        _rcid = _tr_item.get("convId") or ""
+        if _rcid in seen_run_cids:
+            continue
+        seen_run_cids.add(_rcid)
+        top_runs_sorted.append(_tr_item)
+        if len(top_runs_sorted) >= 6:
+            break
+    autonomy_out = {
+        "totalRuns": run_n,
+        "p50Min": round(run_sorted[run_n // 2], 1) if run_n else 0.0,
+        "p90Min": round(run_sorted[min(run_n - 1, int(run_n * 0.9))], 1) if run_n else 0.0,
+        "avgMin": round(sum(run_sorted) / run_n, 1) if run_n else 0.0,
+        "maxMin": round(run_sorted[-1], 1) if run_n else 0.0,
+        "longRunsCount": b_auto[2][2] + b_auto[3][2],
+        "deepRunsCount": b_auto[3][2],
+        "multiToolSteps": multi_tool_steps_agg,
+        "maxParallelTools": max_parallel_tools_agg,
+        "buckets": [
+            {"key": k, "label": lbl, "count": cnt, "pct": round((cnt / run_safe) * 100, 1)}
+            for k, lbl, cnt in b_auto
+        ],
+        "promptComparison": {
+            "short": {
+                "count": int(sh_c),
+                "avgMin": round(sh_m / max(1, sh_c), 1) if sh_c else 0.0,
+                "avgTools": round(sh_t / max(1, sh_c), 1) if sh_c else 0.0,
+            },
+            "detailed": {
+                "count": int(dt_c),
+                "avgMin": round(dt_m / max(1, dt_c), 1) if dt_c else 0.0,
+                "avgTools": round(dt_t / max(1, dt_c), 1) if dt_c else 0.0,
+            },
+        },
+        "topRuns": top_runs_sorted,
+    }
+
+    # Preload only hero/visible sessions; remaining 100% are lazy-loaded via get_session_detail + convIndex
     detail_ids = set()
-    for r in sorted(conv_rows, key=lambda x: -x["fresh"])[:60]:
+    for r in sorted(conv_rows, key=lambda x: -x["fresh"])[:25]:
         detail_ids.add(r["id"])
-    for r in sorted(conv_rows, key=lambda x: -x["calls"])[:15]:
+    for r in sorted(conv_rows, key=lambda x: -x["calls"])[:8]:
         detail_ids.add(r["id"])
-    for r in sorted(conv_rows, key=lambda x: -x.get("maxCtx", 0))[:15]:
+    for r in sorted(conv_rows, key=lambda x: -x.get("maxCtx", 0))[:6]:
         detail_ids.add(r["id"])
-    for drow in days_out.values():
-        for tc in drow.get("topConvs") or []:
+    for r in sorted(conv_rows, key=lambda x: -x.get("flowMin", 0))[:5]:
+        detail_ids.add(r["id"])
+    for r in sorted(conv_rows, key=lambda x: -x.get("estUsd", 0))[:5]:
+        detail_ids.add(r["id"])
+    for tr in top_runs_sorted:
+        if tr.get("convId"):
+            detail_ids.add(tr["convId"])
+    if peak_day:
+        for tc in peak_day.get("topConvs") or []:
+            if tc.get("id"):
+                detail_ids.add(tc["id"])
+    if today_str in days_out:
+        for tc in days_out[today_str].get("topConvs") or []:
             if tc.get("id"):
                 detail_ids.add(tc["id"])
     conv_details_out = {cid: conv_detail_raw[cid] for cid in detail_ids if cid in conv_detail_raw}
+    conv_index_out = [
+        {
+            "id": r["id"],
+            "title": r["title"],
+            "workspace": r["workspace"],
+            "calls": r["calls"],
+            "fresh": r["fresh"],
+            "topModel": r["topModel"],
+            "maxCtx": r["maxCtx"],
+            "firstDate": conv_detail_raw[r["id"]]["firstDate"],
+            "lastDate": conv_detail_raw[r["id"]]["lastDate"],
+        }
+        for r in sorted(conv_rows, key=lambda x: -x["fresh"])
+        if r["id"] in conv_detail_raw
+    ]
 
     leverage_stats = {
         "userPrompts": total_user_prompts,
@@ -1996,6 +2284,7 @@ def collect_heatmap_data(data_dir=None):
     achievements = _build_achievements(summary, peak_day, tools_summary, hourly_calls, extra_stats)
 
     result = {
+        "windowDays": wdays,
         "today": today_str,
         "firstDate": active_keys[0] if active_keys else today_str,
         "lastDate": active_keys[-1] if active_keys else today_str,
@@ -2028,6 +2317,7 @@ def collect_heatmap_data(data_dir=None):
         "finops": finops_out,
         "archetypes": archetypes_out,
         "contextHealth": context_health_out,
+        "autonomy": autonomy_out,
         "momentum": momentum_out,
         "toolBreakdown": tool_breakdown_out,
         "actionBreakdown": action_breakdown_out,
@@ -2036,13 +2326,115 @@ def collect_heatmap_data(data_dir=None):
         "hotFiles": hot_files_out,
         "projects": projects_out,
         "insights": insights_out,
+        "convIndex": conv_index_out,
         "convDetails": conv_details_out,
     }
-    _MEM_CACHE["result_sig"] = sig
-    _MEM_CACHE["result_data"] = result
+    if len(results_cache) >= 4:
+        results_cache.pop(next(iter(results_cache)))
+    results_cache[sig] = result
     return result
 
 
+def get_single_session_detail(data_dir=None, conv_id: str = ""):
+    """Load full session anatomy for one conversation on demand (cached in memory)."""
+    cid = str(conv_id or "").strip()
+    if not cid:
+        return None
+    details_mem = _MEM_CACHE.get("all_details") or {}
+    if cid in details_mem:
+        return details_mem[cid]
+
+    data_dir = get_data_dir(data_dir)
+    fp = ""
+    for root in APP_DATA_ROOTS:
+        cand = os.path.join(root, "brain", cid, ".system_generated", "logs", "transcript.jsonl")
+        if os.path.isfile(cand):
+            fp = cand
+            break
+    if not fp:
+        return None
+
+    disk_cache = _MEM_CACHE.get("disk")
+    if disk_cache is None:
+        disk_cache = _load_disk_cache(data_dir)
+        _MEM_CACHE["disk"] = disk_cache
+
+    try:
+        st = os.stat(fp)
+    except OSError:
+        return None
+    cached = disk_cache.get(fp)
+    if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v6") == 6:
+        parsed = cached
+    else:
+        parsed = _parse_transcript_for_heatmap(fp)
+        if not parsed:
+            return None
+        disk_cache[fp] = parsed
+        _save_disk_cache(data_dir, disk_cache)
+
+    titles, child_cids, conv_workspaces, parent_map, _ = _load_conv_meta()
+    is_child = cid in child_cids
+    conv_title = _resolve_conv_title(cid, parsed, is_child, titles)
+    ws_key = _resolve_conv_workspace(conv_workspaces.get(cid) or "", parsed)
+    child_cnt = sum(1 for p in parent_map.values() if p == cid)
+    conv_fresh = conv_out = conv_in = conv_ca = 0
+    conv_wo_usd = conv_act_usd = 0.0
+    cm_fresh, cm_calls, cm_names = {}, {}, {}
+    for model_id, (c, inp, ca, out) in (parsed.get("models") or {}).items():
+        canon_id, disp_name, _ = _canonical_model(model_id)
+        conv_fresh += inp + out
+        conv_out += out
+        conv_in += inp
+        conv_ca += ca
+        wo_u, act_u, _ = _calc_model_usd(canon_id, inp, ca, out)
+        conv_wo_usd += wo_u
+        conv_act_usd += act_u
+        cm_fresh[canon_id] = cm_fresh.get(canon_id, 0) + inp + out
+        cm_calls[canon_id] = cm_calls.get(canon_id, 0) + c
+        cm_names[canon_id] = disp_name
+
+    _, detail = _build_conv_detail_payload(
+        cid,
+        parsed,
+        conv_title,
+        ws_key,
+        child_cnt,
+        conv_in,
+        conv_ca,
+        conv_out,
+        conv_fresh,
+        conv_wo_usd,
+        conv_act_usd,
+        cm_fresh,
+        cm_calls,
+        cm_names,
+    )
+    _MEM_CACHE.setdefault("all_details", {})[cid] = detail
+    return detail
+
+
 if __name__ == "__main__":
-    res = collect_heatmap_data()
-    print(json.dumps({k: v for k, v in res.items() if k != "days"}, ensure_ascii=False, indent=2))
+    import sys
+
+    wd = 0
+    if "--window" in sys.argv:
+        try:
+            wd = int(sys.argv[sys.argv.index("--window") + 1])
+        except Exception:
+            wd = 0
+    res = collect_heatmap_data(window_days=wd)
+    if "--brief" in sys.argv:
+        raw_sz = len(json.dumps(res, ensure_ascii=False).encode("utf-8"))
+        brief = {
+            "windowDays": res.get("windowDays"),
+            "payloadBytes": raw_sz,
+            "summary": res.get("summary"),
+            "projects": res.get("projects"),
+            "autonomy": res.get("autonomy"),
+            "convDetailsCount": len(res.get("convDetails") or {}),
+            "convIndexCount": len(res.get("convIndex") or []),
+        }
+        print(json.dumps(brief, ensure_ascii=False, indent=2))
+    else:
+        print(json.dumps({k: v for k, v in res.items() if k != "days"}, ensure_ascii=False, indent=2))

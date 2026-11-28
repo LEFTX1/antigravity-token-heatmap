@@ -4,9 +4,9 @@
 
 # Antigravity Token Heatmap Cockpit (`token-heatmap`)
 
-**Local-First AI Engineering Telemetry, Contribution Heatmap, FinOps Ledger & Collectible Almanac for Google Antigravity and Gemini CLI**
+**Local-First AI Engineering Telemetry, Contribution Heatmap, Autonomy Run Analytics, API Benchmark & Collectible Almanac for Google Antigravity and Gemini CLI**
 
-**面向 Google Antigravity 与 Gemini CLI 的本地 AI 研发战绩驾驶舱：GitHub 风格 Token 贡献热力图、分模型 FinOps 账单、上下文体检与高清年鉴海报**
+**面向 Google Antigravity 与 Gemini CLI 的本地 AI 研发战绩驾驶舱：GitHub 风格 Token 贡献热力图、单指令自主续航榜、上下文体检、API 等效算力参考与高清年鉴海报**
 
 [![Antigravity Plugin](https://img.shields.io/badge/Google_Antigravity-Plugin-3de066?style=flat-square&logo=google&logoColor=white)](https://github.com/LEFTX1/antigravity-token-heatmap)
 [![Gemini CLI Extension](https://img.shields.io/badge/Gemini_CLI-Extension-38bdf8?style=flat-square)](https://github.com/LEFTX1/antigravity-token-heatmap)
@@ -55,10 +55,13 @@ gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 </p>
 
 <details>
-<summary>More Screenshots · 点击展开更多模块预览（FinOps 账单 / 工具武器库 / 黑金年鉴海报）</summary>
+<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
 <br/>
 <p align="center">
-  <img src="docs/preview-finops.png" alt="AI Engineering Insights and Model-Tiered FinOps" width="100%" />
+  <img src="docs/preview-autonomy.png" alt="Single-Prompt Autonomy Runs and Parallelism Leaderboard" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" />
 </p>
 <p align="center">
   <img src="docs/preview-arsenal.png" alt="Toolchain Arsenal and Hot Source Files" width="100%" />
@@ -76,15 +79,16 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 
 | Module · 模块 | Highlights · 核心亮点 |
 | :--- | :--- |
-| **Sticky Glassmorphic Cockpit Nav** | Section jump pills, passive scroll-spy highlight, `Ctrl+K` / `⌘K` Command Palette, and 1-click Markdown report export (`导出战报`). |
+| **Sticky Nav & Time-Window Switcher** | Section jump pills, passive scroll-spy highlight, global **`全周期 / 30天 / 7天`** window filter, `Ctrl+K` / `⌘K` Command Palette, and 1-click Markdown report export (`导出战报`). |
 | **8 KPI Tiles + 7D Rolling Momentum** | Live `↗/↘` 7-day delta pills, micro wave charts, and grounded engineering breakdowns (output per turn, Read/Write ratio, code writes, edit hit rate, unique files touched). |
 | **Today Activity Rings & 6-Axis Radar** | Tri-ring daily goals (Fresh Tokens / Turns / Streak), Human-AI leverage ratio, flow endurance, code edit first-pass hit rate, API-equivalent cache savings benchmark, and hoverable 6-axis radar with live exact math formulas. |
 | **Energy Contribution Heatmap** | Interactive square grid (`Auto` / `3M` / `6M` / `1Y`), metric switcher (`净耗` / `输出` / `轮次`), live gamma color-scale slider (`γ`) persisted across sessions, and clickable per-day drill-down strip. |
+| **Single-Prompt Autonomy Runs** | Measures true unattended agent autonomy (`USER_EXPLICIT` -> final `MODEL` step): P50/P90/Avg/Max runtime, 4 duration buckets (`<1m` to `≥15m`), short (`<30字`) vs detailed (`≥100字`) tool depth comparison, peak parallel tool calls/step, and deduplicated Top-5 clickable flagship runs. |
 | **Context Health & Heavy Sessions** | Tracks max context window, P90 & average peaks, auto-compaction (`CHECKPOINT`) count, 4 context buckets (`<64K` to `500K+`), prompt-recovered Top-4 heavy sessions, edit first-pass hit rate, and honest error attribution. |
 | **API Benchmark & 7D Momentum** | Tiered public API equivalent benchmark (`$saved` by Prompt Cache hits without negative double-counting, strictly sorted) alongside a 7-day vs previous-7-day velocity comparison table. |
-| **Engineering Actions, MCP & Projects** | Semantic action distribution (with zero internal RPC plumbing), MCP plugin stats, normalized CLI runtimes (`python` / `powershell` / `node` / `baw`), **path-deduplicated Hot Project Files (`project/file`)**, and smart Project Allocation rankings. |
+| **Engineering Actions, MCP & Projects** | Semantic action distribution (with zero internal RPC plumbing), MCP plugin stats, normalized CLI runtimes (`python` / `powershell` / `node` / `baw`), **path-deduplicated Hot Project Files**, and dominant-ratio Project Allocation rankings. |
 | **54×10-Tier Collector Medal Hall** | 54 bespoke vector medals across 6 categories with visible acquisition criteria, filterable by category or `未解锁` status, and full 10-tier progression ladder modals. |
-| **Single-Session Inspector (`Ctrl+K`)** | Search any past conversation by title, workspace, or date; click any session anywhere to inspect token composition (`Input`/`Cache`/`Output`), per-model collaboration, and tool footprint. |
+| **Lazy All-History Session Inspector (`Ctrl+K`)** | Lightweight full-history `convIndex` + on-demand `get_session_detail` RPC lets you search & inspect **100% of historical conversations** (Input/Cache/Output breakdown, models, tools) with minimal initial payload. |
 | **Chronotype, Weekly Rhythm & Fleet** | 24-hour chronotype analysis (`凌晨战神` / `夜航架构师` / etc.), Mon–Sun weekday vs weekend rhythm bars, Top-10 model fleet with readable names + cache hit rings, and weekly stacked evolution / 14-day smooth trend curves. |
 | **6-Slide Stories & 3-Theme Posters** | Interactive Spotify-Wrapped-style recap (`←/→` keys) + 1080×1920 Portrait & 1920×1080 Landscape PNG studio in **Obsidian Aurora**, **Ivory Gallery**, and **Obsidian Gold**, supporting `Ctrl+C` native system clipboard copy. |
 
@@ -95,7 +99,7 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 After installation, reload MCP servers (or restart Antigravity) and simply ask:
 
 - `"打开我的 Token 热力图与战绩墙"` / `"Open my Token Heatmap"`
-- `"查看我的分模型 FinOps 缓存节省和 7 日动量"`
+- `"查看我的单指令自主续航排行、API 等效缓存节省与 7 日动量"`
 - `"生成一张黑金风格的 AI 编程能量年鉴海报"`
 
 ---
@@ -110,10 +114,13 @@ After installation, reload MCP servers (or restart Antigravity) and simply ask:
 ├── install.ps1 / install.sh   # 1-command cross-platform installers
 ├── assets/logo.svg            # Crisp square SVG plugin icon
 ├── skills/token-heatmap/SKILL.md
+├── frontend/                  # Clean modular UI source (ES modules + esbuild bundler & CSS minifier)
+│   ├── src/                   # heatmap_app.js, charts, insights_module.js, session_modal.js, ...
+│   └── build_heatmap.mjs      # Bundles JS + minifies CSS into ../ui/app.html
 ├── scripts/
-│   ├── heatmap_stats.py       # Transcript JSONL + SQLite aggregator (stat-fingerprinted cache)
-│   └── mcp_server.py          # FastMCP App server + native clipboard / PNG save tools
-└── ui/app.html                # Self-contained single-file MCP App UI (dark + light themes)
+│   ├── heatmap_stats.py       # Transcript JSONL + memoized SQLite aggregator & on-demand session loader
+│   └── mcp_server.py          # FastMCP App server (get_heatmap_data, get_session_detail, PNG/clipboard)
+└── ui/app.html                # Prebuilt self-contained single-file MCP App UI (dark + light themes)
 ```
 
 ---

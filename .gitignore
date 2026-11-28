@@ -2,6 +2,10 @@
 data/
 *.json.tmp
 
+# Frontend build dependencies (keep ui/app.html prebuilt, source in frontend/)
+frontend/node_modules/
+node_modules/
+
 # Python caches & virtualenvs
 __pycache__/
 *.py[cod]
