@@ -8,9 +8,10 @@ import os
 from datetime import datetime
 from typing import Any
 
-from .constants import CACHE_VERSION, FILE_TOOLS, READ_TOOLS
+from .constants import CACHE_VERSION, DEFAULT_AI_PHRASE_RULES, FILE_TOOLS, READ_TOOLS
 from .metadata import (
     classify_error_kind,
+    clean_ai_reply_text,
     clean_user_prompt_body,
     clean_user_prompt_snippet,
     extract_file_info,
@@ -30,7 +31,7 @@ def parse_line_dt(d: dict[str, Any], mtime_float: float) -> datetime:
 
 
 def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
-    """Parse one transcript.jsonl into compact cached v8 metrics (active autonomy, tools, models, prompts)."""
+    """Parse one transcript.jsonl into compact cached v9 metrics (autonomy, tools, models, prompts, AI replies)."""
     try:
         st = os.stat(path)
     except OSError:
@@ -70,6 +71,12 @@ def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
     prompt_events: list[list[Any]] = []
     multi_tool_steps = 0
     max_parallel_tools = 0
+    ai_reply_cnt = 0
+    ai_reply_chars = 0
+    ai_bold_cnt = 0
+    ai_table_cnt = 0
+    ai_code_cnt = 0
+    ai_rules: dict[str, list[int]] = {}
 
     _run_u_dt: datetime | None = None
     _run_prev_dt: datetime | None = None
@@ -115,6 +122,7 @@ def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
                     and '"media"' not in line
                     and '"USER_INPUT"' not in line
                     and '"USER_EXPLICIT"' not in line
+                    and '"PLANNER_RESPONSE"' not in line
                     and '"error"' not in line
                     and '"CHECKPOINT"' not in line
                 ):
@@ -162,6 +170,26 @@ def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
                         _run_steps = 0
                         _run_len = len(body)
                         _run_head = body[:160]
+
+                if src == "MODEL" and typ == "PLANNER_RESPONSE":
+                    reply_txt = str(d.get("content") or "").strip()
+                    if reply_txt and not reply_txt.startswith("Task completed and findings reported"):
+                        ai_reply_cnt += 1
+                        ai_reply_chars += len(reply_txt)
+                        if "**" in reply_txt:
+                            ai_bold_cnt += 1
+                        if "\n|" in reply_txt or "| ---" in reply_txt or "|---" in reply_txt:
+                            ai_table_cnt += 1
+                        if "```" in reply_txt:
+                            ai_code_cnt += 1
+                        cleaned_ai = clean_ai_reply_text(reply_txt)
+                        if cleaned_ai:
+                            for rk, _, _, rx in DEFAULT_AI_PHRASE_RULES:
+                                matches = rx.findall(cleaned_ai)
+                                if matches:
+                                    row_r = ai_rules.setdefault(rk, [0, 0])
+                                    row_r[0] += 1
+                                    row_r[1] += len(matches)
 
                 tcs = d.get("tool_calls") or []
                 th = d.get("thinking")
@@ -311,7 +339,7 @@ def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
         if punchcard[wd][hr] > 0
     ]
     return {
-        "v8": CACHE_VERSION,
+        "v9": CACHE_VERSION,
         "mtime": st.st_mtime,
         "size": st.st_size,
         "daily": daily,
@@ -322,6 +350,8 @@ def parse_transcript(path: str, cutoff_day: str = "") -> dict[str, Any] | None:
         "run_durations": run_durations,
         "prompt_eff": prompt_eff,
         "prompt_events": prompt_events,
+        "ai_stats": [ai_reply_cnt, ai_reply_chars, ai_bold_cnt, ai_table_cnt, ai_code_cnt],
+        "ai_rules": ai_rules,
         "multi_tool_steps": multi_tool_steps,
         "max_parallel_tools": max_parallel_tools,
         "hourly": hourly,

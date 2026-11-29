@@ -84,15 +84,23 @@ def load_ui_prefs(data_dir: str | None = None) -> dict[str, Any]:
             if tm not in ("auto", "dark", "light"):
                 tm = "auto"
             cp = normalize_custom_phrases(raw.get("customPhrases"))
+            ca = normalize_custom_phrases(raw.get("customAiPhrases"))
             return {
                 "granularity": max(0, min(100, int(g))),
                 "themeMode": tm,
                 "customPhrases": cp,
+                "customAiPhrases": ca,
                 "saved": True,
             }
     except Exception:
         pass
-    return {"granularity": 50, "themeMode": "auto", "customPhrases": [], "saved": False}
+    return {
+        "granularity": 50,
+        "themeMode": "auto",
+        "customPhrases": [],
+        "customAiPhrases": [],
+        "saved": False,
+    }
 
 
 def save_ui_prefs(
@@ -100,6 +108,7 @@ def save_ui_prefs(
     granularity: int | None = None,
     theme_mode: str | None = None,
     custom_phrases: list[str] | None = None,
+    custom_ai_phrases: list[str] | None = None,
 ) -> dict[str, Any]:
     """Atomically save UI preferences and invalidate memoized window payloads."""
     cur = load_ui_prefs(data_dir)
@@ -109,6 +118,8 @@ def save_ui_prefs(
         cur["themeMode"] = theme_mode
     if custom_phrases is not None:
         cur["customPhrases"] = normalize_custom_phrases(custom_phrases)
+    if custom_ai_phrases is not None:
+        cur["customAiPhrases"] = normalize_custom_phrases(custom_ai_phrases)
     cur["saved"] = True
 
     p = os.path.join(get_data_dir(data_dir), "prefs.json")
@@ -120,6 +131,7 @@ def save_ui_prefs(
                     "granularity": cur["granularity"],
                     "themeMode": cur["themeMode"],
                     "customPhrases": cur["customPhrases"],
+                    "customAiPhrases": cur["customAiPhrases"],
                 },
                 f,
                 ensure_ascii=False,

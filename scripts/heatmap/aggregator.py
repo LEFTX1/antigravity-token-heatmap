@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 from datetime import datetime, timedelta
@@ -13,6 +14,7 @@ from .achievements import build_achievements
 from .constants import (
     ARCHETYPE_DEFS,
     CACHE_VERSION,
+    DEFAULT_AI_PHRASE_RULES,
     DEFAULT_PHRASE_RULES,
     EXT_LANG_MAP,
     MODEL_PRICING_PER_M,
@@ -26,6 +28,7 @@ from .metadata import (
     canonical_model,
     chronotype_label,
     classify_conv_archetype,
+    clean_ai_reply_text,
     compile_user_wildcard,
     compute_streaks,
     find_root_parent,
@@ -36,7 +39,7 @@ from .metadata import (
     resolve_conv_title,
     resolve_conv_workspace,
 )
-from .parser import parse_transcript
+from .parser import parse_line_dt, parse_transcript
 from .storage import _MEM_CACHE, get_data_dir, load_disk_cache, load_ui_prefs, save_disk_cache
 
 _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
@@ -419,6 +422,127 @@ def _build_autonomy_and_phrases(
     return autonomy_out, prompt_phrases_out
 
 
+def _scan_custom_ai_phrases(
+    file_entries: list[tuple[str, os.stat_result]],
+    custom_ai_pats: tuple[str, ...],
+    cutoff_str: str,
+) -> dict[str, list[int]]:
+    """On-demand streaming scan of custom AI reply wildcards, memoized by file fingerprints."""
+    if not custom_ai_pats or not file_entries:
+        return {}
+    compiled: list[tuple[str, re.Pattern[str]]] = []
+    for pat in custom_ai_pats:
+        rx = compile_user_wildcard(pat)
+        if rx is not None:
+            compiled.append((pat, rx))
+    if not compiled:
+        return {}
+
+    fp_sig = (
+        custom_ai_pats,
+        cutoff_str,
+        len(file_entries),
+        sum(st.st_size for _, st in file_entries),
+        max((st.st_mtime for _, st in file_entries), default=0.0),
+    )
+    scan_cache = _MEM_CACHE.setdefault("custom_ai_scan", {})
+    if fp_sig in scan_cache:
+        return scan_cache[fp_sig]
+
+    hits: dict[str, list[int]] = {pat: [0, 0] for pat, _ in compiled}
+    for fp, st in file_entries:
+        try:
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if '"PLANNER_RESPONSE"' not in line:
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except Exception:
+                        continue
+                    if d.get("source") != "MODEL" or d.get("type") != "PLANNER_RESPONSE":
+                        continue
+                    if cutoff_str and d.get("created_at"):
+                        dt_cut = parse_line_dt(d, st.st_mtime)
+                        if dt_cut.strftime("%Y-%m-%d") < cutoff_str:
+                            continue
+                    reply_txt = str(d.get("content") or "").strip()
+                    if not reply_txt or reply_txt.startswith("Task completed and findings reported"):
+                        continue
+                    cleaned = clean_ai_reply_text(reply_txt)
+                    if not cleaned:
+                        continue
+                    for pat, rx in compiled:
+                        m = rx.findall(cleaned)
+                        if m:
+                            hits[pat][0] += 1
+                            hits[pat][1] += len(m)
+        except OSError:
+            continue
+
+    if len(scan_cache) >= 8:
+        scan_cache.pop(next(iter(scan_cache)))
+    scan_cache[fp_sig] = hits
+    return hits
+
+
+def _build_ai_phrases(
+    ai_stats_agg: list[int],
+    ai_rules_agg: dict[str, list[int]],
+    custom_ai_pats: tuple[str, ...],
+    custom_hits: dict[str, list[int]],
+) -> dict[str, Any]:
+    """Assemble Gemini reply style DNA metrics and sorted bilingual wildcard rules."""
+    ai_replies = int(ai_stats_agg[0])
+    ai_chars = int(ai_stats_agg[1])
+    ai_bold = int(ai_stats_agg[2])
+    ai_table = int(ai_stats_agg[3])
+    ai_code = int(ai_stats_agg[4])
+    safe_r = max(1, ai_replies)
+
+    rule_rows: list[dict[str, Any]] = []
+    for rk, rlbl, rpat, _ in DEFAULT_AI_PHRASE_RULES:
+        rh, occ = ai_rules_agg.get(rk, (0, 0))
+        if rh > 0:
+            rule_rows.append(
+                {
+                    "key": rk,
+                    "label": rlbl,
+                    "pattern": rpat,
+                    "replyCount": int(rh),
+                    "pct": round((int(rh) / safe_r) * 100, 1) if ai_replies else 0.0,
+                    "occCount": int(occ),
+                    "isCustom": False,
+                }
+            )
+
+    for ci, pat in enumerate(custom_ai_pats):
+        rh, occ = custom_hits.get(pat, (0, 0))
+        rule_rows.append(
+            {
+                "key": f"custom_ai_{ci}",
+                "label": pat,
+                "pattern": pat,
+                "replyCount": int(rh),
+                "pct": round((int(rh) / safe_r) * 100, 1) if ai_replies else 0.0,
+                "occCount": int(occ),
+                "isCustom": True,
+            }
+        )
+
+    rule_rows.sort(key=lambda r: (-r["replyCount"], -r["occCount"], 0 if r["isCustom"] else 1))
+    ap_hits = int(ai_rules_agg.get("ai_apology", (0, 0))[0])
+    return {
+        "totalReplies": ai_replies,
+        "avgChars": round(ai_chars / safe_r) if ai_replies else 0,
+        "boldPct": round((ai_bold / safe_r) * 100, 1) if ai_replies else 0.0,
+        "tablePct": round((ai_table / safe_r) * 100, 1) if ai_replies else 0.0,
+        "codePct": round((ai_code / safe_r) * 100, 1) if ai_replies else 0.0,
+        "apologyPct": round((ap_hits / safe_r) * 100, 1) if ai_replies else 0.0,
+        "rules": rule_rows[:24],
+    }
+
+
 def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> dict[str, Any]:
     """Aggregate local transcripts and metadata into the full cockpit JSON telemetry payload."""
     data_dir = get_data_dir(data_dir)
@@ -431,6 +555,7 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     today_now_str = datetime.now().strftime("%Y-%m-%d")
     ui_prefs = load_ui_prefs(data_dir)
     custom_phrases = tuple(ui_prefs.get("customPhrases") or ())
+    custom_ai_phrases = tuple(ui_prefs.get("customAiPhrases") or ())
 
     prefs_path = os.path.join(data_dir, "prefs.json")
     try:
@@ -438,7 +563,17 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     except OSError:
         prefs_mtime = 0.0
 
-    sig = (data_dir, today_now_str, wdays, len(uniq_stat), sum_size, max_mtime, prefs_mtime, custom_phrases)
+    sig = (
+        data_dir,
+        today_now_str,
+        wdays,
+        len(uniq_stat),
+        sum_size,
+        max_mtime,
+        prefs_mtime,
+        custom_phrases,
+        custom_ai_phrases,
+    )
     results_cache = _MEM_CACHE.setdefault("results", {})
     if sig in results_cache:
         return results_cache[sig]
@@ -477,6 +612,9 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     prompt_events_all: list[list[Any]] = []
     run_durations_agg: list[float] = []
     prompt_eff_agg: dict[str, list[Any]] = {"short": [0, 0.0, 0], "detailed": [0, 0.0, 0]}
+    ai_stats_agg = [0, 0, 0, 0, 0]
+    ai_rules_agg: dict[str, list[int]] = {}
+    ai_scan_entries: list[tuple[str, os.stat_result]] = []
     multi_tool_steps_agg = 0
     max_parallel_tools_agg = 0
 
@@ -487,7 +625,7 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
 
     for cid, fp, st in uniq_stat:
         cached = disk_cache.get(fp)
-        if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v8") == CACHE_VERSION:
+        if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v9") == CACHE_VERSION:
             parsed = cached
         else:
             parsed = parse_transcript(fp)
@@ -548,6 +686,15 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
             mcp_servers_agg[srv_n] = mcp_servers_agg.get(srv_n, 0) + int(sc)
         for mt_k, mc in (parsed.get("mcp_tools") or {}).items():
             mcp_tools_agg[mt_k] = mcp_tools_agg.get(mt_k, 0) + int(mc)
+        ai_scan_entries.append((fp, st))
+        st_ai = parsed.get("ai_stats") or []
+        if len(st_ai) >= 5:
+            for idx_a in range(5):
+                ai_stats_agg[idx_a] += int(st_ai[idx_a] or 0)
+        for ark, av in (parsed.get("ai_rules") or {}).items():
+            row_a = ai_rules_agg.setdefault(ark, [0, 0])
+            row_a[0] += int(av[0] or 0)
+            row_a[1] += int(av[1] or 0)
         for cbin, cc in (parsed.get("cmd_bins") or {}).items():
             cmd_bins_agg[cbin] = cmd_bins_agg.get(cbin, 0) + int(cc)
         for ext_k, ext_cnt in (parsed.get("file_exts") or {}).items():
@@ -1056,6 +1203,8 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
         prompt_events_all,
         list(custom_pats := (ui_prefs.get("customPhrases") or [])),
     )
+    custom_ai_hits = _scan_custom_ai_phrases(ai_scan_entries, custom_ai_phrases, cutoff_str)
+    ai_phrases_out = _build_ai_phrases(ai_stats_agg, ai_rules_agg, custom_ai_phrases, custom_ai_hits)
 
     detail_ids = {r["id"] for r in sorted(conv_rows, key=lambda x: -x["fresh"])[:25]}
     detail_ids.update(r["id"] for r in sorted(conv_rows, key=lambda x: -x["calls"])[:8])
@@ -1148,6 +1297,7 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
         "contextHealth": context_health_out,
         "autonomy": autonomy_out,
         "promptPhrases": prompt_phrases_out,
+        "aiPhrases": ai_phrases_out,
         "momentum": momentum_out,
         "toolBreakdown": tool_breakdown_out,
         "actionBreakdown": action_breakdown_out,
@@ -1194,7 +1344,7 @@ def get_single_session_detail(data_dir: str | None = None, conv_id: str = "") ->
     except OSError:
         return None
     cached = disk_cache.get(fp)
-    if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v8") == CACHE_VERSION:
+    if cached and cached.get("mtime") == st.st_mtime and cached.get("size") == st.st_size and cached.get("v9") == CACHE_VERSION:
         parsed = cached
     else:
         parsed = parse_transcript(fp)

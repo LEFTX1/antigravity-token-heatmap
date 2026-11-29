@@ -341,6 +341,26 @@ def clean_user_prompt_snippet(raw_txt: str) -> str:
     return txt[:42].rstrip() + ("…" if len(txt) > 42 else "")
 
 
+_AI_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```", re.S)
+_AI_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+_AI_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_AI_URL_RE = re.compile(r"https?://\S+|file:///\S+")
+_AI_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+|/(?:[A-Za-z0-9._-]+/){2,}[A-Za-z0-9._-]*")
+
+
+def clean_ai_reply_text(raw_txt: str) -> str:
+    """Strip code blocks, inline code, URLs, and paths so AI phrase stats count natural prose only."""
+    txt = str(raw_txt or "").strip()
+    if not txt:
+        return ""
+    txt = _AI_CODE_BLOCK_RE.sub(" ", txt)
+    txt = _AI_INLINE_CODE_RE.sub(" ", txt)
+    txt = _AI_MD_LINK_RE.sub(r"\1", txt)
+    txt = _AI_URL_RE.sub(" ", txt)
+    txt = _AI_PATH_RE.sub(" ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
 def compile_user_wildcard(pat: str) -> re.Pattern[str] | None:
     """Compile user-supplied glob pattern (* / ?) into a case-insensitive regex."""
     s = str(pat or "").strip()

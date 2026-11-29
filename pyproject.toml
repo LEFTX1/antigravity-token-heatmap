@@ -1,6 +1,6 @@
 [project]
 name = "antigravity-token-heatmap"
-version = "3.3.0"
+version = "3.4.0"
 description = "Local-first AI engineering telemetry cockpit MCP App for Google Antigravity and Gemini CLI."
 readme = "README.md"
 requires-python = ">=3.10"

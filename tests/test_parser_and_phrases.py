@@ -6,8 +6,22 @@ import json
 from pathlib import Path
 
 from heatmap.constants import CACHE_VERSION
-from heatmap.metadata import clean_user_prompt_body, compile_user_wildcard
+from heatmap.metadata import clean_ai_reply_text, clean_user_prompt_body, compile_user_wildcard
 from heatmap.parser import parse_transcript
+
+
+def test_clean_ai_reply_text_strips_code_urls_and_paths() -> None:
+    raw = (
+        "**核心方案已完成**！请直接检查 `src/main.py` 与 [文档](https://example.com/docs) "
+        "或 `C:\\repo\\app.py`\n```python\nprint('抱歉')\n```\n完美验证通过。"
+    )
+    cleaned = clean_ai_reply_text(raw)
+    assert "core" not in cleaned.lower()
+    assert "核心方案已完成" in cleaned
+    assert "https://example.com" not in cleaned
+    assert "C:\\repo" not in cleaned
+    assert "抱歉" not in cleaned
+    assert "完美验证通过" in cleaned
 
 
 def test_clean_user_prompt_body_strips_xml_wrappers() -> None:
@@ -64,16 +78,35 @@ def test_parse_transcript_excludes_sleep_gaps_and_legacy_top_runs(tmp_path: Path
                 {"name": "run_command", "args": {"CommandLine": "pytest -v"}},
             ],
         },
+        {
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-4-hydrogen-high",
+            "created_at": "2026-11-28T10:15:00+08:00",
+            "content": "**核心重构已完成**，可直接验证通过！\n| 模块 | 状态 |\n| --- | --- |\n| core | ok |\n```bash\npytest -v\n```",
+        },
+        {
+            "source": "MODEL",
+            "type": "PLANNER_RESPONSE",
+            "model": "gemini-4-hydrogen-high",
+            "created_at": "2026-11-28T10:16:00+08:00",
+            "content": "Task completed and findings reported to the caller via `send_message`.",
+        },
     ]
     log_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
 
     parsed = parse_transcript(str(log_path))
     assert parsed is not None
-    assert parsed["v8"] == CACHE_VERSION
+    assert parsed["v9"] == CACHE_VERSION
     assert "top_runs" not in parsed
     assert parsed["run_durations"] == [2.0]
     assert parsed["max_parallel_tools"] == 2
     assert parsed["multi_tool_steps"] == 1
     assert parsed["prompt_events"] == [["继续完成核心模块重构并验证", 2.0, 3]]
+    assert parsed["ai_stats"][0] == 1
+    assert parsed["ai_stats"][2:] == [1, 1, 1]
+    assert parsed["ai_rules"]["ai_direct"] == [1, 1]
+    assert parsed["ai_rules"]["ai_done"] == [1, 1]
+    assert parsed["ai_rules"]["ai_verify"] == [1, 1]
     assert len(parsed["unique_files"]) == 1 and len(parsed["unique_files"][0]) == 12
     assert parsed["file_rw"]["src/main.py"][:2] == [1, 1]

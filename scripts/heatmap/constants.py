@@ -14,7 +14,7 @@ APP_DATA_ROOTS = [
     os.path.join(os.path.expanduser("~"), ".gemini", "antigravity-cli"),
 ]
 
-CACHE_VERSION = 8
+CACHE_VERSION = 9
 CACHE_FILENAME = f"transcript_cache_v{CACHE_VERSION}.json"
 
 MODEL_LABELS = {
@@ -180,4 +180,23 @@ DEFAULT_PHRASE_RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
     ("analyze", "分析 / 调研*", "分析 / 研究 / 调研 / 排查 / 对比", re.compile(r"(分析|研究|调研|排查|对比|评估|深挖|\banaly[sz]e\b|\bresearch\b|\baudit\b)", re.I)),
     ("optimize", "优化 / 美化*", "优化 / 美化 / 改进 / 完善 / optimize", re.compile(r"(优化|美化|改进|完善|打磨|重构|\boptimi[sz]e\b|\bimprove\b|\bpolish\b|\brefactor\b)", re.I)),
     ("modify", "修改 / 调整*", "改一下 / 修改 / 改成 / 换成 / 调整", re.compile(r"(改一下|修改|改成|换成|调整|替换|删掉|去掉|\bmodify\b|\breplace\b|\bremove\b)", re.I)),
+]
+
+DEFAULT_AI_PHRASE_RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
+    ("ai_direct", "直接 / 自动*", "直接 / 一键 / 自动 / directly", re.compile(r"(直接|一键|自动|\bdirectly\b|\bautomatically\b)", re.I)),
+    ("ai_verify", "验证 / 检查 / 确认*", "验证 / 测试 / 检查 / 核验 / 确认 / verify", re.compile(r"(验证|测试|检查|核验|确认|排查|\bverif(?:y|ied)\b|\bcheck\b|\bconfirm\b)", re.I)),
+    ("ai_action", "正在 / 让我 / 先看*", "正在 / 让我 / 我来 / 先看 / 先检查 / let me", re.compile(r"(正在|让我|我来|先检查|先看|先帮|\blet me\b|\bi'll\b|\bchecking\b)", re.I)),
+    ("ai_core", "核心 / 关键 / 本质*", "核心 / 关键 / 本质 / 根本 / core / key", re.compile(r"(核心|关键|本质|根本|\bcore\b|\bkey\b)", re.I)),
+    ("ai_complete", "完全 / 彻底*", "完全 / 彻底 / completely", re.compile(r"(完全|彻底|\bcompletely\b|\bthoroughly\b)", re.I)),
+    ("ai_plan", "方案 / 架构 / 思路*", "方案 / 架构 / 思路 / 策略 / approach", re.compile(r"(方案|架构|思路|策略|机制|\bapproach\b|\barchitecture\b)", re.I)),
+    ("ai_suggest", "建议 / 推荐*", "建议 / 推荐 / 可以考虑 / 不妨 / suggest", re.compile(r"(建议|推荐|可以考虑|不妨|\brecommend\b|\bsuggest\b)", re.I)),
+    ("ai_done", "已完成 / 已修复*", "已完成 / 已修复 / 已更新 / 已重构 / 已解决 / done", re.compile(r"(已完成|已经完成|全部完成|已修复|修复了|已更新|已修改|已同步|已重构|已解决|已就绪|搞定|\bcompleted\b|\bfixed\b|\bresolved\b)", re.I)),
+    ("ai_caution", "注意 / 风险 / 避坑*", "注意 / 留意 / 务必 / 风险 / 隐患 / 陷阱 / 避坑", re.compile(r"(注意|留意|务必|风险|隐患|陷阱|避坑|\bcaveat\b|\bwarning\b)", re.I)),
+    ("ai_next", "接下来 / 下一步*", "接下来 / 下面 / 下一步 / 随后 / next", re.compile(r"(接下来|下面|下一步|随后|\bnext step\b)", re.I)),
+    ("ai_emphasis", "非常 / 极其 / 特别*", "非常 / 极其 / 特别 / extremely", re.compile(r"(非常|极其|特别|\bextremely\b|\bvery\b)", re.I)),
+    ("ai_summary", "总结 / 综上 / 结论*", "总结 / 汇总 / 结论 / 综上 / 简单来说 / summary", re.compile(r"(总结|汇总|结论|综上|简单来说|一句话|\bsummary\b|\bin short\b)", re.I)),
+    ("ai_praise", "完美 / 太棒了 / 清晰*", "完美 / 太棒了 / 很好 / 非常棒 / 清晰 / 丝滑 / awesome", re.compile(r"(完美|太棒了|很好|非常棒|清晰|干净利落|丝滑|\bawesome\b|\bperfect\b|\bgreat\b)", re.I)),
+    ("ai_ack", "好的 / 没问题 / 明白*", "好的 / 没问题 / 明白 / 收到 / 当然 / sure", re.compile(r"(好的|没问题|明白|收到|当然|\bsure\b|\bgot it\b)", re.I)),
+    ("ai_agree", "确实 / 没错 / 准确*", "确实 / 没错 / 说得对 / 一针见血 / 完全正确 / spot on", re.compile(r"(确实|没错|说得对|一针见血|非常准确|完全正确|\bgood catch\b|\bspot on\b|\bexactly\b)", re.I)),
+    ("ai_apology", "抱歉 / 不好意思*", "抱歉 / 对不起 / 不好意思 / 失误 / sorry", re.compile(r"(抱歉|对不起|不好意思|我的失误|\bsorry\b|\bapologi[sz]e\b|\bmy bad\b)", re.I)),
 ]

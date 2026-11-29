@@ -26,6 +26,7 @@ def main() -> None:
             "archetypes": res.get("archetypes"),
             "autonomy": res.get("autonomy"),
             "promptPhrases": res.get("promptPhrases"),
+            "aiPhrases": res.get("aiPhrases"),
             "convDetailsCount": len(res.get("convDetails") or {}),
             "convIndexCount": len(res.get("convIndex") or []),
         }

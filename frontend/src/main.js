@@ -53,7 +53,7 @@ import {
 } from './components/session_modal.js';
 import { renderStoriesModal } from './components/stories_modal.js';
 
-const app = new App({ name: 'Token Heatmap', version: '3.3.0' }, {});
+const app = new App({ name: 'Token Heatmap', version: '3.4.0' }, {});
 
 const state = {
   data: null,
@@ -71,6 +71,7 @@ const state = {
   finopsTab: 'finops',
   arsenalTab: 'actions',
   projTab: 'files',
+  phraseSide: 'user',
   selectedConvId: null,
   loadingConvId: null,
   windowDays: 0,
@@ -266,7 +267,7 @@ function render() {
       <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
       <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderEngineeringSection(data, { state })}
-      <div id="sec-autonomy-wrap">${renderAutonomySection(data, { fmtNum, escapeHtml })}</div>
+      <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderAchievementsSection(data, { state })}
 
       <div class="split-2" id="sec-rhythm">
@@ -422,7 +423,7 @@ function rerenderEngineering(data) {
   hideSmartTooltip(true);
 }
 
-async function updateCustomPhrases(nextList) {
+async function savePhrasePref(argKey, nextList) {
   const clean = [];
   const seen = new Set();
   for (const raw of nextList || []) {
@@ -435,41 +436,62 @@ async function updateCustomPhrases(nextList) {
     if (clean.length >= 12) break;
   }
   try {
-    await app.callServerTool({ name: 'save_ui_prefs', arguments: { custom_phrases: clean } });
+    await app.callServerTool({ name: 'save_ui_prefs', arguments: { [argKey]: clean } });
     await refresh(state.windowDays);
   } catch {
     showToast('保存自定义通配符失败');
   }
 }
 
+function rerenderAutonomy(data) {
+  const wrap = document.getElementById('sec-autonomy-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = renderAutonomySection(data, state, { fmtNum, escapeHtml });
+  bindAutonomyEvents(wrap, data);
+  upgradeNativeTooltips(wrap);
+  hideSmartTooltip(true);
+}
+
 function bindAutonomyEvents(scope, data) {
   if (!scope) return;
-  const submitCustom = () => {
-    const inp = scope.querySelector('#custom-phrase-input');
-    const val = String(inp?.value || '').trim();
-    if (!val) return;
-    const cur = Array.isArray(data?.prefs?.customPhrases) ? data.prefs.customPhrases : [];
-    if (cur.some((x) => x.toLowerCase() === val.toLowerCase())) {
-      showToast('该通配符规则已存在');
-      return;
-    }
-    updateCustomPhrases([...cur, val]);
-  };
-  scope.querySelector('#btn-add-phrase')?.addEventListener('click', submitCustom);
-  scope.querySelector('#custom-phrase-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      submitCustom();
-    }
-  });
-  scope.querySelectorAll('[data-del-phrase]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const targetPat = btn.getAttribute('data-del-phrase') || '';
-      const cur = Array.isArray(data?.prefs?.customPhrases) ? data.prefs.customPhrases : [];
-      updateCustomPhrases(cur.filter((x) => x !== targetPat));
+  scope.querySelectorAll('[data-phrase-side]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.phraseSide = el.getAttribute('data-phrase-side') === 'ai' ? 'ai' : 'user';
+      rerenderAutonomy(data);
     });
   });
+
+  const bindRuleInput = (inputSel, btnSel, delAttr, prefField, toolArg) => {
+    const submit = () => {
+      const inp = scope.querySelector(inputSel);
+      const val = String(inp?.value || '').trim();
+      if (!val) return;
+      const cur = Array.isArray(data?.prefs?.[prefField]) ? data.prefs[prefField] : [];
+      if (cur.some((x) => x.toLowerCase() === val.toLowerCase())) {
+        showToast('该通配符规则已存在');
+        return;
+      }
+      savePhrasePref(toolArg, [...cur, val]);
+    };
+    scope.querySelector(btnSel)?.addEventListener('click', submit);
+    scope.querySelector(inputSel)?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      }
+    });
+    scope.querySelectorAll(`[${delAttr}]`).forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const targetPat = btn.getAttribute(delAttr) || '';
+        const cur = Array.isArray(data?.prefs?.[prefField]) ? data.prefs[prefField] : [];
+        savePhrasePref(toolArg, cur.filter((x) => x !== targetPat));
+      });
+    });
+  };
+
+  bindRuleInput('#custom-phrase-input', '#btn-add-phrase', 'data-del-phrase', 'customPhrases', 'custom_phrases');
+  bindRuleInput('#custom-ai-phrase-input', '#btn-add-ai-phrase', 'data-del-ai-phrase', 'customAiPhrases', 'custom_ai_phrases');
 }
 
 function bindEngineeringEvents(scope, data) {

@@ -55,10 +55,13 @@ gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 </p>
 
 <details>
-<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航与高频通配符 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
+<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航 / Gemini 回复高频词 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
 <br/>
 <p align="center">
   <img src="docs/preview-autonomy.png" alt="Single-Prompt Active Autonomy & Bilingual Wildcard Command Frequency" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/preview-ai-phrases.png" alt="Gemini Reply Frequent Words, Formatting DNA and Custom Wildcards" width="100%" />
 </p>
 <p align="center">
   <img src="docs/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" />
@@ -83,7 +86,7 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 | **8 KPI Tiles + 7D Rolling Momentum** | Live `↗/↘` 7-day delta pills, micro wave charts, and grounded engineering breakdowns (output per turn, Read/Write ratio, code writes, edit hit rate, unique files touched). |
 | **Today Activity Rings & 6-Axis Radar** | Tri-ring daily goals (Fresh Tokens / Turns / Streak), Human-AI leverage ratio, flow endurance, code edit first-pass hit rate, API-equivalent cache savings benchmark, and hoverable 6-axis radar with live exact math formulas. |
 | **Energy Contribution Heatmap** | Interactive square grid (`Auto` / `3M` / `6M` / `1Y`, auto-compact 4W/6W layout in 7D/30D views), metric switcher (`净耗` / `输出` / `轮次`), live gamma slider (`γ`) persisted across sessions, and clickable per-day drill-down strip. |
-| **Single-Prompt Active Autonomy & Wildcards** | Unified side-by-side telemetry: Left tracks pure active agent execution (`>6m` idle/approval gaps stripped), P50/P90/Avg/Max runtime, 4 duration buckets, and `<30字` vs `≥100字` XML-cleaned spec depth; Right tracks **Bilingual Wildcard Command Rules & Custom `*` Patterns** (`怎么/为什么*`, `直接/全部*`, `继续*`, `优化/美化*`, plus custom rules persisted in `prefs.json`) with execution leverage. |
+| **Single-Prompt Autonomy & Bi-Directional Wildcards** | Unified side-by-side telemetry: Left tracks pure active agent execution (`>6m` idle/approval gaps stripped), P50/P90/Avg/Max runtime, 4 duration buckets, and `<30字` vs `≥100字` XML-cleaned spec depth; Right switches between **My Commands** (`怎么/为什么*`, `直接/全部*`, `继续*`) and **Gemini Replies** (`直接/自动*`, `验证/检查*`, `正在/让我*`, plus formatting DNA: bold/table/code/apology rates), with custom `*` rules persisted in `prefs.json`. |
 | **Context Health, Archetypes & Subagent Rollup** | Calibrated multi-signal archetype distribution, subagent token rollup into parent sessions & projects, max/P90 context peaks, `CHECKPOINT` counts, and honest error attribution. |
 | **API Benchmark & 7D Momentum** | Tiered public API equivalent benchmark (`$saved` by Prompt Cache hits without negative double-counting, strictly sorted) alongside a 7-day vs previous-7-day velocity comparison table. |
 | **Engineering Actions, MCP & Projects** | Semantic action distribution, MCP plugin stats, normalized CLI runtimes, **path-deduplicated Hot Project Files**, and generic umbrella-aware dominant-ratio Project Allocation rankings (with subagent spend rolled up). |

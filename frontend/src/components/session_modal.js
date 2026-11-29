@@ -228,6 +228,8 @@ export function buildMarkdownReport(data, fmtNum) {
   const convs = (data.topConvs || []).slice(0, 5);
   const topRules = (pp.rules || []).slice(0, 5);
   const topRule0 = topRules[0];
+  const ai = data.aiPhrases || {};
+  const aiTop3 = (ai.rules || []).slice(0, 3);
   const winDays = Number(data.windowDays || 0);
   const winLbl = winDays === 7 ? '近 7 天' : winDays === 30 ? '近 30 天' : '全周期';
   const unlocked = (data.achievements || []).filter((b) => b.unlocked);
@@ -252,6 +254,7 @@ export function buildMarkdownReport(data, fmtNum) {
     `## 单指令自主续航 & 高频指令词`,
     `- **纯活跃自主续航**：实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · P50 ${auto.p50Min || 0}m / P90 ${auto.p90Min || 0}m / **最长 ${auto.maxMin || 0}m**（≥5m 深潜 ${auto.longRunsCount || 0} 次 · 并发峰值 ${auto.maxParallelTools || 1} 工具/步）`,
     topRule0 ? `- **#1 高频指令词**：\`${topRule0.label}\`（发送 ${topRule0.count} 次 · 均撬动 ${topRule0.avgMin}m / ${topRule0.avgTools} 工具）` : `- **高频指令词**：暂无统计`,
+    aiTop3.length ? `- **Gemini 回复高频词**：共 ${(ai.totalReplies || 0).toLocaleString()} 条回复（均 ${ai.avgChars || 0} 字 · ${ai.boldPct || 0}% 爱加粗）· Top 3：${aiTop3.map((r) => `\`${r.label}\`(${r.pct}%)`).join('、')}` : `- **Gemini 回复高频词**：暂无统计`,
     ...topRules.map((r, i) => `  ${i + 1}. **${r.label}**：${r.count} 次 (${r.pct}%) · 均 ${r.avgMin}m / ${r.avgTools} 工具`),
     ``,
     `## 上下文体检 & API 参照`,

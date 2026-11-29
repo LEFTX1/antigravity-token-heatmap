@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from . import constants
 from .aggregator import collect_heatmap_data, get_single_session_detail
-from .metadata import classify_conv_archetype, clean_user_prompt_body, compile_user_wildcard
+from .metadata import (
+    classify_conv_archetype,
+    clean_ai_reply_text,
+    clean_user_prompt_body,
+    compile_user_wildcard,
+)
 from .parser import parse_transcript
 from .storage import _MEM_CACHE, get_data_dir, load_ui_prefs, save_ui_prefs
 
@@ -14,6 +19,7 @@ __all__ = [
     "APP_DATA_ROOTS",
     "_MEM_CACHE",
     "classify_conv_archetype",
+    "clean_ai_reply_text",
     "clean_user_prompt_body",
     "collect_heatmap_data",
     "compile_user_wildcard",

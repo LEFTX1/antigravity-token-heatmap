@@ -2,6 +2,15 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.4.0] - 2026-11-29
+
+### Added
+- **Gemini Reply Frequent Words & Style DNA (`aiPhrases`, `v9` cache)**:
+  - Parses `PLANNER_RESPONSE` replies in local transcripts, strips fenced code blocks, inline code, URLs, and file paths via `clean_ai_reply_text()`, and tracks 16 curated bilingual AI expression rules (`直接 / 自动*`, `验证 / 检查 / 确认*`, `正在 / 让我 / 先看*`, `核心 / 关键 / 本质*`, `已完成 / 已修复*`, `抱歉 / 不好意思*`, etc.).
+  - Computes Gemini formatting DNA metrics: total replies, average character length, bold (`**`), Markdown table, fenced code block, and apology percentages.
+  - Supports custom AI reply `*` wildcard rules persisted via `prefs.json` (`customAiPhrases`) with memoized on-demand streaming scans.
+  - Added right-column switcher (`我的指令` / `Gemini 回复`) in `#sec-autonomy` with Style DNA chips, violet-sky bars, and Markdown report integration.
+
 ## [3.3.0] - 2026-11-29
 
 ### Changed

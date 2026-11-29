@@ -233,11 +233,14 @@ export function renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })
   `;
 }
 
-export function renderAutonomySection(data, { escapeHtml }) {
+export function renderAutonomySection(data, state, { escapeHtml }) {
   const auto = data.autonomy || {};
   const pp = data.promptPhrases || {};
+  const ai = data.aiPhrases || {};
+  const phraseSide = state?.phraseSide === 'ai' ? 'ai' : 'user';
   const buckets = Array.isArray(auto.buckets) ? auto.buckets : [];
   const rules = Array.isArray(pp.rules) ? pp.rules : [];
+  const aiRules = Array.isArray(ai.rules) ? ai.rules : [];
   const pcmp = auto.promptComparison || {};
   const shortP = pcmp.short || {};
   const detailP = pcmp.detailed || {};
@@ -249,15 +252,22 @@ export function renderAutonomySection(data, { escapeHtml }) {
     gte15m: '#a855f7',
   };
 
-  if (!auto.totalRuns && !rules.length) return '';
+  if (!auto.totalRuns && !rules.length && !aiRules.length) return '';
 
   const customRules = rules.filter((r) => r.isCustom);
   const builtinRules = rules.filter((r) => !r.isCustom);
   const shownRules = [...customRules, ...builtinRules.slice(0, Math.max(4, 10 - customRules.length))];
   const maxRuleCnt = Math.max(1, ...shownRules.map((r) => Number(r.count || 0)));
+
+  const customAiRules = aiRules.filter((r) => r.isCustom);
+  const builtinAiRules = aiRules.filter((r) => !r.isCustom);
+  const shownAiRules = [...customAiRules, ...builtinAiRules.slice(0, Math.max(4, 9 - customAiRules.length))];
+  const maxAiCnt = Math.max(1, ...shownAiRules.map((r) => Number(r.replyCount || 0)));
+
   const bestLev = [...rules]
     .filter((r) => Number(r.count || 0) >= 5)
     .sort((a, b) => Number(b.avgTools || 0) - Number(a.avgTools || 0))[0];
+  const topAi = aiRules[0];
 
   const deepPct =
     auto.totalRuns > 0
@@ -282,16 +292,85 @@ export function renderAutonomySection(data, { escapeHtml }) {
   }
   if (bestLev) {
     takeawayParts.push(
-      `高频指令词中 <b>${escapeHtml(bestLev.label)}</b> 驱动最深，均达 <b>${bestLev.avgTools} 工具/次</b>（${bestLev.avgMin}m）`
+      `指令词中 <b>${escapeHtml(bestLev.label)}</b> 驱动最深，均达 <b>${bestLev.avgTools} 工具/次</b>`
     );
   }
+  if (topAi) {
+    takeawayParts.push(
+      `Gemini 回复最常出现 <b>${escapeHtml(topAi.label)}</b>（${topAi.pct}% 回复 · ${ai.boldPct || 0}% 爱加粗）`
+    );
+  }
+
+  const rightBodyHtml =
+    phraseSide === 'ai'
+      ? `
+          <div class="ai-dna-strip">
+            <span class="ai-dna-chip accent">共 <b>${(ai.totalReplies || 0).toLocaleString()}</b> 条回复 · 均 <b>${(ai.avgChars || 0).toLocaleString()}</b> 字</span>
+            <span class="ai-dna-chip" title="包含 **加粗** 的回复占比"><b>${ai.boldPct || 0}%</b> 爱加粗</span>
+            <span class="ai-dna-chip" title="包含 Markdown 表格的回复占比"><b>${ai.tablePct || 0}%</b> 爱画表</span>
+            <span class="ai-dna-chip" title="包含 \`\`\` 代码块的回复占比"><b>${ai.codePct || 0}%</b> 贴代码</span>
+            <span class="ai-dna-chip" title="含 抱歉 / 不好意思 / sorry 的回复占比"><b>${ai.apologyPct || 0}%</b> 会道歉</span>
+          </div>
+          <div class="phrase-list">
+            ${
+              shownAiRules.length
+                ? shownAiRules
+                    .map((r) => {
+                      const w = Math.max(4, Math.round((Number(r.replyCount || 0) / maxAiCnt) * 100));
+                      const tip = `${r.label}（匹配 ${r.pattern}）· 命中 ${r.replyCount} 条 Gemini 回复 (${r.pct}%) · 累计出现 ${r.occCount} 次`;
+                      return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#a855f7">
+                        <div class="phrase-row-top">
+                          <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
+                          <span class="phrase-meta">
+                            <b>${Number(r.replyCount || 0).toLocaleString()} 条</b>
+                            <small>${r.pct}%</small>
+                            <span class="phrase-lev">共 ${Number(r.occCount || 0).toLocaleString()} 次</span>
+                            ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-ai-phrase="${escapeHtml(r.pattern)}" title="删除此 Gemini 词规则">×</button>` : ''}
+                          </span>
+                        </div>
+                        <div class="phrase-bar-track"><div class="phrase-bar-fill is-ai" style="width:${w}%"></div></div>
+                      </div>`;
+                    })
+                    .join('')
+                : `<div class="empty-mini">当前时间窗暂无 Gemini 回复词统计</div>`
+            }
+          </div>
+          <div class="phrase-add-bar">
+            <input type="text" id="custom-ai-phrase-input" class="phrase-input" maxlength="24" placeholder="新增 Gemini 词如 抱歉* / 太棒了* / 搞定*" autocomplete="off" />
+            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-ai-phrase">+ 添加 AI 词</button>
+          </div>`
+      : `
+          <div class="phrase-list">
+            ${shownRules
+              .map((r) => {
+                const w = Math.max(4, Math.round((Number(r.count || 0) / maxRuleCnt) * 100));
+                const tip = `${r.label}（匹配 ${r.pattern}）· 发送 ${r.count} 次 (${r.pct}%) · 平均撬动 ${r.avgMin} 分钟 / ${r.avgTools} 次工具`;
+                return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#38bdf8">
+                  <div class="phrase-row-top">
+                    <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
+                    <span class="phrase-meta">
+                      <b>${Number(r.count || 0).toLocaleString()} 次</b>
+                      <small>${r.pct}%</small>
+                      <span class="phrase-lev">均 ${r.avgMin}m · ${r.avgTools}工具</span>
+                      ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-phrase="${escapeHtml(r.pattern)}" title="删除此通配符">×</button>` : ''}
+                    </span>
+                  </div>
+                  <div class="phrase-bar-track"><div class="phrase-bar-fill" style="width:${w}%"></div></div>
+                </div>`;
+              })
+              .join('')}
+          </div>
+          <div class="phrase-add-bar">
+            <input type="text" id="custom-phrase-input" class="phrase-input" maxlength="24" placeholder="新增通配符如 重来* / 美化* / refactor*" autocomplete="off" />
+            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-phrase">+ 添加通配符</button>
+          </div>`;
 
   return `
     <section id="sec-autonomy" class="surface">
       <div class="section-head">
         <div class="sec-title-line">
           <h2 class="section-title">${uiIcon('clock', 16)} <span>单指令自主续航与高频词</span></h2>
-          <span class="sec-chip" title="实测 ${(auto.totalRuns || 0).toLocaleString()} 次连续自主推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条干净指令">实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条指令 · 并发峰值 ${auto.maxParallelTools || 1}/步</span>
+          <span class="sec-chip" title="实测 ${(auto.totalRuns || 0).toLocaleString()} 次连续自主推进 · ${(pp.totalPrompts || 0).toLocaleString()} 条指令 · ${(ai.totalReplies || 0).toLocaleString()} 条 AI 回复">实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · ${(pp.totalPrompts || 0).toLocaleString()} 指令 / ${(ai.totalReplies || 0).toLocaleString()} 回复 · 峰值 ${auto.maxParallelTools || 1}/步</span>
         </div>
       </div>
 
@@ -364,7 +443,7 @@ export function renderAutonomySection(data, { escapeHtml }) {
           ${
             takeawayParts.length
               ? `<div class="auto-takeaway">
-                  <div class="auto-tk-title">续航效能诊断</div>
+                  <div class="auto-tk-title">续航与交互诊断</div>
                   <p>${takeawayParts.join('；')}。</p>
                 </div>`
               : ''
@@ -372,34 +451,17 @@ export function renderAutonomySection(data, { escapeHtml }) {
         </div>
 
         <div class="autonomy-right">
-          <div class="ctx-sub-head">
-            <span>高频指令词 · 通配符频次</span>
-            <small>支持 <code>*</code> 通配 · 共 ${(pp.totalPrompts || 0).toLocaleString()} 条指令</small>
+          <div class="phrase-col-head">
+            <div class="ctx-sub-head" style="flex:1 1 auto">
+              <span>${phraseSide === 'ai' ? 'Gemini 回复高频词 · 通配符频次' : '高频指令词 · 通配符频次'}</span>
+              <small>支持 <code>*</code> 通配 · 共 ${(phraseSide === 'ai' ? ai.totalReplies || 0 : pp.totalPrompts || 0).toLocaleString()} ${phraseSide === 'ai' ? '条回复' : '条指令'}</small>
+            </div>
+            <div class="range-switch" role="tablist" aria-label="人机词频切换">
+              <button type="button" class="range-btn icon-tab ${phraseSide === 'user' ? 'active' : ''}" data-phrase-side="user">${uiIcon('chat', 11)} <span>我的指令</span></button>
+              <button type="button" class="range-btn icon-tab ${phraseSide === 'ai' ? 'active' : ''}" data-phrase-side="ai">${uiIcon('brain', 11)} <span>Gemini 回复</span></button>
+            </div>
           </div>
-          <div class="phrase-list">
-            ${shownRules
-              .map((r) => {
-                const w = Math.max(4, Math.round((Number(r.count || 0) / maxRuleCnt) * 100));
-                const tip = `${r.label}（匹配 ${r.pattern}）· 发送 ${r.count} 次 (${r.pct}%) · 平均撬动 ${r.avgMin} 分钟 / ${r.avgTools} 次工具`;
-                return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#38bdf8">
-                  <div class="phrase-row-top">
-                    <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
-                    <span class="phrase-meta">
-                      <b>${Number(r.count || 0).toLocaleString()} 次</b>
-                      <small>${r.pct}%</small>
-                      <span class="phrase-lev">均 ${r.avgMin}m · ${r.avgTools}工具</span>
-                      ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-phrase="${escapeHtml(r.pattern)}" title="删除此通配符">×</button>` : ''}
-                    </span>
-                  </div>
-                  <div class="phrase-bar-track"><div class="phrase-bar-fill" style="width:${w}%"></div></div>
-                </div>`;
-              })
-              .join('')}
-          </div>
-          <div class="phrase-add-bar">
-            <input type="text" id="custom-phrase-input" class="phrase-input" maxlength="24" placeholder="新增通配符如 重来* / 美化* / refactor*" autocomplete="off" />
-            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-phrase">+ 添加通配符</button>
-          </div>
+          ${rightBodyHtml}
         </div>
       </div>
     </section>

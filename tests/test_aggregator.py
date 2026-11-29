@@ -40,6 +40,13 @@ def test_collect_heatmap_data_rollup_and_schema(tmp_path: Path, monkeypatch) -> 
                 "thinking": "Analyzing architecture carefully...",
                 "tool_calls": [{"name": "write_to_file", "args": {"TargetFile": "demo/app.py"}}],
             },
+            {
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-11-28T09:04:00+08:00",
+                "content": "**完美搞定**！直接验证核心重构已完成。",
+            },
         ],
     )
     _write_transcript(
@@ -83,7 +90,13 @@ def test_collect_heatmap_data_rollup_and_schema(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(constants, "APP_DATA_ROOTS", [str(app_root)])
     storage._MEM_CACHE.clear()
     try:
-        storage.save_ui_prefs(str(data_dir), granularity=65, theme_mode="dark", custom_phrases=["重构*"])
+        storage.save_ui_prefs(
+            str(data_dir),
+            granularity=65,
+            theme_mode="dark",
+            custom_phrases=["重构*"],
+            custom_ai_phrases=["完美*"],
+        )
 
         payload = aggregator.collect_heatmap_data(data_dir=str(data_dir), window_days=0)
 
@@ -94,7 +107,14 @@ def test_collect_heatmap_data_rollup_and_schema(tmp_path: Path, monkeypatch) -> 
         assert "topRuns" not in payload["autonomy"]
         assert "topExact" not in payload["promptPhrases"]
         assert payload["prefs"]["customPhrases"] == ["重构*"]
+        assert payload["prefs"]["customAiPhrases"] == ["完美*"]
         assert any(r["isCustom"] and r["pattern"] == "重构*" for r in payload["promptPhrases"]["rules"])
+        assert payload["aiPhrases"]["totalReplies"] == 1
+        assert payload["aiPhrases"]["boldPct"] == 100.0
+        assert any(
+            r["isCustom"] and r["pattern"] == "完美*" and r["replyCount"] == 1
+            for r in payload["aiPhrases"]["rules"]
+        )
 
         top_conv = payload["topConvs"][0]
         assert top_conv["id"] == parent_id

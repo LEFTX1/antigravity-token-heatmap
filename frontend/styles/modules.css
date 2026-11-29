@@ -1490,3 +1490,37 @@
 }
 .phrase-input:focus { border-color: var(--blue); }
 .phrase-add-btn { flex-shrink: 0; white-space: nowrap; }
+.phrase-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ai-dna-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ai-dna-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--fg-muted);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.ai-dna-chip b { color: var(--fg); }
+.ai-dna-chip.accent {
+  border-color: rgba(168, 85, 247, 0.35);
+  color: #c084fc;
+}
+:root[data-theme="light"] .ai-dna-chip.accent {
+  color: #7e22ce;
+  border-color: rgba(126, 34, 206, 0.28);
+}
+.phrase-bar-fill.is-ai {
+  background: linear-gradient(90deg, #a855f7, #38bdf8);
+}

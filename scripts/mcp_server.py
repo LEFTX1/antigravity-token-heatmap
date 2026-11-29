@@ -129,12 +129,14 @@ def save_ui_prefs(
     granularity: int = None,
     theme_mode: str = None,
     custom_phrases: list[str] = None,
+    custom_ai_phrases: list[str] = None,
 ) -> types.CallToolResult:
     prefs = heatmap_stats.save_ui_prefs(
         DATA_DIR,
         granularity=granularity,
         theme_mode=theme_mode,
         custom_phrases=custom_phrases,
+        custom_ai_phrases=custom_ai_phrases,
     )
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=f"已保存偏好：granularity={prefs['granularity']} theme={prefs['themeMode']}")],
