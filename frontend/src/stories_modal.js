@@ -31,17 +31,25 @@ export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
     ? Math.round(radar.reduce((acc, ax) => acc + Number(ax.score || 0), 0) / radar.length)
     : 0;
 
+  const auto = data.autonomy || {};
+  const topExact0 = (data.promptPhrases?.topExact || [])[0];
+  const winTag = Number(data.windowDays || 0) === 7 ? '近 7 天' : Number(data.windowDays || 0) === 30 ? '近 30 天' : '';
+
   let bodyHtml = '';
   if (idx === 0) {
     bodyHtml = `
-      <div class="story-kicker">01 · 启航印记</div>
+      <div class="story-kicker">01 · 启航印记${winTag ? ` · ${winTag}` : ''}</div>
       ${uiIcon('brand', 54, 'story-hero-ico')}
       <div class="story-big-num">${s.activeDays || 0} <small>天活跃</small></div>
       <div class="story-chips-grid">
         <div class="story-stat-card" data-tip="主指挥对话 + 派生子代理节点"><span class="story-stat-ico">${uiIcon('chat', 13)}</span><strong>${s.mainConvs || 0} + ${s.subConvs || 0}</strong><em class="story-stat-lbl">主对话 / 子代理</em></div>
         <div class="story-stat-card" data-tip="模型交互总轮次"><span class="story-stat-ico">${uiIcon('bolt', 13)}</span><strong>${(s.totalCalls || 0).toLocaleString()} 次</strong><em class="story-stat-lbl">交互总轮次</em></div>
         <div class="story-stat-card" data-tip="源码编辑写入落盘总次数"><span class="story-stat-ico">${uiIcon('code', 13)}</span><strong>${(data.tools?.writes || 0).toLocaleString()} 次</strong><em class="story-stat-lbl">代码落盘修改</em></div>
-        <div class="story-stat-card" data-tip="单次最长不间断编码心流"><span class="story-stat-ico">${uiIcon('clock', 13)}</span><strong>${lev.longestFlowHours || 0} 小时</strong><em class="story-stat-lbl">单次最长心流</em></div>
+        ${
+          topExact0
+            ? `<div class="story-stat-card" data-tip="出现次数最多的高频短口头禅"><span class="story-stat-ico">${uiIcon('fire', 13)}</span><strong>「${escapeHtmlFn(topExact0.text)}」×${topExact0.count}</strong><em class="story-stat-lbl">#1 高频咒语 (${auto.maxMin || 0}m 最长续航)</em></div>`
+            : `<div class="story-stat-card" data-tip="单指令纯活跃连续自主执行纪录"><span class="story-stat-ico">${uiIcon('clock', 13)}</span><strong>${auto.maxMin || lev.longestFlowHours || 0} ${auto.maxMin ? '分钟' : '小时'}</strong><em class="story-stat-lbl">单指令最长续航</em></div>`
+        }
       </div>`;
   } else if (idx === 1) {
     bodyHtml = `
@@ -157,7 +165,7 @@ export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
       <div class="modal-dialog story-dialog mood-${idx}" role="dialog" aria-modal="true" aria-label="战绩回顾 Stories">
         <div class="story-prog-row">${progBars}</div>
         <div class="story-top-ctrl">
-          <span class="sec-chip">${idx + 1} / ${totalSlides}</span>
+          <span class="sec-chip">${idx + 1} / ${totalSlides}${winTag ? ` · ${winTag}` : ''}</span>
           <button type="button" class="btn ghost icon-btn" id="btn-story-close" data-tip="关闭">${uiIcon('close', 14)}</button>
         </div>
 

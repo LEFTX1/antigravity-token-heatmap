@@ -55,10 +55,13 @@ gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 </p>
 
 <details>
-<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
+<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航 / 常用口头禅 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
 <br/>
 <p align="center">
-  <img src="docs/preview-autonomy.png" alt="Single-Prompt Autonomy Runs and Parallelism Leaderboard" width="100%" />
+  <img src="docs/preview-autonomy.png" alt="Single-Prompt Active Autonomy Runs and Parallelism Leaderboard" width="100%" />
+</p>
+<p align="center">
+  <img src="docs/preview-phrases.png" alt="Prompt Catchphrases, Custom Wildcards and Execution Leverage" width="100%" />
 </p>
 <p align="center">
   <img src="docs/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" />
@@ -75,22 +78,22 @@ gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 
 ## Why This Plugin? · 核心模块全景
 
-Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `CodexBar`, `agentlytics`, Cursor Conversation Insights, WakaTime, Linear Insights, and Apple Fitness / Oura biotelemetry into a single zero-upload **MCP App** running inside Antigravity.
+Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `CodexBar`, `agentlytics`, Cursor Conversation Insights, WakaTime, Linear Insights, and Apple Fitness / Oura biotelemetry into a compact (~340 KB), zero-dependency **MCP App** running inside Antigravity.
 
 | Module · 模块 | Highlights · 核心亮点 |
 | :--- | :--- |
-| **Sticky Nav & Time-Window Switcher** | Section jump pills, passive scroll-spy highlight, global **`全周期 / 30天 / 7天`** window filter, `Ctrl+K` / `⌘K` Command Palette, and 1-click Markdown report export (`导出战报`). |
+| **Sticky Nav & Time-Window Switcher** | Section jump pills, passive scroll-spy highlight, global **`全周期 / 30天 / 7天`** window filter (preserving lifetime streaks, achievements & momentum), `Ctrl+K` / `⌘K` Command Palette, and 1-click Markdown report export (`导出战报`). |
 | **8 KPI Tiles + 7D Rolling Momentum** | Live `↗/↘` 7-day delta pills, micro wave charts, and grounded engineering breakdowns (output per turn, Read/Write ratio, code writes, edit hit rate, unique files touched). |
 | **Today Activity Rings & 6-Axis Radar** | Tri-ring daily goals (Fresh Tokens / Turns / Streak), Human-AI leverage ratio, flow endurance, code edit first-pass hit rate, API-equivalent cache savings benchmark, and hoverable 6-axis radar with live exact math formulas. |
-| **Energy Contribution Heatmap** | Interactive square grid (`Auto` / `3M` / `6M` / `1Y`), metric switcher (`净耗` / `输出` / `轮次`), live gamma color-scale slider (`γ`) persisted across sessions, and clickable per-day drill-down strip. |
-| **Single-Prompt Autonomy Runs** | Measures true unattended agent autonomy (`USER_EXPLICIT` -> final `MODEL` step): P50/P90/Avg/Max runtime, 4 duration buckets (`<1m` to `≥15m`), short (`<30字`) vs detailed (`≥100字`) tool depth comparison, peak parallel tool calls/step, and deduplicated Top-5 clickable flagship runs. |
-| **Context Health & Heavy Sessions** | Tracks max context window, P90 & average peaks, auto-compaction (`CHECKPOINT`) count, 4 context buckets (`<64K` to `500K+`), prompt-recovered Top-4 heavy sessions, edit first-pass hit rate, and honest error attribution. |
+| **Energy Contribution Heatmap** | Interactive square grid (`Auto` / `3M` / `6M` / `1Y`, auto-compact 4W/6W layout in 7D/30D views), metric switcher (`净耗` / `输出` / `轮次`), live gamma slider (`γ`) persisted across sessions, and clickable per-day drill-down strip. |
+| **Single-Prompt Active Autonomy & Catchphrases** | Measures pure active agent execution (`>6m` idle/approval gaps stripped): P50/P90/Avg/Max runtime, `<30字` vs `≥100字` XML-cleaned spec depth, concurrent tool peak, Top-5 deduplicated flagship runs, plus **Prompt Catchphrases & Custom Wildcard Tracker** (`继续*`, `优化*`, custom `*` rules persisted in `prefs.json` + exact phrase capsules with avg runtime/tools leverage). |
+| **Context Health, Archetypes & Subagent Rollup** | Calibrated multi-signal archetype distribution, subagent token rollup into parent sessions & projects, max/P90 context peaks, `CHECKPOINT` counts, and honest error attribution. |
 | **API Benchmark & 7D Momentum** | Tiered public API equivalent benchmark (`$saved` by Prompt Cache hits without negative double-counting, strictly sorted) alongside a 7-day vs previous-7-day velocity comparison table. |
-| **Engineering Actions, MCP & Projects** | Semantic action distribution (with zero internal RPC plumbing), MCP plugin stats, normalized CLI runtimes (`python` / `powershell` / `node` / `baw`), **path-deduplicated Hot Project Files**, and dominant-ratio Project Allocation rankings. |
+| **Engineering Actions, MCP & Projects** | Semantic action distribution, MCP plugin stats, normalized CLI runtimes, **path-deduplicated Hot Project Files**, and generic umbrella-aware dominant-ratio Project Allocation rankings (with subagent spend rolled up). |
 | **54×10-Tier Collector Medal Hall** | 54 bespoke vector medals across 6 categories with visible acquisition criteria, filterable by category or `未解锁` status, and full 10-tier progression ladder modals. |
-| **Lazy All-History Session Inspector (`Ctrl+K`)** | Lightweight full-history `convIndex` + on-demand `get_session_detail` RPC lets you search & inspect **100% of historical conversations** (Input/Cache/Output breakdown, models, tools) with minimal initial payload. |
+| **Lazy All-History Session Inspector (`Ctrl+K`)** | Lightweight full-history `convIndex` + path-validated `get_session_detail` RPC lets you search & inspect **100% of historical conversations** (Input/Cache/Output, subagent rollup badge, models, tools) with minimal initial payload. |
 | **Chronotype, Weekly Rhythm & Fleet** | 24-hour chronotype analysis (`凌晨战神` / `夜航架构师` / etc.), Mon–Sun weekday vs weekend rhythm bars, Top-10 model fleet with readable names + cache hit rings, and weekly stacked evolution / 14-day smooth trend curves. |
-| **6-Slide Stories & 3-Theme Posters** | Interactive Spotify-Wrapped-style recap (`←/→` keys) + 1080×1920 Portrait & 1920×1080 Landscape PNG studio in **Obsidian Aurora**, **Ivory Gallery**, and **Obsidian Gold**, supporting `Ctrl+C` native system clipboard copy. |
+| **6-Slide Stories & 3-Theme Posters** | Window-aware Spotify-Wrapped-style recap (`←/→` keys) + 1080×1920 Portrait & 1920×1080 Landscape PNG studio in **Obsidian Aurora**, **Ivory Gallery**, and **Obsidian Gold**, supporting `Ctrl+C` native clipboard copy & catching top catchphrases. |
 
 ---
 
@@ -99,7 +102,7 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 After installation, reload MCP servers (or restart Antigravity) and simply ask:
 
 - `"打开我的 Token 热力图与战绩墙"` / `"Open my Token Heatmap"`
-- `"查看我的单指令自主续航排行、API 等效缓存节省与 7 日动量"`
+- `"查看我的单指令自主续航排行、常用口头禅词频与 API 等效缓存节省"`
 - `"生成一张黑金风格的 AI 编程能量年鉴海报"`
 
 ---
@@ -114,13 +117,13 @@ After installation, reload MCP servers (or restart Antigravity) and simply ask:
 ├── install.ps1 / install.sh   # 1-command cross-platform installers
 ├── assets/logo.svg            # Crisp square SVG plugin icon
 ├── skills/token-heatmap/SKILL.md
-├── frontend/                  # Clean modular UI source (ES modules + esbuild bundler & CSS minifier)
-│   ├── src/                   # heatmap_app.js, charts, insights_module.js, session_modal.js, ...
-│   └── build_heatmap.mjs      # Bundles JS + minifies CSS into ../ui/app.html
+├── frontend/                  # Zero-dependency UI source (mcp_bridge.js + esbuild bundler)
+│   ├── src/                   # heatmap_app.js, mcp_bridge.js, charts, insights_module.js, ...
+│   └── build_heatmap.mjs      # Bundles JS + minifies CSS into ../ui/app.html (~340 KB)
 ├── scripts/
-│   ├── heatmap_stats.py       # Transcript JSONL + memoized SQLite aggregator & on-demand session loader
+│   ├── heatmap_stats.py       # Transcript JSONL + SQLite aggregator, compact v7 cache & on-demand loader
 │   └── mcp_server.py          # FastMCP App server (get_heatmap_data, get_session_detail, PNG/clipboard)
-└── ui/app.html                # Prebuilt self-contained single-file MCP App UI (dark + light themes)
+└── ui/app.html                # Prebuilt zero-dependency single-file MCP App UI (dark + light themes)
 ```
 
 ---

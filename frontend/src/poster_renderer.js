@@ -1072,7 +1072,9 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
   ctx.font = `bold 15px ${FONT}`;
   ctx.fillText('ANTIGRAVITY  //  AI ENGINEERING ALMANAC', L + 38, 92);
 
-  const dateTag = `${data.firstDate} → ${data.lastDate} · ${s.activeDays || 0} 天活跃`;
+  const winDays = Number(data.windowDays || 0);
+  const winTag = winDays === 7 ? '近 7 天 · ' : winDays === 30 ? '近 30 天 · ' : '';
+  const dateTag = `${winTag}${data.firstDate} → ${data.lastDate} · ${s.activeDays || 0} 天活跃`;
   ctx.font = `bold 13.5px ${FONT}`;
   const dtW = ctx.measureText(dateTag).width + 26;
   roundRect(ctx, W - L - dtW, 69, dtW, 32, 16);
@@ -1143,13 +1145,14 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
   ctx.font = `18.5px ${FONT}`;
   ctx.fillText(`落盘写入 ${(t.writes || 0).toLocaleString()} 次 · 编辑一次命中率 ${lev.editHitRate ?? 100}%`, L, 470);
 
+  const topEx0 = (data.promptPhrases?.topExact || [])[0];
+  const autoMax = data.autonomy?.maxMin || 0;
+  const subParts = [`主对话 ${s.mainConvs || 0} 场 · 子代理 ${s.subConvs || 0} 个`];
+  if (autoMax > 0) subParts.push(`最长活跃续航 ${autoMax}m`);
+  if (topEx0?.text) subParts.push(`#1 口头禅「${topEx0.text}」×${topEx0.count}`);
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 14px ${FONT}`;
-  ctx.fillText(
-    `主对话 ${s.mainConvs || 0} 场 · 子代理 ${s.subConvs || 0} 个 · 累计 ${(s.totalCalls || 0).toLocaleString()} 次交互`,
-    L,
-    504
-  );
+  ctx.fillText(subParts.join(' · '), L, 504);
 
   // ── Band 3: 4-Column Tactile Core KPI Strip ─────────────────────────────
   const corePills = [
@@ -1395,9 +1398,11 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
   ctx.font = `bold 14.5px ${FONT}`;
   ctx.fillText('ANTIGRAVITY  //  AI ENGINEERING ALMANAC', L + 36, 90);
 
+  const winDays = Number(data.windowDays || 0);
+  const winTag = winDays === 7 ? '近 7 天 · ' : winDays === 30 ? '近 30 天 · ' : '';
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `13.5px ${FONT}`;
-  ctx.fillText(`${data.firstDate} → ${data.lastDate} · 并肩作战 ${s.activeDays || 0} 天 · 当前连击 ${s.currentStreak || 0} 天`, L, 122);
+  ctx.fillText(`${winTag}${data.firstDate} → ${data.lastDate} · 并肩作战 ${s.activeDays || 0} 天 · 当前连击 ${s.currentStreak || 0} 天`, L, 122);
 
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 13.5px ${FONT}`;

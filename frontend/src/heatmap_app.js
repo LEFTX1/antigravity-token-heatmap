@@ -3,7 +3,7 @@ import {
   applyDocumentTheme,
   applyHostFonts,
   applyHostStyleVariables,
-} from '@modelcontextprotocol/ext-apps';
+} from './mcp_bridge.js';
 import { renderMedalDefsSprite, renderMedalSvg } from './medal_art.js';
 import { renderEditorialPoster } from './poster_renderer.js';
 import { buildContinuousScale, getSpectrumCss } from './color_scale.js';
@@ -121,6 +121,7 @@ const state = {
   finopsTab: 'finops',
   arsenalTab: 'actions',
   projTab: 'files',
+  autonomyTab: 'runs',
   selectedConvId: null,
   loadingConvId: null,
   windowDays: 0,
@@ -273,7 +274,8 @@ function buildWeekMatrix(data, mode = state.rangeMode || 'auto') {
   const autoStartDt = new Date(firstMonthStart);
   autoStartDt.setDate(autoStartDt.getDate() - autoStartDt.getDay());
   const rawAutoWeeks = Math.max(4, Math.round((endDt - autoStartDt) / 86400000 + 1) / 7);
-  const autoWeeks = Math.min(53, Math.round(rawAutoWeeks));
+  const wdays = Number(data.windowDays || 0);
+  const autoWeeks = wdays === 7 ? 4 : wdays === 30 ? 6 : Math.min(53, Math.round(rawAutoWeeks));
 
   let targetWeeks = autoWeeks;
   if (mode === '3m') targetWeeks = 13;
@@ -495,6 +497,11 @@ function renderHeatmapSection(data) {
           <h2 class="section-title">${uiIcon('calendar', 16)} <span>能量热力图</span></h2>
           <div class="sec-badges">
             <span class="sec-chip">${escapeHtml(data.firstDate.slice(5))} → ${escapeHtml(data.lastDate.slice(5))}</span>
+            ${
+              Number(data.windowDays || 0) > 0
+                ? `<span class="sec-chip">${Number(data.windowDays) === 7 ? '近 7 天窗' : '近 30 天窗'}</span>`
+                : ''
+            }
             <span class="sec-chip accent">${uiIcon('star', 11)} ${dayWeekdays[topDow]}</span>
           </div>
         </div>
@@ -1599,7 +1606,7 @@ function render() {
       <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
       <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderEngineeringSection(data)}
-      ${renderAutonomySection(data, { fmtNum, escapeHtml })}
+      <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderAchievementsSection(data)}
 
       <div class="split-2" id="sec-rhythm">
@@ -1748,6 +1755,75 @@ function rerenderEngineering(data) {
   bindEngineeringEvents(wrap, data);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
+}
+
+async function updateCustomPhrases(data, nextList) {
+  const clean = [];
+  const seen = new Set();
+  for (const raw of nextList || []) {
+    const s = String(raw || '').trim();
+    if (!s || s.length > 24) continue;
+    const low = s.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    clean.push(s);
+    if (clean.length >= 12) break;
+  }
+  try {
+    await app.callServerTool({ name: 'save_ui_prefs', arguments: { custom_phrases: clean } });
+    await refresh(state.windowDays);
+  } catch {
+    showToast('保存自定义通配符失败');
+  }
+}
+
+function rerenderAutonomy(data) {
+  const wrap = document.getElementById('sec-autonomy-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = renderAutonomySection(data, state, { fmtNum, escapeHtml });
+  bindAutonomyEvents(wrap, data);
+  upgradeNativeTooltips(wrap);
+  hideSmartTooltip(true);
+}
+
+function bindAutonomyEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelectorAll('[data-auto-tab]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.autonomyTab = el.getAttribute('data-auto-tab') === 'phrases' ? 'phrases' : 'runs';
+      rerenderAutonomy(data);
+    });
+  });
+  const submitCustom = () => {
+    const inp = scope.querySelector('#custom-phrase-input');
+    const val = String(inp?.value || '').trim();
+    if (!val) return;
+    const cur = Array.isArray(data?.prefs?.customPhrases) ? data.prefs.customPhrases : [];
+    if (cur.some((x) => x.toLowerCase() === val.toLowerCase())) {
+      showToast('该通配符规则已存在');
+      return;
+    }
+    updateCustomPhrases(data, [...cur, val]);
+  };
+  scope.querySelector('#btn-add-phrase')?.addEventListener('click', submitCustom);
+  scope.querySelector('#custom-phrase-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitCustom();
+    }
+  });
+  scope.querySelectorAll('[data-del-phrase]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetPat = btn.getAttribute('data-del-phrase') || '';
+      const cur = Array.isArray(data?.prefs?.customPhrases) ? data.prefs.customPhrases : [];
+      updateCustomPhrases(
+        data,
+        cur.filter((x) => x !== targetPat)
+      );
+    });
+  });
+  bindConvClicks(scope, data);
 }
 
 function bindEngineeringEvents(scope, data) {
@@ -1937,7 +2013,7 @@ function bindEvents(data) {
   });
 
   bindEngineeringEvents(document.getElementById('sec-engineering'), data);
-  bindConvClicks(document.getElementById('sec-autonomy'), data);
+  bindAutonomyEvents(document.getElementById('sec-autonomy-wrap'), data);
   bindConvClicks(document.querySelector('.day-strip'), data);
 
   document.querySelectorAll('[data-win-days]').forEach((btn) => {
@@ -2242,6 +2318,7 @@ async function refresh(winDays = state.windowDays) {
   if (winChanged) {
     state.selectedDate = null;
     state.selectedHour = null;
+    state.rangeMode = 'auto';
   }
   state.busy = true;
   render();

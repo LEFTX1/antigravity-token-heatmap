@@ -122,6 +122,7 @@ export function renderSessionModal(conv, { fmtNum, escapeHtml }) {
         <div class="session-foot">
           <span class="sec-chip">${uiIcon('fileCode', 11)} 触达独立文件 ${conv.filesCount || 0} 个</span>
           <span class="sec-chip">${uiIcon('chat', 11)} 用户指令 ${conv.userPrompts || 0} 问</span>
+          ${conv.subConvsCount ? `<span class="sec-chip">含 ${conv.subConvsCount} 个子代理 (+${fmtNum(conv.subFresh || 0)})</span>` : ''}
           <span class="sec-chip">${uiIcon('shieldAlert', 11)} 异常恢复 ${conv.errorEvents || 0} 次</span>
         </div>
       </div>
@@ -219,10 +220,16 @@ export function buildMarkdownReport(data, fmtNum) {
   const chrono = data.chronotype || {};
   const fin = data.finops || {};
   const ch = data.contextHealth || {};
+  const auto = data.autonomy || {};
+  const pp = data.promptPhrases || {};
   const mom = data.momentum || {};
   const models = (data.models || []).slice(0, 5);
   const files = (data.hotFiles || []).slice(0, 5);
   const convs = (data.topConvs || []).slice(0, 5);
+  const topRules = (pp.rules || []).slice(0, 5);
+  const topExact0 = (pp.topExact || [])[0];
+  const winDays = Number(data.windowDays || 0);
+  const winLbl = winDays === 7 ? '近 7 天' : winDays === 30 ? '近 30 天' : '全周期';
   const unlocked = (data.achievements || []).filter((b) => b.unlocked);
   const topBadges = [...unlocked].sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0)).slice(0, 5);
 
@@ -232,15 +239,20 @@ export function buildMarkdownReport(data, fmtNum) {
       : '—';
 
   return [
-    `# Antigravity AI 工程战绩报告 (${data.firstDate || ''} ~ ${data.lastDate || ''})`,
+    `# Antigravity AI 工程战绩报告 [${winLbl}] (${data.firstDate || ''} ~ ${data.lastDate || ''})`,
     ``,
     `## 核心战力总览`,
-    `- **累计活跃**：${s.activeDays || 0} 天（当前连击 ${s.currentStreak || 0} 天 / 历史最长 ${s.longestStreak || 0} 天）`,
+    `- **统计范围**：${winLbl} · 活跃 ${s.activeDays || 0} 天（当前连击 ${s.currentStreak || 0} 天 / 历史最长 ${s.longestStreak || 0} 天）`,
     `- **交互规模**：${(s.totalCalls || 0).toLocaleString()} 轮 · 主对话 ${s.mainConvs || 0} 场 + 子代理 ${s.subConvs || 0} 个`,
     `- **算力吞吐**：净消耗 ${fmtNum(s.totalFresh)} · 生成输出 ${fmtNum(s.totalOutput)}（缓存命中 ${s.cacheHitRate || 0}% · 总吞吐 ${fmtNum(s.totalProcessed)}）`,
     `- **工程落盘**：源码编辑写入 ${(data.tools?.writes || 0).toLocaleString()} 次 · 编辑一次命中率 ${data.leverage?.editHitRate ?? 100}% · 触达独立文件 ${(data.summary?.uniqueFilesCount || 0).toLocaleString()} 个`,
     `- **近 7 日动量**：${deltaTxt}（作息人格：${chrono.title || ''}）`,
     `- **巅峰单日**：${peak.date || '—'} · 净耗 ${fmtNum(peak.fresh || 0)} · ${(peak.calls || 0).toLocaleString()} 次交互`,
+    ``,
+    `## 单指令自主续航 & 常用口头禅`,
+    `- **纯活跃自主续航**：实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · P50 ${auto.p50Min || 0}m / P90 ${auto.p90Min || 0}m / **最长 ${auto.maxMin || 0}m**（≥5m 深潜 ${auto.longRunsCount || 0} 次 · 并发峰值 ${auto.maxParallelTools || 1} 工具/步）`,
+    topExact0 ? `- **#1 高频口头禅**：\`「${topExact0.text}」\`（发送 ${topExact0.count} 次 · 均撬动 ${topExact0.avgMin}m / ${topExact0.avgTools} 工具）` : `- **高频指令**：暂无统计`,
+    ...topRules.map((r, i) => `  ${i + 1}. **${r.label}**：${r.count} 次 (${r.pct}%) · 均 ${r.avgMin}m / ${r.avgTools} 工具`),
     ``,
     `## 上下文体检 & API 参照`,
     `- **单场峰值上下文**：${fmtNum(ch.maxCtx || 0)}（P90 ${fmtNum(ch.p90PeakCtx || 0)} · 自动压缩 ${ch.totalCheckpoints || 0} 次 · 500K+ 会话 ${ch.heavyConvsCount || 0} 场）`,

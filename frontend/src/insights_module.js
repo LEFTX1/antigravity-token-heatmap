@@ -233,10 +233,14 @@ export function renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })
   `;
 }
 
-export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
+export function renderAutonomySection(data, state, { fmtNum, escapeHtml }) {
   const auto = data.autonomy || {};
+  const pp = data.promptPhrases || {};
+  const autoTab = state?.autonomyTab === 'phrases' ? 'phrases' : 'runs';
   const buckets = Array.isArray(auto.buckets) ? auto.buckets : [];
   const topRuns = Array.isArray(auto.topRuns) ? auto.topRuns : [];
+  const rules = Array.isArray(pp.rules) ? pp.rules : [];
+  const topExact = Array.isArray(pp.topExact) ? pp.topExact : [];
   const pcmp = auto.promptComparison || {};
   const shortP = pcmp.short || {};
   const detailP = pcmp.detailed || {};
@@ -249,34 +253,95 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
     gte15m: '#a855f7',
   };
 
-  if (!auto.totalRuns) return '';
+  if (!auto.totalRuns && !rules.length && !topExact.length) return '';
 
-  return `
-    <section id="sec-autonomy" class="surface">
-      <div class="section-head">
-        <div class="sec-title-line">
-          <h2 class="section-title">${uiIcon('clock', 16)} <span>单指令自主续航</span></h2>
-          <span class="sec-chip" title="共观测 ${auto.totalRuns.toLocaleString()} 次从发出指令到最终落定的连续自主推进">实测 ${auto.totalRuns.toLocaleString()} 次推进</span>
+  let bodyHtml = '';
+  if (autoTab === 'phrases') {
+    const shownRules = rules.slice(0, 12);
+    const maxRuleCnt = Math.max(1, ...shownRules.map((r) => Number(r.count || 0)));
+    const topExact0 = topExact[0];
+    const bestLev = [...rules].filter((r) => r.count >= 5).sort((a, b) => Number(b.avgTools || 0) - Number(a.avgTools || 0))[0];
+    bodyHtml = `
+      <div class="autonomy-split">
+        <div class="autonomy-left">
+          <div class="ctx-sub-head">
+            <span>高频指令通配符统计</span>
+            <small>支持 <code>*</code> 通配 · 共 ${(pp.totalPrompts || 0).toLocaleString()} 条指令</small>
+          </div>
+          <div class="phrase-list">
+            ${shownRules
+              .map((r) => {
+                const w = Math.max(4, Math.round((Number(r.count || 0) / maxRuleCnt) * 100));
+                const tip = `${r.label}（匹配 ${r.pattern}）· 发送 ${r.count} 次 (${r.pct}%) · 平均撬动 ${r.avgMin} 分钟 / ${r.avgTools} 次工具`;
+                return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#38bdf8">
+                  <div class="phrase-row-top">
+                    <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
+                    <span class="phrase-meta">
+                      <b>${Number(r.count || 0).toLocaleString()} 次</b>
+                      <small>${r.pct}%</small>
+                      <span class="phrase-lev">均 ${r.avgMin}m · ${r.avgTools}工具</span>
+                      ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-phrase="${escapeHtml(r.pattern)}" title="删除此通配符">×</button>` : ''}
+                    </span>
+                  </div>
+                  <div class="phrase-bar-track"><div class="phrase-bar-fill" style="width:${w}%"></div></div>
+                </div>`;
+              })
+              .join('')}
+          </div>
+          <div class="phrase-add-bar">
+            <input type="text" id="custom-phrase-input" class="phrase-input" maxlength="24" placeholder="新增通配符如 重来* / 美化* / refactor*" autocomplete="off" />
+            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-phrase">+ 添加词规则</button>
+          </div>
         </div>
-        <span class="sec-chip accent" title="单一 AI 回合最多并发协同的工具调用数">并发峰值 ${auto.maxParallelTools || 1} 工具/步 · 并发步 ${(auto.multiToolSteps || 0).toLocaleString()}</span>
-      </div>
 
+        <div class="autonomy-right">
+          <div class="ctx-sub-head">
+            <span>高频纯短句口头禅 Top ${Math.min(18, topExact.length)}</span>
+            <small>自动聚类 ≤12 字重复指令 · 悬停看平均撬动</small>
+          </div>
+          <div class="exact-cloud">
+            ${
+              topExact.length
+                ? topExact
+                    .slice(0, 18)
+                    .map(
+                      (ex, i) => `<span class="exact-pill ${i < 3 ? 'is-top' : ''}" data-tip="发送 ${ex.count} 次 · 发出后均活跃 ${ex.avgMin}m / ${ex.avgTools} 次工具" data-tip-color="#a855f7">
+                        <span class="exact-txt">「${escapeHtml(ex.text)}」</span>
+                        <b>×${ex.count}</b>
+                      </span>`
+                    )
+                    .join('')
+                : `<div class="empty-mini">当前时间窗暂无重复 ≥2 次的短口头禅</div>`
+            }
+          </div>
+          ${
+            topExact0 || bestLev
+              ? `<div class="auto-takeaway">
+                  <div class="auto-tk-title">指令习惯密码</div>
+                  <p>${topExact0 ? `你最爱发的纯口头禅是 <b>「${escapeHtml(topExact0.text)}」×${topExact0.count}</b>，平均每发一次能继续撬动 <b>${topExact0.avgMin}m</b> 活跃推进（${topExact0.avgTools} 次工具）；` : ''}${bestLev ? `各类通配符中 <b>${escapeHtml(bestLev.label)}</b> 单次工具驱动最深，均达 <b>${bestLev.avgTools} 工具/次</b>（${bestLev.avgMin} 分钟）。` : ''}</p>
+                </div>`
+              : ''
+          }
+        </div>
+      </div>`;
+  } else {
+    bodyHtml = `
       <div class="autonomy-split">
         <div class="autonomy-left">
           <div class="auto-stats-row">
-            <div class="ctx-stat" data-tip="单条指令无人工插话连续执行最久时长">
+            <div class="ctx-stat" data-tip="单条指令纯活跃连续执行最久时长（已剔除 >6m 休眠/等待空窗）">
               <div class="ctx-v accent">${auto.maxMin || 0}<small>m</small></div>
-              <div class="ctx-k">最长托管续航</div>
+              <div class="ctx-k">最长纯活跃续航</div>
             </div>
-            <div class="ctx-stat" data-tip="90% 分位单指令执行时长（重型任务耗时参考）">
+            <div class="ctx-stat" data-tip="90% 分位单指令纯活跃执行时长">
               <div class="ctx-v sky">${auto.p90Min || 0}<small>m</small></div>
               <div class="ctx-k">P90 续航时长</div>
             </div>
-            <div class="ctx-stat" data-tip="连续自主运行 ≥ 5 分钟的中长程攻坚次数">
+            <div class="ctx-stat" data-tip="纯活跃连续运行 ≥ 5 分钟的中长程攻坚次数">
               <div class="ctx-v">${(auto.longRunsCount || 0).toLocaleString()}</div>
               <div class="ctx-k">≥5m 深潜推进</div>
             </div>
-            <div class="ctx-stat" data-tip="连续自主运行 ≥ 15 分钟的超长程无人值守次数">
+            <div class="ctx-stat" data-tip="纯活跃连续运行 ≥ 15 分钟的超长程无人值守次数">
               <div class="ctx-v purple">${(auto.deepRunsCount || 0).toLocaleString()}</div>
               <div class="ctx-k">≥15m 超长攻坚</div>
             </div>
@@ -284,7 +349,7 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
 
           <div class="ctx-dist-wrap">
             <div class="ctx-sub-head">
-              <span>单指令连续执行耗时分布</span>
+              <span>单指令纯活跃耗时分布（剔除 >6m 等待空洞）</span>
               <small>中位 P50 ${auto.p50Min || 0} 分钟 · 均值 ${auto.avgMin || 0} 分钟</small>
             </div>
             <div class="ctx-bar">
@@ -308,7 +373,7 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
 
           ${
             shortP.count && detailP.count
-              ? `<div class="prompt-eff-bar" data-tip="对比短指令 (<30字) 与详述 Spec (≥100字) 激发的模型连续自主工具调用深度">
+              ? `<div class="prompt-eff-bar" data-tip="对比干净短指令 (<30字) 与详述 Spec (≥100字) 激发的连续自主工具调用深度">
                   <div class="pe-item">
                     <span class="pe-tag">短指令 &lt;30字</span>
                     <strong>${shortP.avgMin}m · ${shortP.avgTools} 工具/次</strong>
@@ -321,15 +386,27 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
                 </div>
                 <div class="auto-takeaway">
                   <div class="auto-tk-title">续航效能诊断</div>
-                  <p>详述指令平均调动工具比短指令多 <b>${Math.max(0, Math.round(((Number(detailP.avgTools || 0) / Math.max(0.1, Number(shortP.avgTools || 1))) - 1) * 100))}%</b>；全库共沉淀 <b>${(auto.longRunsCount || 0).toLocaleString()}</b> 次 ≥5m 中长程攻坚（占比 <b>${Math.round(((auto.longRunsCount || 0) / Math.max(1, auto.totalRuns)) * 1000) / 10}%</b>），单回合最高触发 <b>${auto.maxParallelTools || 1}</b> 个工具并行协同。</p>
+                  <p>详述指令平均调动工具比短指令多 <b>${Math.max(0, Math.round(((Number(detailP.avgTools || 0) / Math.max(0.1, Number(shortP.avgTools || 1))) - 1) * 100))}%</b>；共沉淀 <b>${(auto.longRunsCount || 0).toLocaleString()}</b> 次 ≥5m 纯活跃深潜（占 <b>${Math.round(((auto.longRunsCount || 0) / Math.max(1, auto.totalRuns)) * 1000) / 10}%</b>），单回合最高触发 <b>${auto.maxParallelTools || 1}</b> 个工具并发协同。</p>
                 </div>`
+              : ''
+          }
+          ${
+            topExact.length
+              ? `<button type="button" class="phrase-preview-bar" data-auto-tab="phrases" title="点击切换到「常用口头禅」查看通配符频次与撬动比">
+                  <span class="ppb-lbl">口头禅速览</span>
+                  <span class="ppb-tags">${topExact
+                    .slice(0, 3)
+                    .map((ex) => `<span>「${escapeHtml(ex.text)}」×${ex.count}</span>`)
+                    .join(' · ')}</span>
+                  <span class="ppb-go">通配符词频 →</span>
+                </button>`
               : ''
           }
         </div>
 
         <div class="autonomy-right">
           <div class="ctx-sub-head">
-            <span>最长无人值守攻坚 Top 5</span>
+            <span>最长纯活跃无人值守攻坚 Top 5</span>
             <small>显示触发指令 · 点击可查整场明细</small>
           </div>
           <div class="run-list">
@@ -338,7 +415,7 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
               .map((r, idx) => {
                 const w = Math.max(8, Math.round((Number(r.mins || 0) / maxRunMin) * 100));
                 const canInspect = Boolean(r.convId);
-                const tip = `指令：「${r.prompt}」 · 所在会话：${r.title} · 续航 ${r.mins} 分钟 · 驱动 ${r.tools} 次工具 · 净耗 ${fmtNum(r.fresh)}`;
+                const tip = `指令：「${r.prompt}」 · 所在会话：${r.title} · 纯活跃续航 ${r.mins} 分钟 · 驱动 ${r.tools} 次工具 · 净耗 ${fmtNum(r.fresh)}`;
                 return `<div class="run-row ${canInspect ? 'is-clickable' : ''}" ${
                   canInspect ? `data-conv-id="${escapeHtml(r.convId)}" tabindex="0" role="button"` : ''
                 } data-tip="${escapeHtml(tip)}" data-tip-color="#a855f7" data-tip-hint="点击查看所属对话解剖">
@@ -353,7 +430,22 @@ export function renderAutonomySection(data, { fmtNum, escapeHtml }) {
               .join('')}
           </div>
         </div>
+      </div>`;
+  }
+
+  return `
+    <section id="sec-autonomy" class="surface">
+      <div class="section-head">
+        <div class="sec-title-line">
+          <h2 class="section-title">${uiIcon('clock', 16)} <span>单指令自主续航与口头禅</span></h2>
+          <span class="sec-chip" title="实测 ${auto.totalRuns.toLocaleString()} 次连续自主推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条干净指令">实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · 并发峰值 ${auto.maxParallelTools || 1}/步</span>
+        </div>
+        <div class="range-switch" role="tablist" aria-label="续航与口头禅切换">
+          <button type="button" class="range-btn icon-tab ${autoTab === 'runs' ? 'active' : ''}" data-auto-tab="runs">${uiIcon('clock', 11)} <span>自主续航</span></button>
+          <button type="button" class="range-btn icon-tab ${autoTab === 'phrases' ? 'active' : ''}" data-auto-tab="phrases">${uiIcon('chat', 11)} <span>常用口头禅</span></button>
+        </div>
       </div>
+      ${bodyHtml}
     </section>
   `;
 }
