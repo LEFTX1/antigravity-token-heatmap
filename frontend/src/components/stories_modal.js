@@ -1,8 +1,8 @@
 // Immersive Wrapped Stories Player (6 visual-first milestone slides with Chinese labels & Top-3 Medal Podium)
-import { renderMedalSvg } from './medal_art.js';
-import { renderChronoEmblem, renderModelLogo, getModelBrandSpec, uiIcon } from './icons.js';
-import { renderHexRadarSvg } from './charts.js';
-import { renderRichLangIcon } from './illustrations.js';
+import { renderMedalSvg } from '../visual/medal_art.js';
+import { renderChronoEmblem, renderModelLogo, getModelBrandSpec, uiIcon } from '../visual/icons.js';
+import { renderHexRadarSvg } from '../visual/charts.js';
+import { renderRichLangIcon } from '../visual/illustrations.js';
 
 export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
   const s = data.summary || {};
@@ -32,7 +32,7 @@ export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
     : 0;
 
   const auto = data.autonomy || {};
-  const topExact0 = (data.promptPhrases?.topExact || [])[0];
+  const topRule0 = (data.promptPhrases?.rules || [])[0];
   const winTag = Number(data.windowDays || 0) === 7 ? '近 7 天' : Number(data.windowDays || 0) === 30 ? '近 30 天' : '';
 
   let bodyHtml = '';
@@ -46,8 +46,8 @@ export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
         <div class="story-stat-card" data-tip="模型交互总轮次"><span class="story-stat-ico">${uiIcon('bolt', 13)}</span><strong>${(s.totalCalls || 0).toLocaleString()} 次</strong><em class="story-stat-lbl">交互总轮次</em></div>
         <div class="story-stat-card" data-tip="源码编辑写入落盘总次数"><span class="story-stat-ico">${uiIcon('code', 13)}</span><strong>${(data.tools?.writes || 0).toLocaleString()} 次</strong><em class="story-stat-lbl">代码落盘修改</em></div>
         ${
-          topExact0
-            ? `<div class="story-stat-card" data-tip="出现次数最多的高频短口头禅"><span class="story-stat-ico">${uiIcon('fire', 13)}</span><strong>「${escapeHtmlFn(topExact0.text)}」×${topExact0.count}</strong><em class="story-stat-lbl">#1 高频咒语 (${auto.maxMin || 0}m 最长续航)</em></div>`
+          topRule0
+            ? `<div class="story-stat-card" data-tip="命中次数最多的通配符指令分类"><span class="story-stat-ico">${uiIcon('fire', 13)}</span><strong>${escapeHtmlFn(topRule0.label)} ×${topRule0.count}</strong><em class="story-stat-lbl">#1 高频指令词 (${auto.maxMin || 0}m 最长续航)</em></div>`
             : `<div class="story-stat-card" data-tip="单指令纯活跃连续自主执行纪录"><span class="story-stat-ico">${uiIcon('clock', 13)}</span><strong>${auto.maxMin || lev.longestFlowHours || 0} ${auto.maxMin ? '分钟' : '小时'}</strong><em class="story-stat-lbl">单指令最长续航</em></div>`
         }
       </div>`;

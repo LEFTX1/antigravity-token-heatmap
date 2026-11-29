@@ -1,7 +1,7 @@
 // Editorial Collector Poster Studio Renderer
 // 1080x1920 Portrait Almanac (9:16) & 1920x1080 Widescreen Exhibition Spread (16:9)
 // Dual Themes: 'dark' (Obsidian Aurora) & 'light' (Ivory Gallery Print)
-import { interpolatePalette } from './color_scale.js';
+import { interpolatePalette } from '../utils/color_scale.js';
 import { getModelBrandSpec, GEMINI_SPARK_D, CLAUDE_BURST_D } from './icons.js';
 
 const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
@@ -1145,11 +1145,13 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
   ctx.font = `18.5px ${FONT}`;
   ctx.fillText(`落盘写入 ${(t.writes || 0).toLocaleString()} 次 · 编辑一次命中率 ${lev.editHitRate ?? 100}%`, L, 470);
 
-  const topEx0 = (data.promptPhrases?.topExact || [])[0];
+  const topRule0 = (data.promptPhrases?.rules || [])[0];
   const autoMax = data.autonomy?.maxMin || 0;
   const subParts = [`主对话 ${s.mainConvs || 0} 场 · 子代理 ${s.subConvs || 0} 个`];
   if (autoMax > 0) subParts.push(`最长活跃续航 ${autoMax}m`);
-  if (topEx0?.text) subParts.push(`#1 口头禅「${topEx0.text}」×${topEx0.count}`);
+  if (topRule0?.label) {
+    subParts.push(`#1 指令词「${topRule0.label}」×${topRule0.count} · 均 ${topRule0.avgMin}m · ${topRule0.avgTools}工具`);
+  }
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 14px ${FONT}`;
   ctx.fillText(subParts.join(' · '), L, 504);

@@ -55,13 +55,10 @@ gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 </p>
 
 <details>
-<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航 / 常用口头禅 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
+<summary>More Screenshots · 点击展开更多模块预览（单指令自主续航与高频通配符 / API 等效账单 / 工具武器库 / 黑金年鉴海报）</summary>
 <br/>
 <p align="center">
-  <img src="docs/preview-autonomy.png" alt="Single-Prompt Active Autonomy Runs and Parallelism Leaderboard" width="100%" />
-</p>
-<p align="center">
-  <img src="docs/preview-phrases.png" alt="Prompt Catchphrases, Custom Wildcards and Execution Leverage" width="100%" />
+  <img src="docs/preview-autonomy.png" alt="Single-Prompt Active Autonomy & Bilingual Wildcard Command Frequency" width="100%" />
 </p>
 <p align="center">
   <img src="docs/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" />
@@ -86,7 +83,7 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 | **8 KPI Tiles + 7D Rolling Momentum** | Live `↗/↘` 7-day delta pills, micro wave charts, and grounded engineering breakdowns (output per turn, Read/Write ratio, code writes, edit hit rate, unique files touched). |
 | **Today Activity Rings & 6-Axis Radar** | Tri-ring daily goals (Fresh Tokens / Turns / Streak), Human-AI leverage ratio, flow endurance, code edit first-pass hit rate, API-equivalent cache savings benchmark, and hoverable 6-axis radar with live exact math formulas. |
 | **Energy Contribution Heatmap** | Interactive square grid (`Auto` / `3M` / `6M` / `1Y`, auto-compact 4W/6W layout in 7D/30D views), metric switcher (`净耗` / `输出` / `轮次`), live gamma slider (`γ`) persisted across sessions, and clickable per-day drill-down strip. |
-| **Single-Prompt Active Autonomy & Catchphrases** | Measures pure active agent execution (`>6m` idle/approval gaps stripped): P50/P90/Avg/Max runtime, `<30字` vs `≥100字` XML-cleaned spec depth, concurrent tool peak, Top-5 deduplicated flagship runs, plus **Prompt Catchphrases & Custom Wildcard Tracker** (`继续*`, `优化*`, custom `*` rules persisted in `prefs.json` + exact phrase capsules with avg runtime/tools leverage). |
+| **Single-Prompt Active Autonomy & Wildcards** | Unified side-by-side telemetry: Left tracks pure active agent execution (`>6m` idle/approval gaps stripped), P50/P90/Avg/Max runtime, 4 duration buckets, and `<30字` vs `≥100字` XML-cleaned spec depth; Right tracks **Bilingual Wildcard Command Rules & Custom `*` Patterns** (`怎么/为什么*`, `直接/全部*`, `继续*`, `优化/美化*`, plus custom rules persisted in `prefs.json`) with execution leverage. |
 | **Context Health, Archetypes & Subagent Rollup** | Calibrated multi-signal archetype distribution, subagent token rollup into parent sessions & projects, max/P90 context peaks, `CHECKPOINT` counts, and honest error attribution. |
 | **API Benchmark & 7D Momentum** | Tiered public API equivalent benchmark (`$saved` by Prompt Cache hits without negative double-counting, strictly sorted) alongside a 7-day vs previous-7-day velocity comparison table. |
 | **Engineering Actions, MCP & Projects** | Semantic action distribution, MCP plugin stats, normalized CLI runtimes, **path-deduplicated Hot Project Files**, and generic umbrella-aware dominant-ratio Project Allocation rankings (with subagent spend rolled up). |
@@ -102,7 +99,7 @@ Built by synthesizing telemetry best practices from `ccusage`, `tokscale`, `Code
 After installation, reload MCP servers (or restart Antigravity) and simply ask:
 
 - `"打开我的 Token 热力图与战绩墙"` / `"Open my Token Heatmap"`
-- `"查看我的单指令自主续航排行、常用口头禅词频与 API 等效缓存节省"`
+- `"查看我的单指令自主续航、高频指令通配符词频与 API 等效缓存节省"`
 - `"生成一张黑金风格的 AI 编程能量年鉴海报"`
 
 ---
@@ -114,16 +111,25 @@ After installation, reload MCP servers (or restart Antigravity) and simply ask:
 ├── plugin.json                # Antigravity native plugin manifest
 ├── gemini-extension.json      # Gemini CLI extension manifest
 ├── mcp_config.json            # MCP stdio launcher (${PLUGIN_ROOT}, ${PLUGIN_DATA})
+├── pyproject.toml / AGENTS.md # Package configuration, lint/test config & repo contract
+├── docs/ci.example.yml        # GitHub Actions CI template (copy to .github/workflows/ci.yml)
 ├── install.ps1 / install.sh   # 1-command cross-platform installers
 ├── assets/logo.svg            # Crisp square SVG plugin icon
 ├── skills/token-heatmap/SKILL.md
-├── frontend/                  # Zero-dependency UI source (mcp_bridge.js + esbuild bundler)
-│   ├── src/                   # heatmap_app.js, mcp_bridge.js, charts, insights_module.js, ...
-│   └── build_heatmap.mjs      # Bundles JS + minifies CSS into ../ui/app.html (~340 KB)
+├── frontend/                  # Zero-dependency modular UI source
+│   ├── scripts/build.mjs      # Bundles src/main.js + minifies styles/*.css into ../ui/app.html (~336 KB)
+│   ├── styles/                # tokens.css, layout.css, modules.css, modals.css
+│   └── src/
+│       ├── main.js            # Central state store, lifecycle & DOM orchestration
+│       ├── bridge/            # mcp_bridge.js JSON-RPC postMessage host adapter
+│       ├── utils/             # format.js, color_scale.js, tooltip.js
+│       ├── visual/            # icons.js, illustrations.js, charts.js, medal_art.js, poster_renderer.js
+│       └── components/        # kpi_pulse.js, heatmap_grid.js, insights.js, engineering.js, session_modal.js, stories_modal.js
 ├── scripts/
-│   ├── heatmap_stats.py       # Transcript JSONL + SQLite aggregator, compact v7 cache & on-demand loader
+│   ├── heatmap/               # constants, storage, metadata, parser, achievements, aggregator
 │   └── mcp_server.py          # FastMCP App server (get_heatmap_data, get_session_detail, PNG/clipboard)
-└── ui/app.html                # Prebuilt zero-dependency single-file MCP App UI (dark + light themes)
+├── tests/                     # Synthetic-fixture pytest unit, integration & build tests
+└── ui/app.html                # Prebuilt single-file MCP App UI (dark + light themes)
 ```
 
 ---

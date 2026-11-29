@@ -24,7 +24,7 @@ PLUGIN_ROOT = os.path.dirname(SCRIPT_DIR)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-import heatmap_stats  # noqa: E402
+import heatmap as heatmap_stats  # noqa: E402
 
 UI_HTML_PATH = os.path.join(PLUGIN_ROOT, "ui", "app.html")
 _UI_REV = int(os.path.getmtime(UI_HTML_PATH)) if os.path.exists(UI_HTML_PATH) else 1

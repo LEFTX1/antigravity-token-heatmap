@@ -3,8 +3,8 @@
 // 2. Model-Tiered FinOps Ledger & 7-Day Rolling Momentum Comparison
 // 3. Toolchain / MCP Ecosystem / Shell Stack + Hot Source Files Top-8
 
-import { uiIcon, renderModelLogo } from './icons.js';
-import { renderRichLangIcon } from './illustrations.js';
+import { uiIcon, renderModelLogo } from '../visual/icons.js';
+import { renderRichLangIcon } from '../visual/illustrations.js';
 
 const CTX_BUCKET_COLORS = {
   lt64k: '#38bdf8',
@@ -233,18 +233,14 @@ export function renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })
   `;
 }
 
-export function renderAutonomySection(data, state, { fmtNum, escapeHtml }) {
+export function renderAutonomySection(data, { escapeHtml }) {
   const auto = data.autonomy || {};
   const pp = data.promptPhrases || {};
-  const autoTab = state?.autonomyTab === 'phrases' ? 'phrases' : 'runs';
   const buckets = Array.isArray(auto.buckets) ? auto.buckets : [];
-  const topRuns = Array.isArray(auto.topRuns) ? auto.topRuns : [];
   const rules = Array.isArray(pp.rules) ? pp.rules : [];
-  const topExact = Array.isArray(pp.topExact) ? pp.topExact : [];
   const pcmp = auto.promptComparison || {};
   const shortP = pcmp.short || {};
   const detailP = pcmp.detailed || {};
-  const maxRunMin = Math.max(1, ...topRuns.map((r) => Number(r.mins || 0)));
 
   const bucketColors = {
     lt1m: '#64748b',
@@ -253,81 +249,59 @@ export function renderAutonomySection(data, state, { fmtNum, escapeHtml }) {
     gte15m: '#a855f7',
   };
 
-  if (!auto.totalRuns && !rules.length && !topExact.length) return '';
+  if (!auto.totalRuns && !rules.length) return '';
 
-  let bodyHtml = '';
-  if (autoTab === 'phrases') {
-    const shownRules = rules.slice(0, 12);
-    const maxRuleCnt = Math.max(1, ...shownRules.map((r) => Number(r.count || 0)));
-    const topExact0 = topExact[0];
-    const bestLev = [...rules].filter((r) => r.count >= 5).sort((a, b) => Number(b.avgTools || 0) - Number(a.avgTools || 0))[0];
-    bodyHtml = `
+  const customRules = rules.filter((r) => r.isCustom);
+  const builtinRules = rules.filter((r) => !r.isCustom);
+  const shownRules = [...customRules, ...builtinRules.slice(0, Math.max(4, 10 - customRules.length))];
+  const maxRuleCnt = Math.max(1, ...shownRules.map((r) => Number(r.count || 0)));
+  const bestLev = [...rules]
+    .filter((r) => Number(r.count || 0) >= 5)
+    .sort((a, b) => Number(b.avgTools || 0) - Number(a.avgTools || 0))[0];
+
+  const deepPct =
+    auto.totalRuns > 0
+      ? Math.round(((auto.longRunsCount || 0) / Math.max(1, auto.totalRuns)) * 1000) / 10
+      : 0;
+  const depthBoostPct =
+    shortP.count && detailP.count
+      ? Math.max(
+          0,
+          Math.round(((Number(detailP.avgTools || 0) / Math.max(0.1, Number(shortP.avgTools || 1))) - 1) * 100)
+        )
+      : null;
+
+  const takeawayParts = [];
+  if (depthBoostPct !== null) {
+    takeawayParts.push(`详述指令平均调动工具比短指令多 <b>${depthBoostPct}%</b>`);
+  }
+  if (auto.totalRuns > 0) {
+    takeawayParts.push(
+      `共沉淀 <b>${(auto.longRunsCount || 0).toLocaleString()}</b> 次 ≥5m 纯活跃深潜（占 <b>${deepPct}%</b>），并发峰值 <b>${auto.maxParallelTools || 1}</b> 工具/步`
+    );
+  }
+  if (bestLev) {
+    takeawayParts.push(
+      `高频指令词中 <b>${escapeHtml(bestLev.label)}</b> 驱动最深，均达 <b>${bestLev.avgTools} 工具/次</b>（${bestLev.avgMin}m）`
+    );
+  }
+
+  return `
+    <section id="sec-autonomy" class="surface">
+      <div class="section-head">
+        <div class="sec-title-line">
+          <h2 class="section-title">${uiIcon('clock', 16)} <span>单指令自主续航与高频词</span></h2>
+          <span class="sec-chip" title="实测 ${(auto.totalRuns || 0).toLocaleString()} 次连续自主推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条干净指令">实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条指令 · 并发峰值 ${auto.maxParallelTools || 1}/步</span>
+        </div>
+      </div>
+
       <div class="autonomy-split">
         <div class="autonomy-left">
           <div class="ctx-sub-head">
-            <span>高频指令通配符统计</span>
-            <small>支持 <code>*</code> 通配 · 共 ${(pp.totalPrompts || 0).toLocaleString()} 条指令</small>
+            <span>单指令自主续航</span>
+            <small>中位 P50 ${auto.p50Min || 0} 分钟 · 均值 ${auto.avgMin || 0} 分钟</small>
           </div>
-          <div class="phrase-list">
-            ${shownRules
-              .map((r) => {
-                const w = Math.max(4, Math.round((Number(r.count || 0) / maxRuleCnt) * 100));
-                const tip = `${r.label}（匹配 ${r.pattern}）· 发送 ${r.count} 次 (${r.pct}%) · 平均撬动 ${r.avgMin} 分钟 / ${r.avgTools} 次工具`;
-                return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#38bdf8">
-                  <div class="phrase-row-top">
-                    <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
-                    <span class="phrase-meta">
-                      <b>${Number(r.count || 0).toLocaleString()} 次</b>
-                      <small>${r.pct}%</small>
-                      <span class="phrase-lev">均 ${r.avgMin}m · ${r.avgTools}工具</span>
-                      ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-phrase="${escapeHtml(r.pattern)}" title="删除此通配符">×</button>` : ''}
-                    </span>
-                  </div>
-                  <div class="phrase-bar-track"><div class="phrase-bar-fill" style="width:${w}%"></div></div>
-                </div>`;
-              })
-              .join('')}
-          </div>
-          <div class="phrase-add-bar">
-            <input type="text" id="custom-phrase-input" class="phrase-input" maxlength="24" placeholder="新增通配符如 重来* / 美化* / refactor*" autocomplete="off" />
-            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-phrase">+ 添加词规则</button>
-          </div>
-        </div>
 
-        <div class="autonomy-right">
-          <div class="ctx-sub-head">
-            <span>高频纯短句口头禅 Top ${Math.min(18, topExact.length)}</span>
-            <small>自动聚类 ≤12 字重复指令 · 悬停看平均撬动</small>
-          </div>
-          <div class="exact-cloud">
-            ${
-              topExact.length
-                ? topExact
-                    .slice(0, 18)
-                    .map(
-                      (ex, i) => `<span class="exact-pill ${i < 3 ? 'is-top' : ''}" data-tip="发送 ${ex.count} 次 · 发出后均活跃 ${ex.avgMin}m / ${ex.avgTools} 次工具" data-tip-color="#a855f7">
-                        <span class="exact-txt">「${escapeHtml(ex.text)}」</span>
-                        <b>×${ex.count}</b>
-                      </span>`
-                    )
-                    .join('')
-                : `<div class="empty-mini">当前时间窗暂无重复 ≥2 次的短口头禅</div>`
-            }
-          </div>
-          ${
-            topExact0 || bestLev
-              ? `<div class="auto-takeaway">
-                  <div class="auto-tk-title">指令习惯密码</div>
-                  <p>${topExact0 ? `你最爱发的纯口头禅是 <b>「${escapeHtml(topExact0.text)}」×${topExact0.count}</b>，平均每发一次能继续撬动 <b>${topExact0.avgMin}m</b> 活跃推进（${topExact0.avgTools} 次工具）；` : ''}${bestLev ? `各类通配符中 <b>${escapeHtml(bestLev.label)}</b> 单次工具驱动最深，均达 <b>${bestLev.avgTools} 工具/次</b>（${bestLev.avgMin} 分钟）。` : ''}</p>
-                </div>`
-              : ''
-          }
-        </div>
-      </div>`;
-  } else {
-    bodyHtml = `
-      <div class="autonomy-split">
-        <div class="autonomy-left">
           <div class="auto-stats-row">
             <div class="ctx-stat" data-tip="单条指令纯活跃连续执行最久时长（已剔除 >6m 休眠/等待空窗）">
               <div class="ctx-v accent">${auto.maxMin || 0}<small>m</small></div>
@@ -349,8 +323,8 @@ export function renderAutonomySection(data, state, { fmtNum, escapeHtml }) {
 
           <div class="ctx-dist-wrap">
             <div class="ctx-sub-head">
-              <span>单指令纯活跃耗时分布（剔除 >6m 等待空洞）</span>
-              <small>中位 P50 ${auto.p50Min || 0} 分钟 · 均值 ${auto.avgMin || 0} 分钟</small>
+              <span>纯活跃耗时分布（已剔除 &gt;6m 空洞）</span>
+              <small>${(auto.totalRuns || 0).toLocaleString()} 次推进样本</small>
             </div>
             <div class="ctx-bar">
               ${buckets
@@ -383,69 +357,51 @@ export function renderAutonomySection(data, state, { fmtNum, escapeHtml }) {
                     <span class="pe-tag">详述 ≥100字</span>
                     <strong>${detailP.avgMin}m · ${detailP.avgTools} 工具/次</strong>
                   </div>
-                </div>
-                <div class="auto-takeaway">
-                  <div class="auto-tk-title">续航效能诊断</div>
-                  <p>详述指令平均调动工具比短指令多 <b>${Math.max(0, Math.round(((Number(detailP.avgTools || 0) / Math.max(0.1, Number(shortP.avgTools || 1))) - 1) * 100))}%</b>；共沉淀 <b>${(auto.longRunsCount || 0).toLocaleString()}</b> 次 ≥5m 纯活跃深潜（占 <b>${Math.round(((auto.longRunsCount || 0) / Math.max(1, auto.totalRuns)) * 1000) / 10}%</b>），单回合最高触发 <b>${auto.maxParallelTools || 1}</b> 个工具并发协同。</p>
                 </div>`
               : ''
           }
+
           ${
-            topExact.length
-              ? `<button type="button" class="phrase-preview-bar" data-auto-tab="phrases" title="点击切换到「常用口头禅」查看通配符频次与撬动比">
-                  <span class="ppb-lbl">口头禅速览</span>
-                  <span class="ppb-tags">${topExact
-                    .slice(0, 3)
-                    .map((ex) => `<span>「${escapeHtml(ex.text)}」×${ex.count}</span>`)
-                    .join(' · ')}</span>
-                  <span class="ppb-go">通配符词频 →</span>
-                </button>`
+            takeawayParts.length
+              ? `<div class="auto-takeaway">
+                  <div class="auto-tk-title">续航效能诊断</div>
+                  <p>${takeawayParts.join('；')}。</p>
+                </div>`
               : ''
           }
         </div>
 
         <div class="autonomy-right">
           <div class="ctx-sub-head">
-            <span>最长纯活跃无人值守攻坚 Top 5</span>
-            <small>显示触发指令 · 点击可查整场明细</small>
+            <span>高频指令词 · 通配符频次</span>
+            <small>支持 <code>*</code> 通配 · 共 ${(pp.totalPrompts || 0).toLocaleString()} 条指令</small>
           </div>
-          <div class="run-list">
-            ${topRuns
-              .slice(0, 5)
-              .map((r, idx) => {
-                const w = Math.max(8, Math.round((Number(r.mins || 0) / maxRunMin) * 100));
-                const canInspect = Boolean(r.convId);
-                const tip = `指令：「${r.prompt}」 · 所在会话：${r.title} · 纯活跃续航 ${r.mins} 分钟 · 驱动 ${r.tools} 次工具 · 净耗 ${fmtNum(r.fresh)}`;
-                return `<div class="run-row ${canInspect ? 'is-clickable' : ''}" ${
-                  canInspect ? `data-conv-id="${escapeHtml(r.convId)}" tabindex="0" role="button"` : ''
-                } data-tip="${escapeHtml(tip)}" data-tip-color="#a855f7" data-tip-hint="点击查看所属对话解剖">
-                  <div class="run-top">
-                    <span class="run-prompt-wrap"><span class="hf-rank">#${idx + 1}</span><span class="run-prompt">「${escapeHtml(r.prompt)}」</span></span>
-                    <span class="run-vals"><b>${r.mins}m</b><small>${r.tools}工具</small></span>
+          <div class="phrase-list">
+            ${shownRules
+              .map((r) => {
+                const w = Math.max(4, Math.round((Number(r.count || 0) / maxRuleCnt) * 100));
+                const tip = `${r.label}（匹配 ${r.pattern}）· 发送 ${r.count} 次 (${r.pct}%) · 平均撬动 ${r.avgMin} 分钟 / ${r.avgTools} 次工具`;
+                return `<div class="phrase-row ${r.isCustom ? 'is-custom' : ''}" data-tip="${escapeHtml(tip)}" data-tip-color="#38bdf8">
+                  <div class="phrase-row-top">
+                    <span class="phrase-lbl">${r.isCustom ? `<span class="phrase-badge-custom">自定义</span>` : ''}${escapeHtml(r.label)}</span>
+                    <span class="phrase-meta">
+                      <b>${Number(r.count || 0).toLocaleString()} 次</b>
+                      <small>${r.pct}%</small>
+                      <span class="phrase-lev">均 ${r.avgMin}m · ${r.avgTools}工具</span>
+                      ${r.isCustom ? `<button type="button" class="phrase-del-btn" data-del-phrase="${escapeHtml(r.pattern)}" title="删除此通配符">×</button>` : ''}
+                    </span>
                   </div>
-                  <div class="run-meta">${escapeHtml(r.title)}${r.date ? ` · ${escapeHtml(r.date.slice(5))}` : ''} · 净耗 ${fmtNum(r.fresh)}</div>
-                  <div class="ctx-hr-track"><div class="run-fill" style="width:${w}%"></div></div>
+                  <div class="phrase-bar-track"><div class="phrase-bar-fill" style="width:${w}%"></div></div>
                 </div>`;
               })
               .join('')}
           </div>
-        </div>
-      </div>`;
-  }
-
-  return `
-    <section id="sec-autonomy" class="surface">
-      <div class="section-head">
-        <div class="sec-title-line">
-          <h2 class="section-title">${uiIcon('clock', 16)} <span>单指令自主续航与口头禅</span></h2>
-          <span class="sec-chip" title="实测 ${auto.totalRuns.toLocaleString()} 次连续自主推进 · 采样 ${(pp.totalPrompts || 0).toLocaleString()} 条干净指令">实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · 并发峰值 ${auto.maxParallelTools || 1}/步</span>
-        </div>
-        <div class="range-switch" role="tablist" aria-label="续航与口头禅切换">
-          <button type="button" class="range-btn icon-tab ${autoTab === 'runs' ? 'active' : ''}" data-auto-tab="runs">${uiIcon('clock', 11)} <span>自主续航</span></button>
-          <button type="button" class="range-btn icon-tab ${autoTab === 'phrases' ? 'active' : ''}" data-auto-tab="phrases">${uiIcon('chat', 11)} <span>常用口头禅</span></button>
+          <div class="phrase-add-bar">
+            <input type="text" id="custom-phrase-input" class="phrase-input" maxlength="24" placeholder="新增通配符如 重来* / 美化* / refactor*" autocomplete="off" />
+            <button type="button" class="btn subtle phrase-add-btn" id="btn-add-phrase">+ 添加通配符</button>
+          </div>
         </div>
       </div>
-      ${bodyHtml}
     </section>
   `;
 }

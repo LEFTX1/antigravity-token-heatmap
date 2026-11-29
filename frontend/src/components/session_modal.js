@@ -1,6 +1,6 @@
 // Session Inspector Drawer/Modal + Global Command-K Search Palette + Markdown Report Exporter
 
-import { uiIcon, renderModelLogo, renderMiniRingSvg } from './icons.js';
+import { uiIcon, renderModelLogo, renderMiniRingSvg } from '../visual/icons.js';
 
 export function renderSessionModal(conv, { fmtNum, escapeHtml }) {
   if (!conv) return '';
@@ -227,7 +227,7 @@ export function buildMarkdownReport(data, fmtNum) {
   const files = (data.hotFiles || []).slice(0, 5);
   const convs = (data.topConvs || []).slice(0, 5);
   const topRules = (pp.rules || []).slice(0, 5);
-  const topExact0 = (pp.topExact || [])[0];
+  const topRule0 = topRules[0];
   const winDays = Number(data.windowDays || 0);
   const winLbl = winDays === 7 ? '近 7 天' : winDays === 30 ? '近 30 天' : '全周期';
   const unlocked = (data.achievements || []).filter((b) => b.unlocked);
@@ -249,9 +249,9 @@ export function buildMarkdownReport(data, fmtNum) {
     `- **近 7 日动量**：${deltaTxt}（作息人格：${chrono.title || ''}）`,
     `- **巅峰单日**：${peak.date || '—'} · 净耗 ${fmtNum(peak.fresh || 0)} · ${(peak.calls || 0).toLocaleString()} 次交互`,
     ``,
-    `## 单指令自主续航 & 常用口头禅`,
+    `## 单指令自主续航 & 高频指令词`,
     `- **纯活跃自主续航**：实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · P50 ${auto.p50Min || 0}m / P90 ${auto.p90Min || 0}m / **最长 ${auto.maxMin || 0}m**（≥5m 深潜 ${auto.longRunsCount || 0} 次 · 并发峰值 ${auto.maxParallelTools || 1} 工具/步）`,
-    topExact0 ? `- **#1 高频口头禅**：\`「${topExact0.text}」\`（发送 ${topExact0.count} 次 · 均撬动 ${topExact0.avgMin}m / ${topExact0.avgTools} 工具）` : `- **高频指令**：暂无统计`,
+    topRule0 ? `- **#1 高频指令词**：\`${topRule0.label}\`（发送 ${topRule0.count} 次 · 均撬动 ${topRule0.avgMin}m / ${topRule0.avgTools} 工具）` : `- **高频指令词**：暂无统计`,
     ...topRules.map((r, i) => `  ${i + 1}. **${r.label}**：${r.count} 次 (${r.pct}%) · 均 ${r.avgMin}m / ${r.avgTools} 工具`),
     ``,
     `## 上下文体检 & API 参照`,
