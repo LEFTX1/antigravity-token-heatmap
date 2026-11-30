@@ -31,6 +31,7 @@ def test_frontend_bundle_builds_and_stays_clean() -> None:
     assert 100_000 < size < 400_000, f"Unexpected bundle size: {size}"
     assert "<!doctype html>" in html.lower()
     assert '<div id="app"></div>' in html
+    assert "agy plugin install" in html
 
     for forbidden in ("topRuns", "topExact", "data-auto-tab", "autonomyTab", "exact-cloud"):
         assert forbidden not in html, f"Forbidden legacy marker leaked into bundle: {forbidden}"

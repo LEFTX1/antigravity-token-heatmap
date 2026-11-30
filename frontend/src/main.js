@@ -53,7 +53,7 @@ import {
 } from './components/session_modal.js';
 import { renderStoriesModal } from './components/stories_modal.js';
 
-const app = new App({ name: 'Token Heatmap', version: '3.4.0' }, {});
+const app = new App({ name: 'Token Heatmap', version: '3.4.1' }, {});
 
 const state = {
   data: null,

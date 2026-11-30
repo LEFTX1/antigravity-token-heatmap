@@ -2,6 +2,12 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.4.1] - 2026-11-30
+
+### Added
+- **Shareable Poster Install Command Banner**: Added a high-contrast monospace install bar (`agy plugin install https://github.com/LEFTX1/antigravity-token-heatmap` + prompt hint) across both `9:16` Portrait and `16:9` Landscape collector posters (`dark`, `light`, `gold`), allowing recipients to pass shared poster images directly to Antigravity for instant plugin installation.
+- **Automated CI Workflow**: Enabled [`.github/workflows/ci.yml`](.github/workflows/ci.yml) running `py_compile`, frontend build verification, `ui/app.html` freshness diff check, and `pytest`.
+
 ## [3.4.0] - 2026-11-29
 
 ### Added

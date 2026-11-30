@@ -1041,6 +1041,75 @@ function drawTicketBarcode(ctx, seedVal, x, y, w, h, pal) {
   ctx.globalAlpha = 1;
 }
 
+function drawInstallBanner(ctx, data, x, y, w, h, pal) {
+  const rawRepo = String(data?.pluginRepo || 'https://github.com/LEFTX1/antigravity-token-heatmap')
+    .trim()
+    .replace(/\.git$/, '')
+    .replace(/\/+$/, '');
+  const cmdTxt = `agy plugin install ${rawRepo}`;
+  const badgeTxt = '安装同款';
+  const hintTxt = '发此图给 Antigravity 即可安装同款';
+
+  roundRect(ctx, x, y, w, h, 11);
+  ctx.fillStyle = pal.cardSub;
+  ctx.fill();
+  ctx.strokeStyle = pal.cardBorder;
+  ctx.lineWidth = 1.25;
+  ctx.stroke();
+
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 11);
+  ctx.clip();
+  ctx.fillStyle = pal.accent;
+  ctx.fillRect(x, y, 4, h);
+  ctx.restore();
+
+  const cy = y + h / 2;
+  ctx.font = `bold 12px ${FONT}`;
+  const badgeW = ctx.measureText(badgeTxt).width + 20;
+  const pillX = x + 14;
+  const pillH = 24;
+  roundRect(ctx, pillX, cy - pillH / 2, badgeW, pillH, 12);
+  ctx.fillStyle = pal.accentSoft;
+  ctx.fill();
+  ctx.strokeStyle = pal.accent;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = pal.accent;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeTxt, pillX + 10, cy + 0.5);
+
+  ctx.font = `12px ${FONT}`;
+  const hintW = ctx.measureText(hintTxt).width;
+  const cmdX = pillX + badgeW + 12;
+
+  let cmdFontPx = 14.5;
+  ctx.font = `bold ${cmdFontPx}px ${MONO}`;
+  let cmdW = ctx.measureText(cmdTxt).width;
+  const maxWithHint = w - (cmdX - x) - hintW - 26;
+  const showHint = cmdW <= maxWithHint;
+  const maxCmdW = showHint ? maxWithHint : w - (cmdX - x) - 16;
+
+  while (cmdW > maxCmdW && cmdFontPx > 10.5) {
+    cmdFontPx -= 0.5;
+    ctx.font = `bold ${cmdFontPx}px ${MONO}`;
+    cmdW = ctx.measureText(cmdTxt).width;
+  }
+
+  ctx.fillStyle = pal.fg;
+  ctx.fillText(cmdTxt, cmdX, cy + 0.5);
+
+  if (showHint) {
+    ctx.fillStyle = pal.fgMuted;
+    ctx.font = `12px ${FONT}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(hintTxt, x + w - 14, cy + 0.5);
+    ctx.textAlign = 'left';
+  }
+  ctx.textBaseline = 'alphabetic';
+}
+
 // =========================================================================
 // Layout 1: Portrait Gallery Almanac (1080 x 1920)
 // =========================================================================
@@ -1337,27 +1406,29 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
 
   // ── Band 7: Collector's Ticket Stub Footer ──────────────────────────────
   ctx.fillStyle = pal.fg;
-  ctx.font = `bold 19px ${FONT}`;
-  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ARCHIVE', L, 1764);
+  ctx.font = `bold 17.5px ${FONT}`;
+  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ARCHIVE', L, 1746);
 
   ctx.fillStyle = pal.fgSub;
-  ctx.font = `14.5px ${FONT}`;
+  ctx.font = `14px ${FONT}`;
   ctx.fillText(
     `源码落盘 ${(t.writes || 0).toLocaleString()} 次 · 编辑命中 ${lev.editHitRate ?? 100}% · 六维综合 ${radarAvg} 分`,
     L,
-    1798
+    1773
   );
 
   ctx.fillStyle = pal.fgMuted;
-  ctx.font = `13px ${FONT}`;
-  ctx.fillText('100% 本地历史会话日志实测生成 · 隐私安全零云端上传', L, 1830);
+  ctx.font = `12.5px ${FONT}`;
+  ctx.fillText('100% 本地历史会话日志实测生成 · 隐私安全零云端上传', L, 1796);
 
-  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 190, 1746, 190, 52, pal);
+  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 190, 1730, 190, 44, pal);
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 11.5px ${MONO}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`SIG-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, 1824);
+  ctx.fillText(`SIG-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, 1794);
   ctx.textAlign = 'left';
+
+  drawInstallBanner(ctx, data, L, 1814, RW, 44, pal);
 }
 
 // =========================================================================
@@ -1553,8 +1624,8 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
     drawClampedText(ctx, b.desc, mx + mW / 2, mTop + 248, mW - 24, 'center');
   });
 
-  // Bottom Collector Telemetry + Barcode Stamp
-  const footY = 898;
+  // Bottom Collector Telemetry + Barcode Stamp + Install Command Banner
+  const footY = 884;
   const pills = [
     ['最长心流', `${lev.longestFlowHours || 0}h`, pal.sky],
     ['编辑命中', `${lev.editHitRate ?? 100}%`, pal.purple],
@@ -1563,9 +1634,9 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
   let px = RX;
   pills.forEach(([k, v, col]) => {
     const txt = `${k} ${v}`;
-    ctx.font = `bold 13.5px ${FONT}`;
-    const pw = ctx.measureText(txt).width + 32;
-    roundRect(ctx, px, footY, pw, 34, 17);
+    ctx.font = `bold 13px ${FONT}`;
+    const pw = ctx.measureText(txt).width + 30;
+    roundRect(ctx, px, footY, pw, 32, 16);
     ctx.fillStyle = pal.card;
     ctx.fill();
     ctx.strokeStyle = pal.cardBorder;
@@ -1573,30 +1644,32 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
     ctx.stroke();
     ctx.fillStyle = col;
     ctx.beginPath();
-    ctx.arc(px + 14, footY + 17, 4, 0, Math.PI * 2);
+    ctx.arc(px + 13, footY + 16, 4, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = pal.fg;
-    ctx.fillText(txt, px + 24, footY + 22);
+    ctx.fillText(txt, px + 23, footY + 21);
     px += pw + 12;
   });
 
   ctx.fillStyle = pal.fg;
-  ctx.font = `bold 16px ${FONT}`;
-  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ENGINEERING TELEMETRY', RX, 968);
+  ctx.font = `bold 15.5px ${FONT}`;
+  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ENGINEERING TELEMETRY', RX, 940);
   ctx.fillStyle = pal.fgMuted;
-  ctx.font = `13px ${FONT}`;
+  ctx.font = `12.5px ${FONT}`;
   ctx.fillText(
     `100% 本地对话日志实测生成 · 累计交互 ${(s.totalCalls || 0).toLocaleString()} 次 · 联网侦察 ${((t.webSearches || 0) + (t.browserOps || 0)).toLocaleString()} 次`,
     RX,
-    996
+    962
   );
 
-  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), RX + RW - 200, 916, 200, 52, pal);
+  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), RX + RW - 200, 888, 200, 44, pal);
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 11.5px ${MONO}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`ARCHIVE-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, RX + RW, 992);
+  ctx.fillText(`ARCHIVE-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, RX + RW, 954);
   ctx.textAlign = 'left';
+
+  drawInstallBanner(ctx, data, RX, 978, RW, 42, pal);
 }
 
 export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark') {
