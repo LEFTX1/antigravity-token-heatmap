@@ -28,7 +28,7 @@ Thank you for helping improve the Antigravity Token Heatmap Cockpit! Please foll
    python -m py_compile scripts/mcp_server.py scripts/heatmap/*.py
    pytest -v
    ```
-   A reference GitHub Actions workflow is included at [`docs/ci.example.yml`](docs/ci.example.yml) (copy to `.github/workflows/ci.yml` with a token holding the `workflow` OAuth scope).
+   Every push and pull request to `main` automatically runs these checks plus the frontend bundle freshness check via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 4. **Pull Request Checklist**
    - [ ] All code compiles and `pytest -v` passes with 0 failures / 0 skips

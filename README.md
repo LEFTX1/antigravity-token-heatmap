@@ -11,6 +11,7 @@
 [![Antigravity Plugin](https://img.shields.io/badge/Google_Antigravity-Plugin-3de066?style=flat-square&logo=google&logoColor=white)](https://github.com/LEFTX1/antigravity-token-heatmap)
 [![Gemini CLI Extension](https://img.shields.io/badge/Gemini_CLI-Extension-38bdf8?style=flat-square)](https://github.com/LEFTX1/antigravity-token-heatmap)
 [![MCP App](https://img.shields.io/badge/MCP-App_%26_Server-a855f7?style=flat-square)](https://modelcontextprotocol.io)
+[![CI](https://github.com/LEFTX1/antigravity-token-heatmap/actions/workflows/ci.yml/badge.svg)](https://github.com/LEFTX1/antigravity-token-heatmap/actions/workflows/ci.yml)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25_Local_Read--Only-10b981?style=flat-square)](#privacy--security)
 [![License: MIT](https://img.shields.io/badge/License-MIT-fbbf24?style=flat-square)](LICENSE)
 
@@ -115,12 +116,12 @@ After installation, reload MCP servers (or restart Antigravity) and simply ask:
 ├── gemini-extension.json      # Gemini CLI extension manifest
 ├── mcp_config.json            # MCP stdio launcher (${PLUGIN_ROOT}, ${PLUGIN_DATA})
 ├── pyproject.toml / AGENTS.md # Package configuration, lint/test config & repo contract
-├── docs/ci.example.yml        # GitHub Actions CI template (copy to .github/workflows/ci.yml)
+├── .github/workflows/ci.yml   # Automated CI: py_compile, frontend build, bundle diff & pytest
 ├── install.ps1 / install.sh   # 1-command cross-platform installers
 ├── assets/logo.svg            # Crisp square SVG plugin icon
 ├── skills/token-heatmap/SKILL.md
 ├── frontend/                  # Zero-dependency modular UI source
-│   ├── scripts/build.mjs      # Bundles src/main.js + minifies styles/*.css into ../ui/app.html (~336 KB)
+│   ├── scripts/build.mjs      # Bundles src/main.js + minifies styles/*.css into ../ui/app.html (~342 KB)
 │   ├── styles/                # tokens.css, layout.css, modules.css, modals.css
 │   └── src/
 │       ├── main.js            # Central state store, lifecycle & DOM orchestration
