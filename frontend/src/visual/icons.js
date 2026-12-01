@@ -181,60 +181,27 @@ export function renderModelLogo(modelId, size = 32, showPip = true) {
   _mlUid += 1;
   const gid = `ml-${spec.key}-${_mlUid}`;
   let art = '';
+  let fo = '0.15';
 
   if (spec.family === 'agy') {
-    // Antigravity sleek curved A-delta + official Gemini sparkle core
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.16" stroke="url(#${gid})" stroke-width="1.4"/>
-      <path d="M9.5 26.5 C12.5 14 15.2 8.5 18 8.5 C20.8 8.5 23.5 14 26.5 26.5" fill="none" stroke="url(#${gid})" stroke-width="2.6" stroke-linecap="round"/>
-      <g transform="translate(13.2, 14.5) scale(0.4)">
-        <path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/>
-      </g>`;
+    fo = '0.16';
+    art = `<path d="M9.5 26.5 C12.5 14 15.2 8.5 18 8.5 C20.8 8.5 23.5 14 26.5 26.5" fill="none" stroke="url(#${gid})" stroke-width="2.6" stroke-linecap="round"/><g transform="translate(13.2, 14.5) scale(0.4)"><path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/></g>`;
   } else if (spec.family === 'gemini') {
-    // Official Google Gemini 4-Point Sparkle with element color gradient
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.15" stroke="url(#${gid})" stroke-width="1.35"/>
-      <g transform="translate(6, 6) scale(1)">
-        <path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/>
-      </g>`;
+    art = `<g transform="translate(6, 6)"><path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/></g>`;
   } else if (spec.family === 'gemini-flash') {
-    // Official Gemini Sparkle + Solar Flash Lightning accent
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.17" stroke="url(#${gid})" stroke-width="1.35"/>
-      <g transform="translate(5.5, 5.5) scale(0.92)">
-        <path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/>
-      </g>
-      <polygon points="24.5,6 19.5,14.5 23.2,14.5 21.8,21.5 28,12.5 24,12.5" fill="#fef08a" stroke="#b45309" stroke-width="0.7" stroke-linejoin="round"/>`;
+    fo = '0.17';
+    art = `<g transform="translate(5.5, 5.5) scale(0.92)"><path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/></g><polygon points="24.5,6 19.5,14.5 23.2,14.5 21.8,21.5 28,12.5 24,12.5" fill="#fef08a" stroke="#b45309" stroke-width="0.7" stroke-linejoin="round"/>`;
   } else if (spec.family === 'gemini-worker') {
-    // Official Gemini Sparkle inside dashed fast worker orbit
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.14" stroke="url(#${gid})" stroke-width="1.35"/>
-      <circle cx="18" cy="18" r="11.5" fill="none" stroke="url(#${gid})" stroke-width="1.5" stroke-dasharray="3.5 3.2" opacity="0.75"/>
-      <g transform="translate(9.6, 9.6) scale(0.7)">
-        <path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/>
-      </g>`;
-  } else if (spec.family === 'claude-opus') {
-    // Official Anthropic Claude Sunburst in Imperial Amber-Gold + Crown mark
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.18" stroke="url(#${gid})" stroke-width="1.35"/>
-      <g transform="translate(6.2, 6.2) scale(0.092)">
-        <path d="${CLAUDE_BURST_D}" fill="url(#${gid})"/>
-      </g>`;
-  } else if (spec.family === 'claude') {
-    // Official Anthropic Claude Terracotta Sunburst (#D97757)
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.16" stroke="url(#${gid})" stroke-width="1.35"/>
-      <g transform="translate(6.2, 6.2) scale(0.092)">
-        <path d="${CLAUDE_BURST_D}" fill="url(#${gid})"/>
-      </g>`;
+    fo = '0.14';
+    art = `<circle cx="18" cy="18" r="11.5" fill="none" stroke="url(#${gid})" stroke-width="1.5" stroke-dasharray="3.5 3.2" opacity="0.75"/><g transform="translate(9.6, 9.6) scale(0.7)"><path d="${GEMINI_SPARK_D}" fill="url(#${gid})"/></g>`;
+  } else if (spec.family === 'claude-opus' || spec.family === 'claude') {
+    fo = spec.family === 'claude-opus' ? '0.18' : '0.16';
+    art = `<g transform="translate(6.2, 6.2) scale(0.092)"><path d="${CLAUDE_BURST_D}" fill="url(#${gid})"/></g>`;
   } else {
-    // Experimental silicon chip
-    art = `
-      <rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="0.13" stroke="url(#${gid})" stroke-width="1.35"/>
-      <rect x="11" y="11" width="14" height="14" rx="3" fill="none" stroke="url(#${gid})" stroke-width="1.8"/>
-      <circle cx="18" cy="18" r="2.5" fill="url(#${gid})"/>
-      <path d="M14.5 7.5v3.5M21.5 7.5v3.5M14.5 25v3.5M21.5 25v3.5M7.5 14.5h3.5M7.5 21.5h3.5M25 14.5h3.5M25 21.5h3.5" stroke="#64748b" stroke-width="1.5" stroke-linecap="round"/>`;
+    fo = '0.13';
+    art = `<rect x="11" y="11" width="14" height="14" rx="3" fill="none" stroke="url(#${gid})" stroke-width="1.8"/><circle cx="18" cy="18" r="2.5" fill="url(#${gid})"/><path d="M14.5 7.5v3.5M21.5 7.5v3.5M14.5 25v3.5M21.5 25v3.5M7.5 14.5h3.5M7.5 21.5h3.5M25 14.5h3.5M25 21.5h3.5" stroke="#64748b" stroke-width="1.5" stroke-linecap="round"/>`;
   }
+  art = `<rect x="1.5" y="1.5" width="33" height="33" rx="9.5" fill="url(#${gid})" fill-opacity="${fo}" stroke="url(#${gid})" stroke-width="1.35"/>${art}`;
 
   // Crisp corner micro-badge (H / Ne / Ar / 3.8 / S5.5 / O5.5 / S4.6) directly embedded in the emblem
   const pipText = spec.pip || '';
@@ -315,16 +282,16 @@ export function renderGammaCurveSvg(gamma = 0.72) {
  */
 export function renderTierGemSvg(level = 1, size = 12) {
   const colors = {
-    10: ['#fde047', '#f97316'],
-    9: ['#67e8f9', '#3b82f6'],
-    8: ['#e879f9', '#7c3aed'],
-    7: ['#34d399', '#059669'],
-    6: ['#e2e8f0', '#64748b'],
-    5: ['#fbbf24', '#b45309'],
-    4: ['#cbd5e1', '#64748b'],
-    3: ['#fb923c', '#9a3412'],
-    2: ['#94a3b8', '#475569'],
-    1: ['#64748b', '#334155'],
+    10: ['#fef08a', '#f472b6'],
+    9: ['#e0f2fe', '#38bdf8'],
+    8: ['#f0abfc', '#7e22ce'],
+    7: ['#6ee7b7', '#059669'],
+    6: ['#67e8f9', '#0e7490'],
+    5: ['#fef08a', '#d97706'],
+    4: ['#f8fafc', '#3b82f6'],
+    3: ['#fdba74', '#c26d38'],
+    2: ['#99f6e4', '#0f766e'],
+    1: ['#93c5fd', '#334155'],
   };
   const [c1, c2] = colors[level] || ['#64748b', '#334155'];
   const id = `tg-${level}-${++_mlUid}`;

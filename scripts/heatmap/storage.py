@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any
 
 from .constants import CACHE_FILENAME, CACHE_VERSION, PLUGIN_ROOT
@@ -72,8 +73,28 @@ def normalize_custom_phrases(items: Any) -> list[str]:
     return out
 
 
+_ID_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,48}$")
+
+
+def normalize_id_list(items: Any, max_items: int = 32) -> list[str]:
+    """Sanitize a list of UI section or badge IDs."""
+    if not isinstance(items, (list, tuple)):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        s = str(raw or "").strip()
+        if not s or not _ID_TOKEN_RE.fullmatch(s) or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+        if len(out) >= max_items:
+            break
+    return out
+
+
 def load_ui_prefs(data_dir: str | None = None) -> dict[str, Any]:
-    """Load persisted slider granularity, theme mode, and custom wildcard phrases."""
+    """Load persisted slider granularity, theme mode, wildcards, collapsed sections, and pinned badges."""
     p = os.path.join(get_data_dir(data_dir), "prefs.json")
     try:
         with open(p, "r", encoding="utf-8") as f:
@@ -85,11 +106,15 @@ def load_ui_prefs(data_dir: str | None = None) -> dict[str, Any]:
                 tm = "auto"
             cp = normalize_custom_phrases(raw.get("customPhrases"))
             ca = normalize_custom_phrases(raw.get("customAiPhrases"))
+            cs = normalize_id_list(raw.get("collapsedSections"), 32)
+            pb = normalize_id_list(raw.get("pinnedBadges"), 3)
             return {
                 "granularity": max(0, min(100, int(g))),
                 "themeMode": tm,
                 "customPhrases": cp,
                 "customAiPhrases": ca,
+                "collapsedSections": cs,
+                "pinnedBadges": pb,
                 "saved": True,
             }
     except Exception:
@@ -99,6 +124,8 @@ def load_ui_prefs(data_dir: str | None = None) -> dict[str, Any]:
         "themeMode": "auto",
         "customPhrases": [],
         "customAiPhrases": [],
+        "collapsedSections": [],
+        "pinnedBadges": [],
         "saved": False,
     }
 
@@ -109,6 +136,8 @@ def save_ui_prefs(
     theme_mode: str | None = None,
     custom_phrases: list[str] | None = None,
     custom_ai_phrases: list[str] | None = None,
+    collapsed_sections: list[str] | None = None,
+    pinned_badges: list[str] | None = None,
 ) -> dict[str, Any]:
     """Atomically save UI preferences and invalidate memoized window payloads."""
     cur = load_ui_prefs(data_dir)
@@ -120,6 +149,10 @@ def save_ui_prefs(
         cur["customPhrases"] = normalize_custom_phrases(custom_phrases)
     if custom_ai_phrases is not None:
         cur["customAiPhrases"] = normalize_custom_phrases(custom_ai_phrases)
+    if collapsed_sections is not None:
+        cur["collapsedSections"] = normalize_id_list(collapsed_sections, 32)
+    if pinned_badges is not None:
+        cur["pinnedBadges"] = normalize_id_list(pinned_badges, 3)
     cur["saved"] = True
 
     p = os.path.join(get_data_dir(data_dir), "prefs.json")
@@ -132,6 +165,8 @@ def save_ui_prefs(
                     "themeMode": cur["themeMode"],
                     "customPhrases": cur["customPhrases"],
                     "customAiPhrases": cur["customAiPhrases"],
+                    "collapsedSections": cur["collapsedSections"],
+                    "pinnedBadges": cur["pinnedBadges"],
                 },
                 f,
                 ensure_ascii=False,

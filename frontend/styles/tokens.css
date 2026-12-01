@@ -54,6 +54,7 @@ body {
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
+button, input { font-variant-numeric: inherit; }
 .app-brand-mark { display: block; flex-shrink: 0; }
 .title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
@@ -143,10 +144,6 @@ h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
 @keyframes kinSonar {
   0% { transform: scale(.75); opacity: .55; }
   100% { transform: scale(1.95); opacity: 0; }
-}
-@keyframes kinBeam {
-  0%, 100% { opacity: .95; }
-  50% { opacity: .68; }
 }
 @keyframes kinCodeL {
   0%, 100% { transform: translateX(0); }

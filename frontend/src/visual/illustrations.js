@@ -3,6 +3,10 @@
 
 let _artUid = 0;
 const uid = (p) => `${p}-${++_artUid}`;
+const lg = (id, stops, x2 = 1, y2 = 1) =>
+  `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}">${stops
+    .map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`)
+    .join('')}</linearGradient>`;
 
 /**
  * 1. Illustrated Mechanical Fulcrum Lever (1 : N Human-to-AI Output Leverage)
@@ -12,17 +16,7 @@ export function renderLeverageArt(size = 44) {
   const g2 = uid('lev-cube');
   const g3 = uid('lev-base');
   return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" class="art-svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#38bdf8"/><stop offset="55%" stop-color="#34d399"/><stop offset="100%" stop-color="#a3e635"/>
-      </linearGradient>
-      <linearGradient id="${g2}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#6ee7b7"/><stop offset="55%" stop-color="#10b981"/><stop offset="100%" stop-color="#0284c7"/>
-      </linearGradient>
-      <linearGradient id="${g3}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#94a3b8"/><stop offset="100%" stop-color="#334155"/>
-      </linearGradient>
-    </defs>
+    <defs>${lg(g1, [['0%', '#38bdf8'], ['55%', '#34d399'], ['100%', '#a3e635']], 1, 0)}${lg(g2, [['0%', '#6ee7b7'], ['55%', '#10b981'], ['100%', '#0284c7']])}${lg(g3, [['0%', '#94a3b8'], ['100%', '#334155']], 0, 1)}</defs>
     <!-- Soft ambient glow -->
     <circle cx="33" cy="18" r="12" fill="#10b981" opacity="0.14"/>
     <!-- Metallic fulcrum pyramid base -->
@@ -54,17 +48,7 @@ export function renderFlowHourglassArt(size = 44) {
   const gSand = uid('fl-sand');
   const gGlass = uid('fl-glass');
   return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" class="art-svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="${gCap}" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#38bdf8"/><stop offset="50%" stop-color="#818cf8"/><stop offset="100%" stop-color="#0284c7"/>
-      </linearGradient>
-      <linearGradient id="${gSand}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#67e8f9"/><stop offset="100%" stop-color="#2563eb"/>
-      </linearGradient>
-      <linearGradient id="${gGlass}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="rgba(125,211,252,0.28)"/><stop offset="100%" stop-color="rgba(56,189,248,0.06)"/>
-      </linearGradient>
-    </defs>
+    <defs>${lg(gCap, [['0%', '#38bdf8'], ['50%', '#818cf8'], ['100%', '#0284c7']], 1, 0)}${lg(gSand, [['0%', '#67e8f9'], ['100%', '#2563eb']], 0, 1)}${lg(gGlass, [['0%', 'rgba(125,211,252,0.28)'], ['100%', 'rgba(56,189,248,0.06)']])}</defs>
     <circle cx="24" cy="24" r="16" fill="#38bdf8" opacity="0.12"/>
     <!-- Glass vessel -->
     <path d="M14 9 H34 V14 C34 19 28 22 26 24 C28 26 34 29 34 34 V39 H14 V34 C14 29 20 26 22 24 C20 22 14 19 14 14 Z"
@@ -91,17 +75,7 @@ export function renderDebugHealArt(size = 44) {
   const gCheck = uid('db-chk');
   const gBug = uid('db-bug');
   return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" class="art-svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="${gShield}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#c084fc"/><stop offset="100%" stop-color="#6366f1"/>
-      </linearGradient>
-      <linearGradient id="${gBug}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#fb7185"/><stop offset="100%" stop-color="#e11d48"/>
-      </linearGradient>
-      <linearGradient id="${gCheck}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#10b981"/>
-      </linearGradient>
-    </defs>
+    <defs>${lg(gShield, [['0%', '#c084fc'], ['100%', '#6366f1']])}${lg(gBug, [['0%', '#fb7185'], ['100%', '#e11d48']])}${lg(gCheck, [['0%', '#6ee7b7'], ['100%', '#10b981']])}</defs>
     <circle cx="24" cy="24" r="16" fill="#a855f7" opacity="0.13"/>
     <!-- Main armored shield -->
     <path d="M24 6 L39 12 V24 C39 33.5 32.5 39.5 24 43 C15.5 39.5 9 33.5 9 24 V12 Z"
@@ -131,17 +105,7 @@ export function renderSavingsBillArt(size = 44) {
   const gCoin = uid('bl-c');
   const gSeal = uid('bl-s');
   return `<svg width="${size}" height="${size}" viewBox="0 0 48 48" class="art-svg" aria-hidden="true">
-    <defs>
-      <linearGradient id="${gPaper}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#f8fafc"/><stop offset="100%" stop-color="#cbd5e1"/>
-      </linearGradient>
-      <linearGradient id="${gCoin}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#fef08a"/><stop offset="52%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#b45309"/>
-      </linearGradient>
-      <linearGradient id="${gSeal}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#059669"/>
-      </linearGradient>
-    </defs>
+    <defs>${lg(gPaper, [['0%', '#f8fafc'], ['100%', '#cbd5e1']])}${lg(gCoin, [['0%', '#fef08a'], ['52%', '#f59e0b'], ['100%', '#b45309']])}${lg(gSeal, [['0%', '#34d399'], ['100%', '#059669']])}</defs>
     <circle cx="24" cy="24" r="17" fill="#f59e0b" opacity="0.13"/>
     <!-- Thermal Receipt / Bill Ticket with serrated zig-zag bottom edge -->
     <path d="M9 7 C9 5.5 10.2 4.5 11.6 4.5 H29.4 C30.8 4.5 32 5.5 32 7 V39 L28.2 35.8 L24.5 39 L20.7 35.8 L17 39 L13.2 35.8 L9 39 Z"
@@ -173,7 +137,7 @@ export function renderRingRowArt(kind = 'fresh', size = 22) {
   const g = uid(`rr-${kind}`);
   if (kind === 'fresh') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" class="art-svg" aria-hidden="true">
-      <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#059669"/></linearGradient></defs>
+      <defs>${lg(g, [['0%', '#6ee7b7'], ['100%', '#059669']])}</defs>
       <polygon points="12,2.5 20.5,7.2 20.5,16.8 12,21.5 3.5,16.8 3.5,7.2" fill="url(#${g})" fill-opacity="0.22" stroke="url(#${g})" stroke-width="1.6" stroke-linejoin="round"/>
       <polyline points="3.5,7.2 12,12 20.5,7.2" fill="none" stroke="url(#${g})" stroke-width="1.4"/>
       <line x1="12" y1="12" x2="12" y2="21.5" stroke="url(#${g})" stroke-width="1.4"/>
@@ -181,12 +145,12 @@ export function renderRingRowArt(kind = 'fresh', size = 22) {
   }
   if (kind === 'calls') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" class="art-svg" aria-hidden="true">
-      <defs><linearGradient id="${g}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#0284c7"/></linearGradient></defs>
+      <defs>${lg(g, [['0%', '#7dd3fc'], ['100%', '#0284c7']])}</defs>
       <polygon class="kin-bolt" points="13.5,2 4.5,13.5 11.5,13.5 10,22 19.5,10.5 12.5,10.5" fill="url(#${g})" stroke="#e0f2fe" stroke-width="0.8" stroke-linejoin="round"/>
     </svg>`;
   }
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" class="art-svg" aria-hidden="true">
-    <defs><linearGradient id="${g}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#fb923c"/></linearGradient></defs>
+    <defs>${lg(g, [['0%', '#f472b6'], ['100%', '#fb923c']], 0, 1)}</defs>
     <path class="kin-fire" d="M12.5 2.5 C15 6.5 18.5 8.5 18.5 13.5 A6.5 6.5 0 1 1 5.5 13.5 C5.5 10.5 7.5 8 9 6.2 C9.5 8.2 11 9.2 12 9.2 C12 6.5 11.8 4.5 12.5 2.5 Z" fill="url(#${g})"/>
     <path d="M12 12 C13.5 13.8 14.2 15.8 13.2 17.8 C12 18.8 10.2 17.8 10.2 15.8 C10.2 14.2 11.2 13 12 12 Z" fill="#fef08a"/>
   </svg>`;
@@ -198,33 +162,34 @@ export function renderRingRowArt(kind = 'fresh', size = 22) {
 export function renderKpiArt(kind = 'output', size = 30) {
   const g1 = uid(`ka-${kind}`);
   const g2 = uid(`kb-${kind}`);
+  const kpiStops = {
+    output: ['#6ee7b7', '#059669'],
+    throughput: ['#7dd3fc', '#2563eb'],
+    brain: ['#f0abfc', '#7c3aed'],
+    code: ['#fde047', '#d97706'],
+    terminal: ['#a5b4fc', '#4f46e5'],
+    orbit: ['#5eead4', '#0d9488'],
+    fire: ['#fb7185', '#f97316', '#f59e0b'],
+    peak: ['#f472b6', '#db2777'],
+  }[kind] || ['#6ee7b7', '#059669'];
+  const kStops = kpiStops.length === 3 ? [['0%', kpiStops[0]], ['55%', kpiStops[1]], ['100%', kpiStops[2]]] : [['0%', kpiStops[0]], ['100%', kpiStops[1]]];
   const arts = {
     output: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#059669"/></linearGradient>
-        <linearGradient id="${g2}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a7f3d0"/><stop offset="100%" stop-color="#34d399"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}${lg(g2, [['0%', '#a7f3d0'], ['100%', '#34d399']])}</defs>
       <g class="kin-float">
         <polygon points="18,7 27,12 27,23 18,28 9,23 9,12" fill="url(#${g1})" fill-opacity="0.28" stroke="url(#${g2})" stroke-width="1.6" stroke-linejoin="round"/>
         <polygon points="18,7 27,12 18,17 9,12" fill="url(#${g2})" fill-opacity="0.72"/>
         <line x1="18" y1="17" x2="18" y2="28" stroke="url(#${g2})" stroke-width="1.6"/>
       </g>`,
     throughput: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#2563eb"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <g class="kin-pulse">
         <path d="M9 12.5 V23.5 C9 25.8 13 27.5 18 27.5 C23 27.5 27 25.8 27 23.5 V12.5 Z" fill="url(#${g1})" fill-opacity="0.28" stroke="url(#${g1})" stroke-width="1.6"/>
         <ellipse cx="18" cy="12.5" rx="9" ry="3.8" fill="url(#${g1})" fill-opacity="0.7" stroke="#bae6fd" stroke-width="1.2"/>
         <path d="M9 18 C9 20.3 13 22 18 22 C23 22 27 20.3 27 18" fill="none" stroke="#bae6fd" stroke-width="1.4"/>
       </g>`,
     brain: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f0abfc"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <g class="kin-pulse">
         <path d="M17.5 9 C13 9 10 12 10 15.8 C10 17.8 11 19.3 12 20.2 C11.5 23 13.8 26.5 17.5 26.5 V9 Z" fill="url(#${g1})" fill-opacity="0.55" stroke="#f5d0fe" stroke-width="1.2"/>
         <path d="M18.5 9 C23 9 26 12 26 15.8 C26 17.8 25 19.3 24 20.2 C24.5 23 22.2 26.5 18.5 26.5 V9 Z" fill="url(#${g1})" fill-opacity="0.32" stroke="url(#${g1})" stroke-width="1.3"/>
@@ -232,51 +197,36 @@ export function renderKpiArt(kind = 'output', size = 30) {
         <circle class="kin-twinkle" cx="21.5" cy="19" r="1.6" fill="#67e8f9"/>
       </g>`,
     code: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fde047"/><stop offset="100%" stop-color="#d97706"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <polyline class="kin-code-l" points="14,12 8,18 14,24" fill="none" stroke="url(#${g1})" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <polyline class="kin-code-r" points="22,12 28,18 22,24" fill="none" stroke="url(#${g1})" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
       <line x1="20" y1="10" x2="16" y2="26" stroke="#fef08a" stroke-width="2.2" stroke-linecap="round"/>`,
     terminal: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a5b4fc"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <rect x="7" y="9" width="22" height="18" rx="3.5" fill="#1e1b4b" fill-opacity="0.65" stroke="url(#${g1})" stroke-width="1.5"/>
       <circle cx="10.5" cy="12.2" r="1.1" fill="#fb7185"/><circle cx="13.8" cy="12.2" r="1.1" fill="#fbbf24"/><circle cx="17.1" cy="12.2" r="1.1" fill="#34d399"/>
       <polyline points="10.5,17.5 14,20.2 10.5,22.8" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       <line class="kin-cursor" x1="16.5" y1="22.8" x2="22.5" y2="22.8" stroke="#c7d2fe" stroke-width="2" stroke-linecap="round"/>`,
     orbit: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#0d9488"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <g class="kin-spin" style="transform-origin:18px 18px">
         <ellipse cx="18" cy="18" rx="11" ry="4.8" transform="rotate(30 18 18)" fill="none" stroke="url(#${g1})" stroke-width="1.6"/>
         <ellipse cx="18" cy="18" rx="11" ry="4.8" transform="rotate(-30 18 18)" fill="none" stroke="#99f6e4" stroke-width="1.4" opacity="0.8"/>
       </g>
       <circle cx="18" cy="18" r="3.4" fill="url(#${g1})"/>`,
     fire: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb7185"/><stop offset="55%" stop-color="#f97316"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops, 0, 1)}</defs>
       <g class="kin-fire" style="transform-origin:18px 26px">
         <path d="M18.5 7.5 C21.5 12 25.5 14.5 25.5 20 A7.5 7.5 0 1 1 10.5 20 C10.5 16.5 12.8 13.8 14.5 11.8 C15 14 16.6 15.2 17.8 15.2 C17.8 12 17.8 9.8 18.5 7.5 Z" fill="url(#${g1})"/>
         <path d="M18 18 C19.8 20 20.5 22.5 19.3 24.8 C18 25.8 16 24.8 16 22.5 C16 20.5 17 19.2 18 18 Z" fill="#fef08a"/>
       </g>`,
     peak: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#db2777"/></linearGradient>
-      </defs>
-      <rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/>
+      <defs>${lg(g1, kStops)}</defs>
       <polygon points="7,26.5 15.5,12 21,20.5 24.5,15.5 29.5,26.5" fill="url(#${g1})" fill-opacity="0.72" stroke="#fbcfe8" stroke-width="1.2" stroke-linejoin="round"/>
       <polygon points="15.5,12 18.2,16.5 15.5,15.2 12.8,16.5" fill="#ffffff"/>
       <path class="kin-twinkle" d="M24 7 L25 9.5 L27.5 10.5 L25 11.5 L24 14 L23 11.5 L20.5 10.5 L23 9.5 Z" fill="#fef08a"/>`,
   };
-  return `<svg width="${size}" height="${size}" viewBox="0 0 36 36" class="kpi-art-svg" aria-hidden="true">${arts[kind] || arts.output}</svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 36 36" class="kpi-art-svg" aria-hidden="true">${arts[kind] || arts.output}<rect x="1.5" y="1.5" width="33" height="33" rx="10" fill="url(#${g1})" fill-opacity="0.16" stroke="url(#${g1})" stroke-width="1.3"/></svg>`;
 }
 
 /**
@@ -347,13 +297,14 @@ export function renderRichLangIcon(name = '', color = '#64748b', size = 20) {
  * 7 Bespoke Multi-Color Illustrated Category Emblems for Achievement Hall
  */
 export const MEDAL_CAT_META = {
-  all:        { label: '全部',     color: '#10b981', desc: '查看全部成就勋章与待解锁挑战' },
+  all:        { label: '全部',     color: '#10b981', desc: '查看全部 63 枚成就勋章与待解锁挑战' },
   output:     { label: '创作工程', color: '#10b981', desc: '代码产出、需求输入、文件开拓与主任务工程' },
-  throughput: { label: '算力实战', color: '#0ea5e9', desc: '净消耗算力、交互轮次、周更爆发与排错实战' },
-  rhythm:     { label: '毅力心流', color: '#f97316', desc: '连击耐力、心流时长、累计活跃与深夜/周末坚守' },
+  throughput: { label: '算力实战', color: '#0ea5e9', desc: '净消耗算力、交互轮次、周更爆发与上下文压缩' },
+  rhythm:     { label: '毅力心流', color: '#f97316', desc: '连击耐力、心流时长、累计活跃与全时段坚守' },
   tools:      { label: '工具掌控', color: '#6366f1', desc: '终端命令、文件读写、联网情报与浏览器自动化' },
   agents:     { label: '智能协同', color: '#a855f7', desc: '深度思考、多代理蜂群、规划蓝图与跨模态协作' },
   milestones: { label: '巅峰传奇', color: '#f59e0b', desc: '单日/单场算力与高产纪录丰碑' },
+  craft:      { label: '极客奇勋', color: '#f472b6', desc: '趣味技艺、24时辰全制霸、全图鉴与奇趣彩蛋' },
   locked:     { label: '待解锁',   color: '#64748b', desc: '仅查看尚未解锁的进阶挑战勋章' },
 };
 
@@ -366,48 +317,14 @@ export function renderMedalCatArt(cat = 'all', size = 18) {
       <rect x="11" y="2.2" width="6.8" height="6.8" rx="2" fill="#38bdf8"/>
       <rect x="2.2" y="11" width="6.8" height="6.8" rx="2" fill="#f59e0b"/>
       <rect x="11" y="11" width="6.8" height="6.8" rx="2" fill="#a855f7"/>`,
-    output: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#6ee7b7"/><stop offset="100%" stop-color="#059669"/></linearGradient></defs>
-      <rect x="2.5" y="2" width="15" height="16" rx="3.2" fill="url(#${g1})" fill-opacity="0.22" stroke="url(#${g1})" stroke-width="1.4"/>
-      <polyline points="8.2,7.2 5.6,10 8.2,12.8" fill="none" stroke="#10b981" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-      <polyline points="11.8,7.2 14.4,10 11.8,12.8" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-      <line x1="10.8" y1="6.4" x2="9.2" y2="13.6" stroke="#fde047" stroke-width="1.4" stroke-linecap="round"/>`,
-    throughput: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7dd3fc"/><stop offset="100%" stop-color="#2563eb"/></linearGradient></defs>
-      <polygon points="10,1.4 17.6,5.7 17.6,14.3 10,18.6 2.4,14.3 2.4,5.7" fill="url(#${g1})" fill-opacity="0.2" stroke="url(#${g1})" stroke-width="1.35" stroke-linejoin="round"/>
-      <polygon points="11.2,4.2 6.4,10.6 9.8,10.6 8.8,15.8 13.8,9.4 10.4,9.4" fill="url(#${g1})"/>`,
-    rhythm: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#fb7185"/><stop offset="55%" stop-color="#f97316"/><stop offset="100%" stop-color="#f59e0b"/></linearGradient></defs>
-      <path d="M10.4 1.8 C12.8 5.2 16 7.4 16 11.8 A6 6 0 1 1 4 11.8 C4 9 5.8 6.8 7.2 5.2 C7.6 7 9 8 10 8 C10 5.4 9.8 3.6 10.4 1.8 Z" fill="url(#${g1})"/>
-      <path d="M10 10.2 C11.4 11.8 12 13.6 11.1 15.4 C10 16.2 8.4 15.4 8.4 13.6 C8.4 12 9.2 11 10 10.2 Z" fill="#fef08a"/>`,
-    tools: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#a5b4fc"/><stop offset="100%" stop-color="#4f46e5"/></linearGradient></defs>
-      <rect x="1.8" y="3.2" width="16.4" height="13.6" rx="3.2" fill="#312e81" fill-opacity="0.72" stroke="url(#${g1})" stroke-width="1.4"/>
-      <circle cx="4.8" cy="5.8" r="0.9" fill="#fb7185"/><circle cx="7.4" cy="5.8" r="0.9" fill="#fbbf24"/><circle cx="10" cy="5.8" r="0.9" fill="#34d399"/>
-      <polyline points="5.2,9.8 8.2,12 5.2,14.2" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-      <line x1="10.2" y1="14.2" x2="14.8" y2="14.2" stroke="#c7d2fe" stroke-width="1.7" stroke-linecap="round"/>`,
-    agents: `
-      <defs>
-        <linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#e879f9"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient>
-        <linearGradient id="${g2}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#5eead4"/><stop offset="100%" stop-color="#0284c7"/></linearGradient>
-      </defs>
-      <line x1="10" y1="10" x2="10" y2="3.8" stroke="#c084fc" stroke-width="1.5"/>
-      <line x1="10" y1="10" x2="4.4" y2="14.8" stroke="#5eead4" stroke-width="1.5"/>
-      <line x1="10" y1="10" x2="15.6" y2="14.8" stroke="#5eead4" stroke-width="1.5"/>
-      <circle cx="10" cy="3.8" r="2.4" fill="url(#${g1})"/>
-      <circle cx="4.4" cy="14.8" r="2.4" fill="url(#${g2})"/>
-      <circle cx="15.6" cy="14.8" r="2.4" fill="url(#${g2})"/>
-      <circle cx="10" cy="10" r="3.1" fill="url(#${g1})" stroke="#ffffff" stroke-width="1"/>`,
-    milestones: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fef08a"/><stop offset="55%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#ea580c"/></linearGradient></defs>
-      <path d="M2.6 14.5 L4.2 6.4 L8 10.2 L10 4.4 L12 10.2 L15.8 6.4 L17.4 14.5 Z" fill="url(#${g1})" stroke="#fde68a" stroke-width="0.9" stroke-linejoin="round"/>
-      <rect x="3" y="15.2" width="14" height="2.4" rx="1.2" fill="#f59e0b"/>
-      <circle cx="10" cy="11.8" r="1.5" fill="#f43f5e"/>`,
-    locked: `
-      <defs><linearGradient id="${g1}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#cbd5e1"/><stop offset="100%" stop-color="#64748b"/></linearGradient></defs>
-      <path d="M6.8 9 V6.8 A3.2 3.2 0 0 1 13.2 6.8 V9" fill="none" stroke="url(#${g1})" stroke-width="1.6" stroke-linecap="round"/>
-      <rect x="4.5" y="9" width="11" height="8.2" rx="2.5" fill="#64748b" fill-opacity="0.22" stroke="url(#${g1})" stroke-width="1.4"/>
-      <circle cx="10" cy="13.1" r="1.4" fill="#94a3b8"/>`,
+    output: `<defs>${lg(g1, [['0%', '#6ee7b7'], ['100%', '#059669']])}</defs><rect x="2.5" y="2" width="15" height="16" rx="3.2" fill="url(#${g1})" fill-opacity="0.22" stroke="url(#${g1})" stroke-width="1.4"/><polyline points="8.2,7.2 5.6,10 8.2,12.8" fill="none" stroke="#10b981" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><polyline points="11.8,7.2 14.4,10 11.8,12.8" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><line x1="10.8" y1="6.4" x2="9.2" y2="13.6" stroke="#fde047" stroke-width="1.4" stroke-linecap="round"/>`,
+    throughput: `<defs>${lg(g1, [['0%', '#7dd3fc'], ['100%', '#2563eb']])}</defs><polygon points="10,1.4 17.6,5.7 17.6,14.3 10,18.6 2.4,14.3 2.4,5.7" fill="url(#${g1})" fill-opacity="0.2" stroke="url(#${g1})" stroke-width="1.35" stroke-linejoin="round"/><polygon points="11.2,4.2 6.4,10.6 9.8,10.6 8.8,15.8 13.8,9.4 10.4,9.4" fill="url(#${g1})"/>`,
+    rhythm: `<defs>${lg(g1, [['0%', '#fb7185'], ['55%', '#f97316'], ['100%', '#f59e0b']], 0, 1)}</defs><path d="M10.4 1.8 C12.8 5.2 16 7.4 16 11.8 A6 6 0 1 1 4 11.8 C4 9 5.8 6.8 7.2 5.2 C7.6 7 9 8 10 8 C10 5.4 9.8 3.6 10.4 1.8 Z" fill="url(#${g1})"/><path d="M10 10.2 C11.4 11.8 12 13.6 11.1 15.4 C10 16.2 8.4 15.4 8.4 13.6 C8.4 12 9.2 11 10 10.2 Z" fill="#fef08a"/>`,
+    tools: `<defs>${lg(g1, [['0%', '#a5b4fc'], ['100%', '#4f46e5']])}</defs><rect x="1.8" y="3.2" width="16.4" height="13.6" rx="3.2" fill="#312e81" fill-opacity="0.72" stroke="url(#${g1})" stroke-width="1.4"/><circle cx="4.8" cy="5.8" r="0.9" fill="#fb7185"/><circle cx="7.4" cy="5.8" r="0.9" fill="#fbbf24"/><circle cx="10" cy="5.8" r="0.9" fill="#34d399"/><polyline points="5.2,9.8 8.2,12 5.2,14.2" fill="none" stroke="#34d399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><line x1="10.2" y1="14.2" x2="14.8" y2="14.2" stroke="#c7d2fe" stroke-width="1.7" stroke-linecap="round"/>`,
+    agents: `<defs>${lg(g1, [['0%', '#e879f9'], ['100%', '#7c3aed']])}${lg(g2, [['0%', '#5eead4'], ['100%', '#0284c7']])}</defs><line x1="10" y1="10" x2="10" y2="3.8" stroke="#c084fc" stroke-width="1.5"/><line x1="10" y1="10" x2="4.4" y2="14.8" stroke="#5eead4" stroke-width="1.5"/><line x1="10" y1="10" x2="15.6" y2="14.8" stroke="#5eead4" stroke-width="1.5"/><circle cx="10" cy="3.8" r="2.4" fill="url(#${g1})"/><circle cx="4.4" cy="14.8" r="2.4" fill="url(#${g2})"/><circle cx="15.6" cy="14.8" r="2.4" fill="url(#${g2})"/><circle cx="10" cy="10" r="3.1" fill="url(#${g1})" stroke="#ffffff" stroke-width="1"/>`,
+    milestones: `<defs>${lg(g1, [['0%', '#fef08a'], ['55%', '#f59e0b'], ['100%', '#ea580c']])}</defs><path d="M2.6 14.5 L4.2 6.4 L8 10.2 L10 4.4 L12 10.2 L15.8 6.4 L17.4 14.5 Z" fill="url(#${g1})" stroke="#fde68a" stroke-width="0.9" stroke-linejoin="round"/><rect x="3" y="15.2" width="14" height="2.4" rx="1.2" fill="#f59e0b"/><circle cx="10" cy="11.8" r="1.5" fill="#f43f5e"/>`,
+    craft: `<defs>${lg(g1, [['0%', '#f472b6'], ['50%', '#38bdf8'], ['100%', '#a855f7']])}</defs><polygon points="10,1.5 12.6,7.4 18.5,10 12.6,12.6 10,18.5 7.4,12.6 1.5,10 7.4,7.4" fill="url(#${g1})" stroke="#fdf4ff" stroke-width="0.9" stroke-linejoin="round"/><circle cx="10" cy="10" r="2.3" fill="#fef08a"/>`,
+    locked: `<defs>${lg(g1, [['0%', '#cbd5e1'], ['100%', '#64748b']])}</defs><path d="M6.8 9 V6.8 A3.2 3.2 0 0 1 13.2 6.8 V9" fill="none" stroke="url(#${g1})" stroke-width="1.6" stroke-linecap="round"/><rect x="4.5" y="9" width="11" height="8.2" rx="2.5" fill="#64748b" fill-opacity="0.22" stroke="url(#${g1})" stroke-width="1.4"/><circle cx="10" cy="13.1" r="1.4" fill="#94a3b8"/>`,
   };
   return `<svg width="${size}" height="${size}" viewBox="0 0 20 20" class="cat-art-svg" aria-hidden="true">${shapes[cat] || shapes.all}</svg>`;
 }

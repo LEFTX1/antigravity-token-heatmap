@@ -2,7 +2,7 @@ import { buildContinuousScale } from '../utils/color_scale.js';
 import { escapeHtml, fmtNum } from '../utils/format.js';
 import { uiIcon, renderModelLogo, getModelBrandSpec } from '../visual/icons.js';
 import { renderRichLangIcon } from '../visual/illustrations.js';
-import { renderWeeklyModelsSvg, renderRecentTrendSvg } from '../visual/charts.js';
+import { renderWeeklyModelsSvg } from '../visual/charts.js';
 import { renderEditorialPoster } from '../visual/poster_renderer.js';
 import { buildWeekMatrix, computeMonthLabels } from './heatmap_grid.js';
 
@@ -10,9 +10,10 @@ export function renderLangDnaRibbon(data) {
   const langs = Array.isArray(data.languages) ? data.languages : [];
   if (!langs.length) return '';
   return `
-    <section class="surface lang-ribbon" aria-label="代码语言占比">
+    <section class="surface lang-ribbon" data-mod-id="sec-lang-dna" aria-label="代码语言占比">
       <div class="lang-ribbon-top">
         <span class="lang-ribbon-ico" title="代码语言 DNA 分布">${uiIcon('code', 15)}</span>
+        <span class="lang-ribbon-collapsed-lbl">代码语言 DNA 分布（${langs.length} 种）</span>
         <div class="lang-ribbon-chips">
           ${langs
             .slice(0, 8)
@@ -35,81 +36,12 @@ export function renderLangDnaRibbon(data) {
   `;
 }
 
-export function renderEngineeringInner(data, { state }) {
+export function renderEngineeringInner(data) {
   const topConvs = Array.isArray(data.topConvs) ? data.topConvs : [];
   const sw = data.swarm || {};
   const weekly = Array.isArray(data.weeklyModels) ? data.weeklyModels : [];
-  const activeEngTab = state.engTab === 'swarm' ? 'swarm' : 'convs';
-  const epicSort = ['calls', 'maxCtx'].includes(state.epicSort) ? state.epicSort : 'fresh';
-
-  let engBodyHtml = '';
-  if (activeEngTab === 'swarm') {
-    const parents = Array.isArray(sw.topParents) ? sw.topParents : [];
-    const maxCh = Math.max(1, ...parents.map((p) => Number(p.children || 0)));
-    engBodyHtml = `
-      <div class="swarm-stats-row">
-        <div class="swarm-stat" title="主指挥任务数"><div class="swarm-stat-n">${uiIcon('crown', 13)} ${sw.parents || 0}</div><div class="swarm-stat-l">主指挥任务</div></div>
-        <div class="swarm-stat" title="派生子代理总数"><div class="swarm-stat-n">${uiIcon('tree', 13)} ${sw.subs || 0}</div><div class="swarm-stat-l">派生子代理</div></div>
-        <div class="swarm-stat" title="单任务最高子代理峰值"><div class="swarm-stat-n">${uiIcon('peak', 13)} ${sw.maxChildren || 0}</div><div class="swarm-stat-l">单场峰值</div></div>
-        <div class="swarm-stat" title="最大子代理嵌套深度"><div class="swarm-stat-n">${uiIcon('layers', 13)} L${sw.maxDepth || 0}</div><div class="swarm-stat-l">最大深度</div></div>
-      </div>
-      <div class="eng-list">
-        ${parents
-          .slice(0, 4)
-          .map((p) => {
-            const pct = Math.max(8, Math.round((Number(p.children || 0) / maxCh) * 100));
-            return `
-              <div class="eng-row" title="${escapeHtml(p.title)}">
-                <span class="lev-icon" style="width:26px;height:26px">${uiIcon('tree', 13)}</span>
-                <div class="eng-row-main">
-                  <div class="eng-top">
-                    <span class="eng-title">${escapeHtml(p.title)}</span>
-                    <span class="eng-metric">${uiIcon('tree', 11)} ${p.children}</span>
-                  </div>
-                  <div class="eng-bar-bg"><div class="eng-bar-fill" style="width:${pct}%;background:#38bdf8"></div></div>
-                </div>
-              </div>`;
-          })
-          .join('')}
-      </div>`;
-  } else {
-    const sortedConvs = [...topConvs].sort((a, b) => Number(b[epicSort] || 0) - Number(a[epicSort] || 0));
-    const maxMetric = Math.max(1, ...sortedConvs.map((c) => Number(c[epicSort] || 0)));
-    engBodyHtml = `
-      <div class="epic-sort-bar">
-        <span class="epic-sort-lbl">排序维度</span>
-        <div class="epic-sort-pills">
-          <button type="button" class="mini-jump ${epicSort === 'fresh' ? 'active' : ''}" data-epic-sort="fresh">净耗</button>
-          <button type="button" class="mini-jump ${epicSort === 'calls' ? 'active' : ''}" data-epic-sort="calls">轮次</button>
-          <button type="button" class="mini-jump ${epicSort === 'maxCtx' ? 'active' : ''}" data-epic-sort="maxCtx">上下文</button>
-        </div>
-      </div>
-      <div class="eng-list">${sortedConvs
-        .slice(0, 5)
-        .map((c) => {
-          const pct = Math.max(4, Math.round((Number(c[epicSort] || 0) / maxMetric) * 100));
-          const canInspect = Boolean(c.id && data.convDetails?.[c.id]);
-          const brandCol = getModelBrandSpec(c.topModel).color || '#3de066';
-          return `
-            <div class="eng-row ${canInspect ? 'is-clickable' : ''}" ${
-              canInspect ? `data-conv-id="${escapeHtml(c.id)}" tabindex="0" role="button"` : ''
-            } data-tip="${escapeHtml(c.title)} · ${escapeHtml(c.workspace || '默认工作区')} · 净耗 ${fmtNum(c.fresh)} · ${(c.calls || 0).toLocaleString()} 轮 · 峰值窗 ${fmtNum(c.maxCtx || 0)}" data-tip-color="${escapeHtml(brandCol)}" data-tip-hint="${canInspect ? '点击打开单场对话透视详情' : ''}">
-              ${renderModelLogo(c.topModel, 28, true)}
-              <div class="eng-row-main">
-                <div class="eng-top">
-                  <span class="eng-title">${escapeHtml(c.title)}</span>
-                  <span class="eng-metrics-pair">
-                    <span class="eng-metric">${uiIcon('output', 11)} ${fmtNum(c.fresh)}</span>
-                    <span class="ic-num">${uiIcon('bolt', 10)} ${(c.calls || 0).toLocaleString()} 轮</span>
-                    ${epicSort === 'maxCtx' && c.maxCtx ? `<span class="ic-num sky">${fmtNum(c.maxCtx)}</span>` : ''}
-                  </span>
-                </div>
-                <div class="eng-bar-bg"><div class="eng-bar-fill" style="width:${pct}%;background:${escapeHtml(brandCol)}"></div></div>
-              </div>
-            </div>`;
-        })
-        .join('')}</div>`;
-  }
+  const sortedConvs = [...topConvs].sort((a, b) => Number(b.fresh || 0) - Number(a.fresh || 0));
+  const maxMetric = Math.max(1, ...sortedConvs.map((c) => Number(c.fresh || 0)));
 
   const weeklySeen = [];
   for (const wk of weekly) {
@@ -122,44 +54,52 @@ export function renderEngineeringInner(data, { state }) {
   }
 
   return `
-      <section class="surface">
+      <section class="surface" data-mod-id="sec-eng-convs">
         <div class="section-head">
           <div class="sec-title-line">
-            <h2 class="section-title">${uiIcon(activeEngTab === 'swarm' ? 'tree' : 'swords', 16)} <span>${activeEngTab === 'swarm' ? '子代理集群' : '史诗战局'}</span></h2>
+            <h2 class="section-title">${uiIcon('swords', 16)} <span>年度史诗战局</span></h2>
           </div>
-          <div class="range-switch" role="tablist" aria-label="战局维度">
-            <button type="button" class="range-btn icon-tab ${activeEngTab === 'convs' ? 'active' : ''}" data-eng-tab="convs" title="史诗级对话">${uiIcon('swords', 11)} <span>战局</span></button>
-            <button type="button" class="range-btn icon-tab ${activeEngTab === 'swarm' ? 'active' : ''}" data-eng-tab="swarm" title="子代理集群">${uiIcon('tree', 11)} <span>集群</span></button>
-          </div>
+          ${sw.subs ? `<span class="sec-chip" title="主指挥 ${sw.parents || 0} 场 · 派生子代理 ${sw.subs} 个 · 单场峰值 ${sw.maxChildren || 0}">${uiIcon('tree', 11)} ${sw.subs} 子代理 · 峰 ${sw.maxChildren || 0}</span>` : ''}
         </div>
-        ${engBodyHtml}
+        <div class="eng-list">${sortedConvs
+          .slice(0, 4)
+          .map((c) => {
+            const pct = Math.max(4, Math.round((Number(c.fresh || 0) / maxMetric) * 100));
+            const canInspect = Boolean(c.id && data.convDetails?.[c.id]);
+            const brandCol = getModelBrandSpec(c.topModel).color || '#3de066';
+            return `
+              <div class="eng-row ${canInspect ? 'is-clickable' : ''}" ${
+                canInspect ? `data-conv-id="${escapeHtml(c.id)}" tabindex="0" role="button"` : ''
+              } data-tip="${escapeHtml(c.title)} · 净耗 ${fmtNum(c.fresh)} · ${(c.calls || 0).toLocaleString()} 轮" data-tip-color="${escapeHtml(brandCol)}" data-tip-hint="${canInspect ? '点击打开单场对话详情' : ''}">
+                ${renderModelLogo(c.topModel, 28, true)}
+                <div class="eng-row-main">
+                  <div class="eng-top">
+                    <span class="eng-title">${escapeHtml(c.title)}</span>
+                    <span class="eng-metrics-pair">
+                      <span class="eng-metric">${uiIcon('output', 11)} ${fmtNum(c.fresh)}</span>
+                      <span class="ic-num">${uiIcon('bolt', 10)} ${(c.calls || 0).toLocaleString()}</span>
+                    </span>
+                  </div>
+                  <div class="eng-bar-bg"><div class="eng-bar-fill" style="width:${pct}%;background:${escapeHtml(brandCol)}"></div></div>
+                </div>
+              </div>`;
+          })
+          .join('')}</div>
       </section>
 
-      <section class="surface">
+      <section class="surface" data-mod-id="sec-eng-trends">
         <div class="section-head">
           <div class="sec-title-line">
-            <h2 class="section-title">${uiIcon(state.trendTab === 'curve' ? 'trend' : 'bars', 16)} <span>${state.trendTab === 'curve' ? '近 14 天走势' : '周算力演进'}</span></h2>
-          </div>
-          <div class="range-switch" role="tablist" aria-label="趋势视图">
-            <button type="button" class="range-btn icon-tab ${state.trendTab !== 'curve' ? 'active' : ''}" data-trend-tab="weekly" title="周模型算力演进">${uiIcon('bars', 11)} <span>周趋</span></button>
-            <button type="button" class="range-btn icon-tab ${state.trendTab === 'curve' ? 'active' : ''}" data-trend-tab="curve" title="近 14 天算力走势曲线">${uiIcon('trend', 11)} <span>14天</span></button>
+            <h2 class="section-title">${uiIcon('bars', 16)} <span>周算力演进</span></h2>
           </div>
         </div>
-        ${
-          state.trendTab === 'curve'
-            ? renderRecentTrendSvg(data.days || {}, data.lastDate || data.today || '', fmtNum)
-            : `
-              ${renderWeeklyModelsSvg(weekly, fmtNum)}
-              <div class="weekly-logo-legend">
-                ${weeklySeen
-                  .slice(0, 7)
-                  .map(
-                    (m) =>
-                      `<span class="weekly-logo-item" title="${escapeHtml(m.model)}">${renderModelLogo(m.model, 24, true)}</span>`
-                  )
-                  .join('')}
-              </div>`
-        }
+        ${renderWeeklyModelsSvg(weekly, fmtNum)}
+        <div class="weekly-logo-legend">
+          ${weeklySeen
+            .slice(0, 7)
+            .map((m) => `<span class="weekly-logo-item" title="${escapeHtml(m.model)}">${renderModelLogo(m.model, 24, true)}</span>`)
+            .join('')}
+        </div>
       </section>
   `;
 }
@@ -183,7 +123,8 @@ export function generatePosterDataUrl(data, { state }) {
     monthLabels,
     scale,
     state.posterLayout || 'portrait',
-    state.posterTheme || 'dark'
+    state.posterTheme || 'dark',
+    state.pinnedBadges || []
   );
 }
 

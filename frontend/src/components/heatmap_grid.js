@@ -1,5 +1,5 @@
 import { buildContinuousScale, getSpectrumCss } from '../utils/color_scale.js';
-import { escapeHtml, fmtNum, parseLocalDate, formatDateKey } from '../utils/format.js';
+import { escapeHtml, fmtNum, parseLocalDate, formatDateKey, getShowcaseMedals } from '../utils/format.js';
 import { uiIcon, renderGammaCurveSvg, renderTierGemSvg } from '../visual/icons.js';
 import { renderMedalSvg } from '../visual/medal_art.js';
 import { renderMedalCatArt, MEDAL_CAT_META } from '../visual/illustrations.js';
@@ -122,6 +122,7 @@ export function buildDayStripInnerHtml(data, selectedKey) {
       selectedDay.topConvs && selectedDay.topConvs.length
         ? `<div class="day-convs">
             ${selectedDay.topConvs
+              .slice(0, 4)
               .map((tc, idx) => {
                 const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100));
                 const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]);
@@ -145,7 +146,7 @@ export function buildDayStripInnerHtml(data, selectedKey) {
 
 export function renderHeatmapSection(data, { state }) {
   const daysMap = data.days || {};
-  const metric = state.heatmapMetric || 'fresh';
+  const metric = 'fresh';
   const isLight = document.documentElement.dataset.theme === 'light';
   const scale = buildContinuousScale(daysMap, metric, state.granularity);
   const mode = state.rangeMode || 'auto';
@@ -161,14 +162,8 @@ export function renderHeatmapSection(data, { state }) {
 
   const rangeOptions = [
     ['auto', `${autoWeeks}W`],
-    ['3m', '3M'],
-    ['6m', '6M'],
-    ['1y', '1Y'],
-  ];
-  const metricOptions = [
-    ['fresh', 'bolt', '净耗', '按每日净耗 Token 着色'],
-    ['output', 'output', '输出', '按每日生成输出着色'],
-    ['calls', 'chat', '轮次', '按每日交互轮次着色'],
+    ['6m', '半年'],
+    ['1y', '全年'],
   ];
 
   const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -255,7 +250,7 @@ export function renderHeatmapSection(data, { state }) {
   `;
 
   return `
-    <section class="surface" id="sec-heatmap">
+    <section class="surface" id="sec-heatmap" data-mod-id="sec-heatmap">
       <div class="section-head">
         <div class="sec-title-line">
           <h2 class="section-title">${uiIcon('calendar', 16)} <span>能量热力图</span></h2>
@@ -270,14 +265,6 @@ export function renderHeatmapSection(data, { state }) {
           </div>
         </div>
         <div class="head-controls">
-          <div class="range-switch" role="tablist" aria-label="热力指标">
-            ${metricOptions
-              .map(
-                ([mid, ico, shortLbl, tip]) =>
-                  `<button type="button" class="range-btn icon-tab ${metric === mid ? 'active' : ''}" data-hm-metric="${mid}" title="${escapeHtml(tip)}">${uiIcon(ico, 11)} <span>${shortLbl}</span></button>`
-              )
-              .join('')}
-          </div>
           <div class="range-switch" role="tablist" aria-label="时间跨度">
             ${rangeOptions
               .map(
@@ -297,100 +284,126 @@ export function renderHeatmapSection(data, { state }) {
   `;
 }
 
+const KIND_META = {
+  grind: ['长程积累', '#34d399'],
+  peak: ['巅峰纪录', '#f59e0b'],
+  craft: ['奇趣技艺', '#f472b6'],
+};
+
+const HALL_RANKS = [
+  [0, '初出茅庐 · 启航学徒', '#94a3b8'],
+  [12, '星火初燃 · 编码骑士', '#60a5fa'],
+  [25, '全栈领航 · 工程统帅', '#34d399'],
+  [42, '星穹铸造 · 苍穹架构师', '#f59e0b'],
+  [58, '传说破壁 · 算力宗师', '#22d3ee'],
+  [74, '神话降临 · 矩阵主宰', '#c084fc'],
+  [90, '永恒殿堂 · 奇点之主', '#f472b6'],
+];
+
+export function resolveHallRank(totalStars, maxStars) {
+  const safeMax = Math.max(1, Number(maxStars || 1));
+  const pct = Math.min(100, Math.round((Number(totalStars || 0) / safeMax) * 1000) / 10);
+  let idx = 0;
+  for (let i = 0; i < HALL_RANKS.length; i++) {
+    if (pct >= HALL_RANKS[i][0]) idx = i;
+  }
+  const cur = HALL_RANKS[idx];
+  const nxt = HALL_RANKS[idx + 1] || null;
+  const needStars = nxt ? Math.max(1, Math.ceil((nxt[0] / 100) * safeMax) - Number(totalStars || 0)) : 0;
+  return { title: cur[1], color: cur[2], pct, nextTitle: nxt ? nxt[1] : '', needStars };
+}
+
+export { getShowcaseMedals };
+
+export function getFilteredSortedMedals(badges, pinnedIds = []) {
+  const pinnedSet = new Set(Array.isArray(pinnedIds) ? pinnedIds : []);
+  return [...(Array.isArray(badges) ? badges : [])].sort(
+    (a, b) =>
+      (pinnedSet.has(b.id) ? 1 : 0) - (pinnedSet.has(a.id) ? 1 : 0) ||
+      Number(b.level || 0) - Number(a.level || 0) ||
+      Number(b.pct || 0) - Number(a.pct || 0)
+  );
+}
+
+function fmtDelta(b) {
+  const d = Math.max(0, Number(b.target || 0) - Number(b.cur || 0));
+  return Number.isInteger(d) ? String(d) : String(Number(d.toFixed(2)));
+}
+
 export function renderAchievementsSection(data, { state }) {
   const badges = Array.isArray(data.achievements) ? data.achievements : [];
   if (!badges.length) return '';
 
   const unlockedCnt = badges.filter((b) => b.unlocked).length;
-  const lockedCnt = badges.length - unlockedCnt;
   const totalStars = badges.reduce((sum, b) => sum + Number(b.level || 0), 0);
   const maxStars = badges.length * 10;
-  const tierCounts = Array(11).fill(0);
-  badges.forEach((b) => {
-    const lv = Math.max(0, Math.min(10, Number(b.level || 0)));
-    tierCounts[lv] += 1;
-  });
+  const rank = resolveHallRank(totalStars, maxStars);
+  const pinnedIds = Array.isArray(state.pinnedBadges) ? state.pinnedBadges : [];
+  const pinnedSet = new Set(pinnedIds);
+  const showcase = getShowcaseMedals(badges, pinnedIds, 3);
+  const sprints = [...badges]
+    .filter((b) => Number(b.level || 0) < Number(b.maxLevel || 10) && Number(b.pct || 0) >= 80)
+    .sort((a, b) => Number(b.pct || 0) - Number(a.pct || 0) || Number(b.level || 0) - Number(a.level || 0))
+    .slice(0, 3);
 
-  const catCounts = { all: badges.length, locked: lockedCnt };
-  badges.forEach((b) => {
-    catCounts[b.category] = (catCounts[b.category] || 0) + 1;
-  });
-
-  const catIds = ['all', 'output', 'throughput', 'rhythm', 'tools', 'agents', 'milestones'];
-  if (lockedCnt > 0) catIds.push('locked');
-  const cats = catIds.map((cid) => {
-    const meta = MEDAL_CAT_META[cid] || { label: cid, color: '#10b981', desc: '' };
-    return [cid, meta.label, catCounts[cid] || 0, meta.color, meta.desc];
-  });
-
-  const activeCat = state.badgeCat || 'all';
-  const sortMode = state.badgeSort || 'default';
-  const visible =
-    activeCat === 'all'
-      ? [...badges]
-      : activeCat === 'locked'
-        ? badges.filter((b) => !b.unlocked)
-        : badges.filter((b) => b.category === activeCat);
-  if (sortMode === 'level') {
-    visible.sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0));
-  } else if (sortMode === 'near') {
-    visible.sort((a, b) => {
-      const aMax = Number(a.level || 0) >= Number(a.maxLevel || 10) ? -1 : Number(a.pct || 0);
-      const bMax = Number(b.level || 0) >= Number(b.maxLevel || 10) ? -1 : Number(b.pct || 0);
-      return bMax - aMax || Number(b.level || 0) - Number(a.level || 0);
-    });
-  }
-
-  const tierSummaryPills = [
-    [10, '传奇'],
-    [9, '星钻'],
-    [8, '紫晶'],
-    [7, '翡翠'],
-    [6, '铂金'],
-    [5, '黄金'],
-    [4, '白银'],
-    [3, '青铜'],
-    [2, '精钢'],
-    [1, '青铁'],
-  ]
-    .filter(([lv]) => tierCounts[lv] > 0)
-    .map(
-      ([lv, nm]) =>
-        `<span class="tier-pill lv-${lv}" title="Lv.${lv} ${nm} · ${tierCounts[lv]} 枚">${renderTierGemSvg(lv, 11)} ${tierCounts[lv]}</span>`
-    )
-    .join('');
+  const ordered = getFilteredSortedMedals(badges, pinnedIds);
+  const showAll = Boolean(state.medalsExpanded) || ordered.length <= 12;
+  const visible = showAll ? ordered : ordered.slice(0, 12);
 
   return `
-    <section class="surface" id="sec-medals">
+    <section class="surface" id="sec-medals" data-mod-id="sec-medals">
       <div class="section-head">
         <div class="medal-title-row">
           <h2 class="section-title">${uiIcon('crown', 17)} <span>成就殿堂</span></h2>
           <span class="star-total-pill" title="总星级">★ ${totalStars}/${maxStars}</span>
           <span class="sec-chip" title="已解锁">${unlockedCnt}/${badges.length} 已解锁</span>
         </div>
-        <div class="tier-summary">${tierSummaryPills}</div>
       </div>
 
-      <div class="medal-toolbar">
-        <div class="cat-tabs" role="tablist" aria-label="勋章分类筛选">
-          ${cats
-            .map(
-              ([cid, lbl, cnt, col, tip]) =>
-                `<button type="button" class="cat-tab ${activeCat === cid ? 'active' : ''}" style="--cat-c:${col}" data-badge-cat="${cid}" data-tip-title="${escapeHtml(lbl)}" data-tip-badge="${cnt} 枚" data-tip-desc="${escapeHtml(tip)}" data-tip-color="${col}">${renderMedalCatArt(cid, 16)}<span class="cat-tab-lbl">${escapeHtml(lbl)}</span><span class="cat-tab-cnt">${cnt}</span></button>`
-            )
-            .join('')}
+      <div class="medal-hall-hero">
+        <div class="hall-rank-card" style="--rk-c:${rank.color}">
+          <div class="hall-rank-top">
+            <span class="hall-rank-badge">${uiIcon('sparkles', 12)} 殿堂段位</span>
+            <span class="hall-rank-pct">${rank.pct}% 收集度</span>
+          </div>
+          <div class="hall-rank-title">${escapeHtml(rank.title)}</div>
+          <div class="hall-rank-bar"><div class="hall-rank-fill" style="width:${rank.pct}%"></div></div>
+          <div class="hall-rank-sub">${
+            rank.nextTitle
+              ? `再点亮 <b>${rank.needStars} ★</b> 即可晋升「${escapeHtml(rank.nextTitle)}」`
+              : '已登顶最高殿堂段位，所有星辰为你加冕'
+          }</div>
+          ${
+            sprints.length
+              ? `<div class="hall-sprint-row"><span class="sprint-lbl">临门一脚</span>${sprints
+                  .map(
+                    (s) =>
+                      `<button type="button" class="sprint-chip" data-badge-id="${escapeHtml(s.id)}" data-tip="还差 ${escapeHtml(fmtDelta(s))}${escapeHtml(s.unit)} 晋级下一阶"><span>${escapeHtml(s.title)}</span><b>${s.pct}%</b></button>`
+                  )
+                  .join('')}</div>`
+              : ''
+          }
         </div>
-        <div class="range-switch" role="tablist" aria-label="勋章排序">
-          ${[
-            ['default', 'grid', '分类', '按所属分类排列'],
-            ['near', 'target', '快升级', '按距离下一阶进度排序'],
-            ['level', 'sortLevel', '阶位', '按当前最高阶位排序'],
-          ]
-            .map(
-              ([sid, ico, shortLbl, tip]) =>
-                `<button type="button" class="range-btn icon-tab ${sortMode === sid ? 'active' : ''}" data-badge-sort="${sid}" title="${escapeHtml(tip)}">${uiIcon(ico, 11)} <span>${shortLbl}</span></button>`
-            )
-            .join('')}
+
+        <div class="hall-pedestal-card">
+          <div class="pedestal-head">
+            <span class="pedestal-title">${uiIcon('star', 12)} 荣耀陈列台</span>
+            <span class="pedestal-hint">${pinnedIds.length ? `已置顶 ${pinnedIds.length}/3` : '点开勋章可置顶'}</span>
+          </div>
+          <div class="pedestal-slots">
+            ${showcase
+              .map((b, idx) => {
+                const lv = Number(b.level || 0);
+                const isPinned = pinnedSet.has(b.id);
+                return `<button type="button" class="pedestal-slot lv-tier-${lv}" data-badge-id="${escapeHtml(b.id)}" data-tip="${escapeHtml(b.title)} · Lv.${lv} ${escapeHtml(b.tier)} · ${escapeHtml(b.lore || b.desc)}">
+                  <span class="pedestal-rank">${isPinned ? '★' : `#${idx + 1}`}</span>
+                  ${renderMedalSvg(b, 52)}
+                  <span class="pedestal-name">${escapeHtml(b.title)}</span>
+                  <span class="tier-pill lv-${lv}">${lv === 0 ? '未解锁' : `Lv.${lv} ${escapeHtml(b.tier)}`}</span>
+                </button>`;
+              })
+              .join('')}
+          </div>
         </div>
       </div>
 
@@ -401,19 +414,22 @@ export function renderAchievementsSection(data, { state }) {
             const maxLv = Number(b.maxLevel || 10);
             const pct = Number(b.pct ?? 0);
             const catMeta = MEDAL_CAT_META[b.category] || { label: b.categoryName || '', color: '#64748b' };
-            const cleanUnit = b.unit === '次' ? '次' : b.unit === '个' ? '个' : b.unit === '天' ? '天' : b.unit || '';
-            const ratioTxt = lv >= maxLv ? `${b.cur}${cleanUnit} · MAX` : `${b.cur}/${b.target}${cleanUnit}`;
+            const cleanUnit = b.unit || '';
+            const ratioTxt = lv >= maxLv ? `${b.cur}${cleanUnit} · MAX` : `${b.cur}/${b.target}${cleanUnit} · ${pct}%`;
             const tierTipColors = { 5: '#f59e0b', 6: '#22d3ee', 7: '#10b981', 8: '#a855f7', 9: '#38bdf8', 10: '#f472b6' };
             const tipAccent = lv === 0 ? '#64748b' : (tierTipColors[lv] || catMeta.color);
             const tierLabelHtml = lv === 0 ? '未解锁' : `${renderTierGemSvg(lv, 10)} Lv.${lv}`;
             const tipState = lv === 0 ? `未解锁 · 进度 ${ratioTxt}` : `Lv.${lv} ${b.tier} · 进度 ${ratioTxt}`;
-            return `<button type="button" class="medal-card lv-tier-${lv} ${lv === 0 ? 'is-locked' : ''}" data-badge-id="${escapeHtml(b.id)}" data-tip="${escapeHtml(b.title)} · ${escapeHtml(tipState)} · 分类 ${escapeHtml(b.categoryName || catMeta.label)} · ${escapeHtml(b.desc)}" data-tip-color="${tipAccent}" data-tip-hint="点击查看 10 阶晋升阶梯">
+            const isSprint = lv < maxLv && pct >= 85;
+            const isPinned = pinnedSet.has(b.id);
+            return `<button type="button" class="medal-card lv-tier-${lv} ${lv === 0 ? 'is-locked' : ''} ${isSprint ? 'is-sprint' : ''}" data-badge-id="${escapeHtml(b.id)}" data-tip-title="${escapeHtml(b.title)}" data-tip-badge="${escapeHtml(tipState)}" data-tip-desc="${escapeHtml(b.lore ? `${b.desc} — 「${b.lore}」` : b.desc)}" data-tip-color="${tipAccent}" data-tip-hint="点击检视 10 阶阶梯与破纪录实证">
               <div class="medal-card-top">
                 <span class="medal-cat-pill" style="--cc:${catMeta.color}">${renderMedalCatArt(b.category, 13)}<span>${escapeHtml(b.categoryName || catMeta.label)}</span></span>
                 <span class="tier-pill lv-${lv}">${tierLabelHtml}</span>
               </div>
+              ${isSprint ? '<span class="medal-sprint-tag">冲刺</span>' : isPinned ? '<span class="medal-pin-dot" title="已置顶荣耀陈列台">★</span>' : ''}
               <div class="medal-emblem-wrap ${lv >= 7 ? 'is-epic' : ''}">
-                ${renderMedalSvg(b, 74)}
+                ${renderMedalSvg(b, 80)}
               </div>
               <div class="medal-name">${escapeHtml(b.title)}</div>
               <div class="medal-desc">${escapeHtml(b.desc)}</div>
@@ -425,8 +441,47 @@ export function renderAchievementsSection(data, { state }) {
           })
           .join('')}
       </div>
+      ${
+        ordered.length > 12
+          ? `<div class="medal-more-wrap"><button type="button" class="btn subtle medal-more-btn" id="btn-medals-expand">${showAll ? '收起为精选高光 (12 枚) ▴' : `展开全部图鉴 (${ordered.length} 枚) ▾`}</button></div>`
+          : ''
+      }
     </section>
   `;
+}
+
+function renderBadgeProofHtml(b, data) {
+  const proof = b.proof;
+  if (b.id === 'fun_24h_clock') {
+    const hrs = Array.isArray(data.chronotype?.hourlyCalls) ? data.chronotype.hourlyCalls : [];
+    const cells = Array.from({ length: 24 }, (_, h) => {
+      const cnt = Number(hrs[h] || 0);
+      return `<span class="clock-hr-cell ${cnt > 0 ? 'lit' : ''}" data-tip="${String(h).padStart(2, '0')}:00 · ${cnt > 0 ? `${cnt.toLocaleString()} 次交互` : '尚未点亮'}">${String(h).padStart(2, '0')}</span>`;
+    }).join('');
+    return `<div class="badge-proof-box">
+      <div class="bp-head">${uiIcon('clock', 12)} <span>24 时辰星盘点亮图</span></div>
+      <div class="clock-24-grid">${cells}</div>
+    </div>`;
+  }
+  if (!proof) return '';
+  if (proof.convId) {
+    return `<button type="button" class="badge-proof-btn" data-badge-conv="${escapeHtml(proof.convId)}" data-tip="点击直接打开该场破纪录对话的深度解剖">
+      <span class="bp-tag">${uiIcon('search', 11)} 破纪录战局</span>
+      <span class="bp-val">${escapeHtml(proof.convTitle || proof.convId)}</span>
+      <span class="bp-go">→</span>
+    </button>`;
+  }
+  if (proof.date) {
+    return `<button type="button" class="badge-proof-btn" data-badge-date="${escapeHtml(proof.date)}" data-tip="点击定位至热力图该日战绩">
+      <span class="bp-tag">${uiIcon('calendar', 11)} 巅峰档案</span>
+      <span class="bp-val">${escapeHtml(proof.text || proof.date)}</span>
+      <span class="bp-go">→</span>
+    </button>`;
+  }
+  if (proof.text) {
+    return `<div class="badge-proof-box"><div class="bp-text">${uiIcon('check', 12)} <span>${escapeHtml(proof.text)}</span></div></div>`;
+  }
+  return '';
 }
 
 export function renderBadgeModal(data, { state }) {
@@ -440,29 +495,40 @@ export function renderBadgeModal(data, { state }) {
   const tNames = Array.isArray(b.tierNames)
     ? b.tierNames
     : ['青铁', '精钢', '青铜', '白银', '黄金', '铂金', '翡翠', '紫晶', '星钻', '传奇'];
+  const [kindLbl, kindCol] = KIND_META[b.kind] || ['进阶成就', '#10b981'];
+  const isPinned = Array.isArray(state.pinnedBadges) && state.pinnedBadges.includes(b.id);
 
   return `
     <div class="modal-backdrop" id="badge-backdrop">
       <div class="modal-dialog badge-dialog" role="dialog" aria-modal="true" aria-label="勋章晋升详情">
         <div class="modal-head">
           <div class="modal-head-left">
-            <div class="modal-title">${renderMedalCatArt(b.category, 20)} ${escapeHtml(b.title)} · <span class="tier-pill lv-${lv}">${lv === 0 ? '未解锁' : `Lv.${lv} ${escapeHtml(b.tier)}`}</span></div>
+            <div class="modal-title">${renderMedalCatArt(b.category, 20)} ${escapeHtml(b.title)} <span class="tier-pill lv-${lv}">${lv === 0 ? '未解锁' : `${renderTierGemSvg(lv, 11)} Lv.${lv} ${escapeHtml(b.tier)}`}</span> <span class="badge-kind-pill" style="--kc:${kindCol}">${escapeHtml(kindLbl)}</span></div>
             <div class="modal-sub">${escapeHtml(b.desc)}</div>
           </div>
-          <button type="button" class="btn ghost icon-btn" id="btn-badge-close" title="关闭">${uiIcon('close', 14)}</button>
+          <div class="badge-nav-btns">
+            <button type="button" class="btn subtle icon-btn" data-badge-step="-1" title="上一枚 (←)">${uiIcon('chevL', 13)}</button>
+            <button type="button" class="btn subtle icon-btn" data-badge-step="1" title="下一枚 (→)">${uiIcon('chevR', 13)}</button>
+            <button type="button" class="btn ghost icon-btn" id="btn-badge-close" title="关闭">${uiIcon('close', 14)}</button>
+          </div>
         </div>
 
         <div class="badge-inspect-body">
-          <div class="badge-hero">
-            ${renderMedalSvg(b, 132)}
+          <div class="badge-hero lv-tier-${lv}">
+            ${renderMedalSvg(b, 146)}
             <div class="badge-cur-score"><strong>${escapeHtml(String(b.cur))} ${escapeHtml(b.unit)}</strong></div>
             <div class="badge-next-hint">${
               lv >= maxLv
                 ? 'MAX · 传奇满级'
                 : lv === 0
-                  ? `→ ${escapeHtml(tNames[0] || '青铁')} · 差 ${escapeHtml(String(Math.max(0, Number((b.target - b.cur).toFixed(2)))))} ${escapeHtml(b.unit)} (已完成 ${b.pct}%)`
-                  : `→ ${escapeHtml(tNames[lv] || '')} · 差 ${escapeHtml(String(Math.max(0, Number((b.target - b.cur).toFixed(2)))))} ${escapeHtml(b.unit)}`
+                  ? `→ ${escapeHtml(tNames[0] || '青铁')} · 差 ${escapeHtml(fmtDelta(b))} ${escapeHtml(b.unit)} (已完成 ${b.pct}%)`
+                  : `→ ${escapeHtml(tNames[lv] || '')} · 差 ${escapeHtml(fmtDelta(b))} ${escapeHtml(b.unit)} (${b.pct}%)`
             }</div>
+            ${b.lore ? `<div class="badge-lore-box">“${escapeHtml(b.lore)}”</div>` : ''}
+            ${renderBadgeProofHtml(b, data)}
+            <button type="button" class="badge-pin-btn ${isPinned ? 'is-pinned' : ''}" data-pin-badge="${escapeHtml(b.id)}">
+              ${uiIcon('star', 12)} <span>${isPinned ? '已置顶陈列台 · 点击取消' : '设为荣耀陈列台代表'}</span>
+            </button>
           </div>
 
           <div class="tier-ladder">
@@ -476,7 +542,7 @@ export function renderBadgeModal(data, { state }) {
                   : Math.min(99, Math.max(0, Math.round((Number(b.cur || 0) / Math.max(1e-9, th)) * 100)));
                 return `<div class="tier-rung ${reached ? 'reached' : isNext ? 'next' : ''}">
                   <div class="tier-rung-head">
-                    <span class="tier-pill lv-${stepLv}">Lv.${stepLv} ${escapeHtml(tNames[idx] || '')}</span>
+                    <span class="tier-pill lv-${stepLv}">${renderTierGemSvg(stepLv, 10)} Lv.${stepLv} ${escapeHtml(tNames[idx] || '')}</span>
                     <span class="tier-target">${escapeHtml(String(th))}${escapeHtml(b.unit)} ${reached ? '✓' : isNext ? `${rowPct}%` : ''}</span>
                   </div>
                   <div class="medal-bar-track"><div class="medal-bar-fill lv-${reached ? stepLv : 0}" style="width:${rowPct}%"></div></div>

@@ -2,6 +2,7 @@
 // 1080x1920 Portrait Almanac (9:16) & 1920x1080 Widescreen Exhibition Spread (16:9)
 // Dual Themes: 'dark' (Obsidian Aurora) & 'light' (Ivory Gallery Print)
 import { interpolatePalette } from '../utils/color_scale.js';
+import { getShowcaseMedals } from '../utils/format.js';
 import { getModelBrandSpec, GEMINI_SPARK_D, CLAUDE_BURST_D } from './icons.js';
 
 const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
@@ -559,37 +560,42 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   const lv = Math.max(0, Math.min(10, Number(badge?.level || 0)));
   const rimStops = [
     ['#475569', '#1e293b'],
-    ['#94a3b8', '#334155'],
-    ['#e2e8f0', '#475569'],
-    ['#f0a875', '#7c3d15'],
-    ['#ffffff', '#64748b'],
-    ['#fef08a', '#b45309'],
-    ['#cffafe', '#0e7490'],
-    ['#a7f3d0', '#047857'],
-    ['#f3e8ff', '#7e22ce'],
-    ['#fdf4ff', '#38bdf8', '#c084fc'],
-    ['#fef08a', '#f472b6', '#38bdf8', '#4ade80'],
+    ['#94a3b8', '#475569', '#1e293b'],
+    ['#e2e8f0', '#94a3b8', '#334155'],
+    ['#fdba74', '#c26d38', '#6b2f0e'],
+    ['#ffffff', '#cbd5e1', '#64748b'],
+    ['#fef9c3', '#f59e0b', '#92400e'],
+    ['#ecfeff', '#22d3ee', '#0e7490'],
+    ['#d1fae5', '#10b981', '#065f46'],
+    ['#fae8ff', '#a855f7', '#581c87'],
+    ['#ffffff', '#38bdf8', '#a855f7'],
+    ['#fef08a', '#fb7185', '#c084fc', '#38bdf8', '#4ade80'],
   ][lv] || ['#475569', '#1e293b'];
 
   const wellStops = [
     ['#1e293b', '#0b101b'],
-    ['#1e293b', '#090d16'],
-    ['#283548', '#0c1322'],
-    ['#422006', '#1a0d04'],
-    ['#334155', '#0f172a'],
-    ['#451a03', '#170b02'],
-    ['#0f3d3e', '#06191e'],
-    ['#064e3b', '#022c22'],
-    ['#3b0764', '#160529'],
-    ['#1e1b4b', '#090d24'],
-    ['#2e1065', '#091124'],
+    ['#1e3a5f', '#0b1526'],
+    ['#134e4a', '#061a1c'],
+    ['#5c280b', '#1c0a03'],
+    ['#1d4ed8', '#0f172a'],
+    ['#5c1d0c', '#1c0703'],
+    ['#0c4a6e', '#041422'],
+    ['#065f46', '#022018'],
+    ['#4c1d95', '#160529'],
+    ['#1e1b4b', '#05081a'],
+    ['#3b0764', '#064e3b'],
   ][lv] || ['#1e293b', '#0b101b'];
 
   const inkColors = [
-    '#64748b', '#cbd5e1', '#f1f5f9', '#fdba74', '#f8fafc',
-    '#fde047', '#67e8f9', '#6ee7b7', '#e9d5ff', '#bae6fd', '#fef08a',
+    '#64748b', '#93c5fd', '#99f6e4', '#fed7aa', '#ffffff',
+    '#fef08a', '#67e8f9', '#a7f3d0', '#f5d0fe', '#bae6fd', '#fef9c3',
+  ];
+  const hiColors = [
+    '#94a3b8', '#60a5fa', '#2dd4bf', '#fde047', '#38bdf8',
+    '#fb7185', '#a5f3fc', '#fde047', '#f472b6', '#f472b6', '#4ade80',
   ];
   const ink = inkColors[lv] || '#94a3b8';
+  const hi = hiColors[lv] || '#94a3b8';
 
   const rimGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
   const stopDenom = Math.max(1, rimStops.length - 1);
@@ -599,23 +605,49 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   // Radiant halo for Lv.5+ high-tier collector medals
   if (lv >= 5) {
     const auraCol = lv >= 10 ? '#f472b6' : lv === 9 ? '#38bdf8' : lv === 8 ? '#a855f7' : lv === 7 ? '#10b981' : lv === 6 ? '#22d3ee' : '#f59e0b';
-    const aura = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r * 1.45);
+    const aura = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r * 1.5);
     aura.addColorStop(0, auraCol);
     aura.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = pal?.isLight ? 0.2 : 0.3;
+    ctx.globalAlpha = pal?.isLight ? 0.22 : 0.34;
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 1.45, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r * 1.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
 
-  // Top suspension ribbon
+  // Celestial spikes for Lv.7+ and side laurel wings for Lv.5+
+  if (lv >= 7) {
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    const rays = lv >= 9 ? 8 : 4;
+    for (let i = 0; i < rays; i++) {
+      const a = (i * Math.PI * 2) / rays + (rays === 4 ? Math.PI / 4 : 0);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r * 1.04, cy + Math.sin(a) * r * 1.04);
+      ctx.lineTo(cx + Math.cos(a) * r * 1.24, cy + Math.sin(a) * r * 1.24);
+      ctx.stroke();
+    }
+  }
+  if (lv >= 5) {
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    [-1, 1].forEach((dir) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy + r * 0.05, r * 1.13, dir < 0 ? Math.PI * 0.72 : -Math.PI * 0.14, dir < 0 ? Math.PI * 1.14 : Math.PI * 0.28);
+      ctx.stroke();
+    });
+  }
+
+  // Top swallowtail suspension ribbon + clasp bar
   drawPolygon(ctx, [
-    [cx - r * 0.34, cy - r * 1.18],
-    [cx + r * 0.34, cy - r * 1.18],
-    [cx + r * 0.24, cy - r * 0.78],
-    [cx - r * 0.24, cy - r * 0.78],
+    [cx - r * 0.36, cy - r * 1.24],
+    [cx + r * 0.36, cy - r * 1.24],
+    [cx + r * 0.26, cy - r * 0.8],
+    [cx, cy - r * 0.9],
+    [cx - r * 0.26, cy - r * 0.8],
   ]);
   const ribColors = {
     output: '#10b981',
@@ -624,16 +656,22 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
     tools: '#6366f1',
     agents: '#a855f7',
     milestones: '#f59e0b',
+    craft: '#f472b6',
   };
   ctx.fillStyle = ribColors[badge?.category] || '#10b981';
+  ctx.fill();
+  roundRect(ctx, cx - r * 0.32, cy - r * 0.86, r * 0.64, r * 0.14, 3);
+  ctx.fillStyle = rimGrad;
   ctx.fill();
 
   // Outer silhouette by badge.shape
   const shape = badge?.shape || 'laurel';
   ctx.beginPath();
-  if (shape === 'hex') {
-    for (let i = 0; i < 6; i++) {
-      const a = (i * Math.PI) / 3 - Math.PI / 2;
+  if (shape === 'hex' || shape === 'octagon') {
+    const sides = shape === 'hex' ? 6 : 8;
+    const rot = shape === 'hex' ? -Math.PI / 2 : Math.PI / 8;
+    for (let i = 0; i < sides; i++) {
+      const a = (i * Math.PI * 2) / sides + rot;
       const px = cx + Math.cos(a) * r;
       const py = cy + Math.sin(a) * r;
       i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
@@ -641,18 +679,12 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
     ctx.closePath();
   } else if (shape === 'diamond') {
     drawPolygon(ctx, [[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]]);
-  } else if (shape === 'octagon') {
-    for (let i = 0; i < 8; i++) {
-      const a = (i * Math.PI) / 4 + Math.PI / 8;
-      const px = cx + Math.cos(a) * r;
-      const py = cy + Math.sin(a) * r;
-      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-  } else if (shape === 'crest') {
-    for (let i = 0; i < 20; i++) {
-      const a = (i * Math.PI) / 10 - Math.PI / 2;
-      const rad = i % 2 === 0 ? r * 1.04 : r * 0.88;
+  } else if (shape === 'crest' || shape === 'prism') {
+    const ptsN = shape === 'prism' ? 16 : 20;
+    const innerMul = shape === 'prism' ? 0.82 : 0.88;
+    for (let i = 0; i < ptsN; i++) {
+      const a = (i * Math.PI * 2) / ptsN - Math.PI / 2;
+      const rad = i % 2 === 0 ? r * 1.06 : r * innerMul;
       const px = cx + Math.cos(a) * rad;
       const py = cy + Math.sin(a) * rad;
       i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
@@ -671,8 +703,11 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   }
   ctx.fillStyle = rimGrad;
   ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
 
-  // Inner enamel well
+  // Inner enamel well + guilloche dial ring
   const wellGrad = ctx.createRadialGradient(cx, cy - r * 0.15, 2, cx, cy, r * 0.78);
   wellGrad.addColorStop(0, wellStops[0]);
   wellGrad.addColorStop(1, wellStops[1]);
@@ -681,10 +716,15 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   ctx.fillStyle = wellGrad;
   ctx.fill();
   ctx.strokeStyle = rimGrad;
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.61, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Bespoke crisp vector emblem per active badge ID
+  // Bespoke crisp dual-tone vector emblem per active badge ID
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineWidth = Math.max(2.3, r * 0.072);
@@ -692,114 +732,122 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   ctx.lineJoin = 'round';
   const er = r * 0.43;
   const id = badge?.id || '';
+  const px = (x) => cx + er * x;
+  const py = (y) => cy + er * y;
+  const ln = (x1, y1, x2, y2, col) => {
+    if (col) ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(px(x1), py(y1));
+    ctx.lineTo(px(x2), py(y2));
+    ctx.stroke();
+  };
+  const circ = (x, y, rad, col, fill = true) => {
+    ctx.beginPath();
+    ctx.arc(px(x), py(y), er * rad, 0, Math.PI * 2);
+    if (fill) {
+      if (col) ctx.fillStyle = col;
+      ctx.fill();
+    } else {
+      if (col) ctx.strokeStyle = col;
+      ctx.stroke();
+    }
+  };
+  const poly = (pts, col, close = false) => {
+    if (col) ctx.strokeStyle = col;
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y))));
+    if (close) ctx.closePath();
+    ctx.stroke();
+  };
 
-  if (id === 'eng_unique_files' || id === 'eng_conv_files' || id === 'eng_new_files' || id === 'tl_write' || id === 'tl_read') {
-    // Code file with angle brackets </>
-    roundRect(ctx, cx - er * 0.68, cy - er * 0.82, er * 1.36, er * 1.64, er * 0.22);
+  if (['eng_unique_files', 'eng_conv_files', 'eng_new_files', 'tl_write', 'tl_read'].includes(id)) {
+    roundRect(ctx, px(-0.68), py(-0.82), er * 1.36, er * 1.64, er * 0.22);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - er * 0.22, cy - er * 0.24);
-    ctx.lineTo(cx - er * 0.44, cy);
-    ctx.lineTo(cx - er * 0.22, cy + er * 0.24);
-    ctx.moveTo(cx + er * 0.22, cy - er * 0.24);
-    ctx.lineTo(cx + er * 0.44, cy);
-    ctx.lineTo(cx + er * 0.22, cy + er * 0.24);
-    ctx.stroke();
+    poly([[-0.22, -0.24], [-0.44, 0], [-0.22, 0.24]], hi);
+    poly([[0.22, -0.24], [0.44, 0], [0.22, 0.24]], hi);
   } else if (id === 'flow_longest' || id === 'flow_total') {
-    // Luminous flow pulse wave / hourglass
     ctx.beginPath();
-    ctx.moveTo(cx - er * 0.85, cy + er * 0.1);
-    ctx.bezierCurveTo(cx - er * 0.45, cy - er * 0.85, cx - er * 0.1, cy + er * 0.85, cx + er * 0.25, cy - er * 0.45);
-    ctx.bezierCurveTo(cx + er * 0.5, cy - er * 0.9, cx + er * 0.7, cy + er * 0.35, cx + er * 0.88, cy - er * 0.1);
+    ctx.moveTo(px(-0.85), py(0.1));
+    ctx.bezierCurveTo(px(-0.45), py(-0.85), px(-0.1), py(0.85), px(0.25), py(-0.45));
+    ctx.bezierCurveTo(px(0.5), py(-0.9), px(0.7), py(0.35), px(0.88), py(-0.1));
     ctx.stroke();
+    circ(-0.35, -0.35, 0.14, hi);
   } else if (id === 'cv_marathon') {
-    // Spiral endurance track
     ctx.beginPath();
     for (let t = 0; t <= 42; t++) {
       const a = t * 0.34;
-      const sr = (t / 42) * er * 0.92;
-      const px = cx + Math.cos(a) * sr;
-      const py = cy + Math.sin(a) * sr;
-      t === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+      const sr = (t / 42) * 0.92;
+      t ? ctx.lineTo(px(Math.cos(a) * sr), py(Math.sin(a) * sr)) : ctx.moveTo(px(Math.cos(a) * sr), py(Math.sin(a) * sr));
     }
     ctx.stroke();
-  } else if (id === 'pk_conv_fresh' || id === 'pk_day_fresh' || id === 'pk_day_output') {
-    // Twin mountain peak / rocket ascent
+    circ(0, 0, 0.16, hi);
+  } else if (id === 'fun_24h_clock') {
+    circ(0, 0, 0.82, ink, false);
+    poly([[0, -0.52], [0, 0], [0.42, 0.24]], hi);
+    circ(0, 0, 0.14, hi);
+  } else if (id === 'fun_autonomy') {
+    roundRect(ctx, px(-0.58), py(-0.28), er * 1.1, er * 0.95, er * 0.2);
+    ctx.stroke();
+    ctx.strokeStyle = hi;
     ctx.beginPath();
-    ctx.moveTo(cx - er * 0.88, cy + er * 0.58);
-    ctx.lineTo(cx - er * 0.22, cy - er * 0.68);
-    ctx.lineTo(cx + er * 0.22, cy + er * 0.12);
-    ctx.lineTo(cx + er * 0.52, cy - er * 0.38);
-    ctx.lineTo(cx + er * 0.88, cy + er * 0.58);
+    ctx.arc(px(0.54), py(0.16), er * 0.26, -Math.PI * 0.5, Math.PI * 0.5);
     ctx.stroke();
-  } else if (id === 'pk_1m_out_days' || id === 'pk_10m_days' || id === 'pk_30m_days' || id === 'pk_50m_days' || id === 'pk_day_calls' || id === 'eng_mega_convs') {
-    // Imperial crown
-    drawPolygon(ctx, [
-      [cx - er * 0.82, cy + er * 0.55],
-      [cx - er * 0.7, cy - er * 0.42],
-      [cx - er * 0.26, cy + er * 0.08],
-      [cx, cy - er * 0.68],
-      [cx + er * 0.26, cy + er * 0.08],
-      [cx + er * 0.7, cy - er * 0.42],
-      [cx + er * 0.82, cy + er * 0.55],
-    ]);
-    ctx.stroke();
-  } else if (id === 'str_longest' || id === 'hr_midnight' || id === 'tp_hyper_days') {
-    // Blazing flame
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - er * 0.88);
-    ctx.bezierCurveTo(cx + er * 0.72, cy - er * 0.2, cx + er * 0.72, cy + er * 0.76, cx, cy + er * 0.82);
-    ctx.bezierCurveTo(cx - er * 0.72, cy + er * 0.76, cx - er * 0.72, cy - er * 0.2, cx, cy - er * 0.88);
-    ctx.stroke();
-  } else if (id === 'tl_cmd' || id === 'tl_total' || id === 'tl_conv_peak' || id === 'tl_tasks') {
-    // Terminal prompt >_
-    roundRect(ctx, cx - er * 0.84, cy - er * 0.64, er * 1.68, er * 1.28, er * 0.2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(cx - er * 0.42, cy - er * 0.22);
-    ctx.lineTo(cx - er * 0.12, cy + er * 0.02);
-    ctx.lineTo(cx - er * 0.42, cy + er * 0.26);
-    ctx.moveTo(cx + er * 0.06, cy + er * 0.26);
-    ctx.lineTo(cx + er * 0.46, cy + er * 0.26);
-    ctx.stroke();
-  } else if (id === 'tp_big_input') {
-    // Wide vision eye
-    ctx.beginPath();
-    ctx.moveTo(cx - er * 0.85, cy);
-    ctx.quadraticCurveTo(cx, cy - er * 0.78, cx + er * 0.85, cy);
-    ctx.quadraticCurveTo(cx, cy + er * 0.78, cx - er * 0.85, cy);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, er * 0.28, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (id === 'ag_subagents' || id === 'ag_swarm_peak' || id === 'ag_messages' || id === 'ag_workflows') {
-    // Swarm node triangle
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - er * 0.68);
-    ctx.lineTo(cx - er * 0.66, cy + er * 0.56);
-    ctx.lineTo(cx + er * 0.66, cy + er * 0.56);
-    ctx.closePath();
-    ctx.stroke();
-    [
-      [cx, cy - er * 0.68],
-      [cx - er * 0.66, cy + er * 0.56],
-      [cx + er * 0.66, cy + er * 0.56],
-    ].forEach(([nx, ny]) => {
-      ctx.beginPath();
-      ctx.arc(nx, ny, er * 0.22, 0, Math.PI * 2);
-      ctx.fill();
+    ln(-0.2, -0.52, -0.1, -0.82, hi);
+    ln(0.16, -0.52, 0.26, -0.82, hi);
+  } else if (id === 'fun_parallel') {
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 2;
+      ln(Math.cos(a) * 0.26, Math.sin(a) * 0.26, Math.cos(a) * 0.86, Math.sin(a) * 0.86, i % 2 ? ink : hi);
+    }
+    circ(0, 0, 0.24, hi);
+  } else if (id === 'fun_polyglot') {
+    [[1.5, 0.42], [1.12, 0.02], [0.74, -0.38]].forEach(([w, yOff], idx) => {
+      ctx.strokeStyle = idx === 2 ? hi : ink;
+      roundRect(ctx, px(-w / 2), py(yOff), er * w, er * 0.32, 3);
+      ctx.stroke();
     });
+  } else if (id === 'fun_million_ctx') {
+    poly([[0, -0.84], [0.85, -0.32], [-0.85, -0.32]], ink, true);
+    [-0.55, -0.18, 0.18, 0.55].forEach((xo) => ln(xo, -0.28, xo, 0.68));
+    ln(-0.82, 0.72, 0.82, 0.72, hi);
+  } else if (['fun_leverage', 'fun_finops', 'fun_bug_slayer', 'fun_arsenal'].includes(id)) {
+    circ(0, 0, 0.78, ink, false);
+    ctx.fillStyle = hi;
+    ctx.font = `900 ${Math.round(er * 0.9)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(id === 'fun_finops' ? '$' : id === 'fun_leverage' ? '×' : id === 'fun_bug_slayer' ? '✓' : '⚔', cx, cy + 1);
+  } else if (['pk_conv_fresh', 'pk_day_fresh', 'pk_day_output'].includes(id)) {
+    poly([[-0.88, 0.58], [-0.22, -0.68], [0.22, 0.12], [0.52, -0.38], [0.88, 0.58]], ink);
+    circ(0.52, -0.7, 0.14, hi);
+  } else if (['pk_1m_out_days', 'pk_10m_days', 'pk_heavy_convs', 'pk_50m_days', 'pk_day_calls', 'eng_mega_convs'].includes(id)) {
+    poly([[-0.82, 0.55], [-0.7, -0.42], [-0.26, 0.08], [0, -0.68], [0.26, 0.08], [0.7, -0.42], [0.82, 0.55]], ink, true);
+    circ(0, -0.74, 0.12, hi);
+  } else if (['str_longest', 'hr_midnight', 'tp_hyper_days'].includes(id)) {
+    ctx.beginPath();
+    ctx.moveTo(cx, py(-0.88));
+    ctx.bezierCurveTo(px(0.72), py(-0.2), px(0.72), py(0.76), cx, py(0.82));
+    ctx.bezierCurveTo(px(-0.72), py(0.76), px(-0.72), py(-0.2), cx, py(-0.88));
+    ctx.stroke();
+  } else if (['tl_cmd', 'tl_total', 'tl_conv_peak', 'tl_tasks'].includes(id)) {
+    roundRect(ctx, px(-0.84), py(-0.64), er * 1.68, er * 1.28, er * 0.2);
+    ctx.stroke();
+    poly([[-0.42, -0.22], [-0.12, 0.02], [-0.42, 0.26]], hi);
+    ln(0.06, 0.26, 0.46, 0.26, hi);
+  } else if (['tp_big_input', 'tp_cache_saved', 'tp_checkpoints'].includes(id)) {
+    ctx.beginPath();
+    ctx.moveTo(px(-0.85), cy);
+    ctx.quadraticCurveTo(cx, py(-0.78), px(0.85), cy);
+    ctx.quadraticCurveTo(cx, py(0.78), px(-0.85), cy);
+    ctx.stroke();
+    circ(0, 0, 0.28, hi);
+  } else if (['ag_subagents', 'ag_swarm_peak', 'ag_messages', 'ag_workflows'].includes(id)) {
+    poly([[0, -0.68], [-0.66, 0.56], [0.66, 0.56]], ink, true);
+    [[0, -0.68, hi], [-0.66, 0.56, ink], [0.66, 0.56, ink]].forEach(([nx, ny, c]) => circ(nx, ny, 0.22, c));
   } else {
-    // Radiant 4-point star
     drawPolygon(ctx, [
-      [cx, cy - er * 0.85],
-      [cx + er * 0.28, cy - er * 0.28],
-      [cx + er * 0.85, cy],
-      [cx + er * 0.28, cy + er * 0.28],
-      [cx, cy + er * 0.85],
-      [cx - er * 0.28, cy + er * 0.28],
-      [cx - er * 0.85, cy],
-      [cx - er * 0.28, cy - er * 0.28],
+      [cx, py(-0.85)], [px(0.28), py(-0.28)], [px(0.85), cy], [px(0.28), py(0.28)],
+      [cx, py(0.85)], [px(-0.28), py(0.28)], [px(-0.85), cy], [px(-0.28), py(-0.28)],
     ]);
     ctx.fill();
   }
@@ -811,11 +859,11 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
   const half = Math.ceil(maxLv / 2);
   const totalW = (maxLv - 1) * pGap + midGap;
   const px0 = cx - totalW / 2;
-  const pipR = maxLv > 5 ? 1.9 : 2.4;
+  const pipR = maxLv > 5 ? 2 : 2.5;
   for (let i = 0; i < maxLv; i++) {
     const px = px0 + i * pGap + (i >= half ? midGap : 0);
     ctx.beginPath();
-    ctx.arc(px, cy + r * 1.15, pipR, 0, Math.PI * 2);
+    ctx.arc(px, cy + r * 1.18, pipR, 0, Math.PI * 2);
     ctx.fillStyle = i < lv ? rimGrad : 'rgba(148,163,184,0.22)';
     ctx.fill();
   }
@@ -1113,7 +1161,7 @@ function drawInstallBanner(ctx, data, x, y, w, h, pal) {
 // =========================================================================
 // Layout 1: Portrait Gallery Almanac (1080 x 1920)
 // =========================================================================
-function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
+function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = []) {
   const W = 1080;
   const H = 1920;
   const s = data.summary || {};
@@ -1372,9 +1420,7 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
   const starR = `★ ${totalStars} / ${badges.length * 10} · 解锁 ${badges.filter((b) => b.unlocked).length}/${badges.length} 枚`;
   ctx.fillText(starR, L + RW - 24 - ctx.measureText(starR).width, b6Y + 36);
 
-  const top3 = [...badges]
-    .sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0))
-    .slice(0, 3);
+  const top3 = getShowcaseMedals(badges, pinnedBadges, 3);
   const mGap = 16;
   const mW = (RW - 48 - mGap * 2) / 3;
   top3.forEach((b, idx) => {
@@ -1434,7 +1480,7 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal) {
 // =========================================================================
 // Layout 2: Widescreen Exhibition Spread (1920 x 1080)
 // =========================================================================
-function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
+function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = []) {
   const W = 1920;
   const H = 1080;
   const s = data.summary || {};
@@ -1593,9 +1639,7 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
   const starR = `★ ${totalStars} / ${badges.length * 10} · 解锁 ${badges.filter((b) => b.unlocked).length}/${badges.length} 枚`;
   ctx.fillText(starR, RX + RW - 24 - ctx.measureText(starR).width, midY + 38);
 
-  const top4 = [...badges]
-    .sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0))
-    .slice(0, 4);
+  const top4 = getShowcaseMedals(badges, pinnedBadges, 4);
   const mGap = 16;
   const mW = (RW - 48 - mGap * 3) / 4;
   top4.forEach((b, idx) => {
@@ -1672,7 +1716,7 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal) {
   drawInstallBanner(ctx, data, RX, 978, RW, 42, pal);
 }
 
-export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark') {
+export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark', pinnedBadges = []) {
   const pal = getPalette(theme);
   const canvas = document.createElement('canvas');
   if (layout === 'landscape') {
@@ -1680,13 +1724,13 @@ export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 
     canvas.height = 1080;
     const ctx = canvas.getContext('2d');
     if (!ctx) return '';
-    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal);
+    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges);
   } else {
     canvas.width = 1080;
     canvas.height = 1920;
     const ctx = canvas.getContext('2d');
     if (!ctx) return '';
-    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal);
+    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges);
   }
   return canvas.toDataURL('image/png');
 }

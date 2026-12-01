@@ -99,9 +99,64 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 12px;
+  gap: 10px 12px;
   flex-wrap: wrap;
 }
+.section-head > :nth-child(2) { margin-left: auto; }
+.mod-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+  transition: transform .18s ease, color .15s, border-color .15s, background .15s;
+}
+.mod-toggle-btn:hover { color: var(--fg); border-color: var(--accent); background: var(--surface); }
+.mod-toggle-btn svg { transition: transform .18s ease; }
+.is-collapsed .mod-toggle-btn svg { transform: rotate(-90deg); }
+[data-mod-id].surface.is-collapsed {
+  align-self: start;
+  padding: 8px 14px;
+  border-style: dashed;
+  background: color-mix(in srgb, var(--surface) 58%, var(--surface-sub));
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+[data-mod-id].surface.is-collapsed:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: var(--surface);
+}
+.surface.is-collapsed .section-title { font-size: 13px; color: var(--fg-muted); }
+.surface.is-collapsed:hover .section-title { color: var(--fg); }
+[data-mod-id].surface.is-collapsed > :not(.section-head):not(.lang-ribbon-top) { display: none !important; }
+.surface.is-collapsed > .section-head > :not(:first-child):not(.mod-toggle-btn) { display: none !important; }
+.surface.is-collapsed > .section-head > .mod-toggle-btn { margin-left: auto; }
+:is(.pulse-grid, .split-2, .insights-grid, .arsenal-grid, .eng-split):has(> .is-collapsed):has(> :not(.is-collapsed)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 820px) {
+  .pulse-grid:has(> .is-collapsed) > .radar-card:not(.is-collapsed) {
+    display: grid;
+    grid-template-columns: minmax(220px, 270px) minmax(0, 1fr);
+    align-items: center;
+  }
+  .pulse-grid:has(> .is-collapsed) > .radar-card:not(.is-collapsed) > .section-head { grid-column: 1 / -1; }
+  .pulse-grid:has(> .is-collapsed) > :not(.is-collapsed) .lev-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  :is(.split-2, .insights-grid, .arsenal-grid, .eng-split):has(> .is-collapsed) > :not(.is-collapsed) :is(.visual-models, .eng-list, .finops-list, .ars-list, .hotfile-list, .ctx-heavy-list) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .eng-split:has(> .is-collapsed) > :not(.is-collapsed) :is(.trend-curve-svg, .weekly-models-svg) { max-height: 215px; }
+}
+.empty-mini { grid-column: 1 / -1; }
 .head-controls {
   display: flex;
   align-items: center;
@@ -341,7 +396,7 @@
   color: var(--tip-accent);
   background: color-mix(in srgb, var(--tip-accent) 18%, transparent);
   border: 1px solid color-mix(in srgb, var(--tip-accent) 36%, transparent);
-  font-variant-numeric: tabular-nums;
+ 
 }
 .ag-tip-metrics {
   display: grid;
@@ -369,7 +424,7 @@
   font-size: 12px;
   font-weight: 800;
   color: #f8fafc;
-  font-variant-numeric: tabular-nums;
+ 
   line-height: 1.25;
   white-space: nowrap;
 }
@@ -382,7 +437,7 @@
 .ag-tip-num {
   color: var(--tip-accent);
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+ 
 }
 .ag-tip-hint {
   padding-top: 5px;
@@ -453,7 +508,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ag-tip, .ag-tip-body { transition: none !important; }
-  .ag-cell, .kin-fire, .kin-bolt, .kin-float, .kin-pulse, .kin-cursor, .kin-spin, .kin-spin-slow, .kin-twinkle, .kin-rock, .kin-sonar, .kin-radar-sweep, .kin-beam, .kin-code-l, .kin-code-r, .kin-bar, .kin-seesaw, .kin-sand, .medal-emblem-wrap.is-epic::after { animation: none !important; }
+  .ag-cell, .kin-fire, .kin-bolt, .kin-float, .kin-pulse, .kin-cursor, .kin-spin, .kin-spin-slow, .kin-twinkle, .kin-rock, .kin-sonar, .kin-radar-sweep, .kin-code-l, .kin-code-r, .kin-bar, .kin-seesaw, .kin-sand, .medal-emblem-wrap.is-epic::after { animation: none !important; }
 }
 /* ── Sticky Cockpit Nav, KPI Deltas, Insights, FinOps, Arsenal, Modals ─── */
 .cockpit-nav {
@@ -541,7 +596,8 @@
 }
 @media (max-width: 680px) {
   .cockpit-util-btn kbd { display: none; }
-  .cockpit-util-btn span { display: none; }
+  .cockpit-util-btn:not(.expand-all-btn) span { display: none; }
+  .expand-all-btn { padding: 4px 8px; font-size: 10.5px; }
 }
 .kpi-head-right {
   display: inline-flex;
@@ -556,7 +612,7 @@
   border-radius: 999px;
   font-size: 10px;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
+ 
   white-space: nowrap;
 }
 .kpi-delta.up {

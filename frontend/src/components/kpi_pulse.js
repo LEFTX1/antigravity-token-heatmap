@@ -236,7 +236,15 @@ export function renderKpiSection(data, { state, effectiveTheme }) {
   };
   const isLight = effectiveTheme === 'light';
   return `
-    <section class="kpi-bar" id="kpi-bar">
+    <section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)">
+      <div class="kpi-mod-head">
+        <div class="sec-title-line">
+          <span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span>
+          <span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span>
+          <span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span>
+          <span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span>
+        </div>
+      </div>
       ${kpis
         .map((item, idx) => {
           const slideIdx = getKpiSlideIdx(idx, item.slides.length, state.kpiStep);
@@ -312,7 +320,7 @@ export function renderPulseRadarSection(data, { state }) {
 
   return `
     <div class="pulse-grid">
-      <section class="surface">
+      <section class="surface" data-mod-id="sec-pulse">
         <div class="section-head">
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('target', 16)} <span>今日闭环</span></h2>
@@ -389,13 +397,12 @@ export function renderPulseRadarSection(data, { state }) {
         </div>
       </section>
 
-      <section class="surface radar-card">
+      <section class="surface radar-card" data-mod-id="sec-radar">
         <div class="section-head">
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>六维雷达</span></h2>
             <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合分公式">${avgScore}</span>
           </div>
-          <span class="sec-chip" title="悬停雷达顶点查看计算公式">悬停看公式</span>
         </div>
         <div class="hex-radar-wrap">
           ${renderHexRadarSvg(radar, 240, state.activeRadarKey || (radar.length ? [...radar].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0].key : ''))}
@@ -421,10 +428,9 @@ export function buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh) 
 
 export function renderHourlySection(data, { state }) {
   const chrono = data.chronotype || {};
-  const metric = state.hourlyMetric || 'calls';
   const hourlyCalls = Array.isArray(chrono.hourlyCalls) ? chrono.hourlyCalls : new Array(24).fill(0);
   const hourlyFresh = Array.isArray(chrono.hourlyFresh) ? chrono.hourlyFresh : new Array(24).fill(0);
-  const hourly = metric === 'fresh' ? hourlyFresh : hourlyCalls;
+  const hourly = hourlyCalls;
   const maxVal = Math.max(1, ...hourly);
   const totalVal = Math.max(1, hourly.reduce((a, b) => a + Number(b || 0), 0));
   const peakHr = hourly.indexOf(Math.max(...hourly));
@@ -458,17 +464,14 @@ export function renderHourlySection(data, { state }) {
   const endPct = Math.max(0, 100 - workPct);
 
   return `
-    <section class="surface hourly-surface">
+    <section class="surface hourly-surface" data-mod-id="sec-hourly">
       <div class="section-head">
         <div class="chrono-head-row" title="${escapeHtml(chrono.desc || '')}">
           ${renderChronoEmblem(chrono.icon || 'owl', 32)}
-          <div>
+          <div class="sec-title-line">
             <h2 class="section-title">${escapeHtml(chrono.title || '24H 作息')}</h2>
+            <span class="sec-chip accent">${String(peakHr).padStart(2, '0')}:00 峰值</span>
           </div>
-        </div>
-        <div class="range-switch" role="tablist" aria-label="作息指标">
-          <button type="button" class="range-btn icon-tab ${metric === 'calls' ? 'active' : ''}" data-hourly-metric="calls">${uiIcon('bolt', 11)} <span>轮次</span></button>
-          <button type="button" class="range-btn icon-tab ${metric === 'fresh' ? 'active' : ''}" data-hourly-metric="fresh">${uiIcon('output', 11)} <span>净耗</span></button>
         </div>
       </div>
 
@@ -526,32 +529,25 @@ export function renderHourlySection(data, { state }) {
   `;
 }
 
-export function renderModelsSection(data, { state }) {
+export function renderModelsSection(data) {
   const models = Array.isArray(data.models) ? data.models : [];
   if (!models.length) return '';
-  const sortKey = state.modelSort || 'fresh';
-  const sorted = [...models].sort((a, b) => Number(b[sortKey] || 0) - Number(a[sortKey] || 0));
-  const maxVal = Math.max(1, Number(sorted[0][sortKey] || 1));
-  const topList = sorted.slice(0, 10);
-  const restList = sorted.slice(10);
-  const restCalls = restList.reduce((acc, m) => acc + Number(m.calls || 0), 0);
+  const sorted = [...models].sort((a, b) => Number(b.fresh || 0) - Number(a.fresh || 0));
+  const maxVal = Math.max(1, Number(sorted[0].fresh || 1));
+  const topList = sorted.slice(0, 6);
 
   return `
-    <section class="surface">
+    <section class="surface" data-mod-id="sec-models">
       <div class="section-head">
         <div class="sec-title-line">
           <h2 class="section-title">${uiIcon('orbit', 17)} <span>主力模型</span></h2>
-          <span class="sec-chip">${models.length}</span>
-        </div>
-        <div class="range-switch" role="tablist" aria-label="模型排序">
-          <button type="button" class="range-btn icon-tab ${sortKey === 'fresh' ? 'active' : ''}" data-model-sort="fresh" title="按净耗排序">${uiIcon('output', 11)} <span>净耗</span></button>
-          <button type="button" class="range-btn icon-tab ${sortKey === 'calls' ? 'active' : ''}" data-model-sort="calls" title="按调用次数排序">${uiIcon('bolt', 11)} <span>调用</span></button>
+          <span class="sec-chip">${models.length} 款</span>
         </div>
       </div>
       <div class="model-list visual-models">
         ${topList
           .map((m) => {
-            const val = Number(m[sortKey] || 0);
+            const val = Number(m.fresh || 0);
             const barW = Math.max(5, Math.round(Math.pow(val / maxVal, 0.52) * 100));
             const brand = getModelBrandSpec(m.model);
             const cachePct = Number(m.cacheHitRate || 0);
@@ -573,18 +569,12 @@ export function renderModelsSection(data, { state }) {
                   ${renderMiniRingSvg(cachePct, cacheColor, 18)}
                   <span>${Math.round(cachePct)}%</span>
                 </span>
-                <span class="ic-num" title="调用次数 ${(m.calls || 0).toLocaleString()}">${uiIcon('bolt', 11)} ${fmtNum(m.calls)}</span>
-                <span class="ic-num" title="生成输出 ${fmtNum(m.output)}">${uiIcon('output', 11)} ${fmtNum(m.output)}</span>
+                <span class="ic-num" title="调用 ${(m.calls || 0).toLocaleString()} 次 · 输出 ${fmtNum(m.output)}">${uiIcon('bolt', 11)} ${fmtNum(m.calls)}</span>
               </div>
             </div>`;
           })
           .join('')}
       </div>
-      ${
-        restList.length
-          ? `<div class="models-more">+${restList.length} · ${uiIcon('bolt', 11)} ${restCalls.toLocaleString()}</div>`
-          : ''
-      }
     </section>
   `;
 }

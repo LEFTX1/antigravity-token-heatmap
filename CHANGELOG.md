@@ -2,6 +2,18 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.5.1] - 2026-12-02
+
+### Added & Changed
+- **63 枚 10 阶收藏级勋章与陈列台升级**:
+  - 扩充至 7 大维度 63 枚 10 阶勋章，补充每枚勋章的 `lore` 文案、`grind` / `peak` 属性标识、24 小时点亮网格与可点击直达战局/日期取证（`proof`）。
+  - 支持在前端荣耀陈列台置顶最多 3 枚勋章（`pinnedBadges`）及记住各模块展开/折叠状态（`collapsedSections`），通过 `save_ui_prefs` 跨更新持久保存。
+
+### Fixed
+- **更新弹窗 Markdown 渲染与完整日志展示**:
+  - 将更新日志容器由 `<pre>` 升级为结构化 Markdown 渲染器（分区徽标、嵌套列表、加粗、`<code>` 软换行与安全外链），优化 `extract_changelog_section` 按行完整边界提取并在手动「检查更新」时刷新缓存。
+  - 移除 `frontend/scripts/build.mjs` 中会误删 `'\n'` 的后处理正则，修复打包产物将更新日志按单字符竖排拆行的问题。
+
 ## [3.5.0] - 2026-12-01
 
 ### Added

@@ -128,5 +128,37 @@ def test_collect_heatmap_data_rollup_and_schema(tmp_path: Path, monkeypatch) -> 
         detail = aggregator.get_single_session_detail(data_dir=str(data_dir), conv_id=parent_id)
         assert detail is not None and detail["id"] == parent_id
         assert aggregator.get_single_session_detail(data_dir=str(data_dir), conv_id="../bad") is None
+
+        achs = payload["achievements"]
+        assert len(achs) == 63
+        assert len({a["id"] for a in achs}) == 63
+        assert {a["category"] for a in achs} == {"output", "throughput", "rhythm", "tools", "agents", "milestones", "craft"}
+        for a in achs:
+            assert len(a["tiers"]) == 10
+            assert a["tiers"] == sorted(a["tiers"]) and len(set(a["tiers"])) == 10
+            assert a["kind"] in ("grind", "peak", "craft")
+            assert a["lore"]
+        by_id = {a["id"]: a for a in achs}
+        assert by_id["pk_day_fresh"]["proof"]["date"] == "2026-11-28"
+        assert by_id["fun_24h_clock"]["cur"] == 1
+        assert by_id["fun_polyglot"]["cur"] >= 1
+
+        # Independent module collapse state & pinned showcase medals persist across cache eviction & reloads
+        saved = storage.save_ui_prefs(
+            str(data_dir),
+            collapsed_sections=["kpi-bar", "sec-pulse", "invalid/path", "kpi-bar", "sec-medals"],
+            pinned_badges=["pk_day_fresh", "bad id!", "fun_24h_clock", "fun_polyglot", "out_total"],
+        )
+        assert saved["collapsedSections"] == ["kpi-bar", "sec-pulse", "sec-medals"]
+        assert saved["pinnedBadges"] == ["pk_day_fresh", "fun_24h_clock", "fun_polyglot"]
+        assert saved["customPhrases"] == ["重构*"]
+
+        # Unrelated save must preserve collapsedSections and pinnedBadges
+        storage.save_ui_prefs(str(data_dir), granularity=72)
+        storage._MEM_CACHE.clear()
+        reloaded = aggregator.collect_heatmap_data(data_dir=str(data_dir), window_days=0)
+        assert reloaded["prefs"]["granularity"] == 72
+        assert reloaded["prefs"]["collapsedSections"] == ["kpi-bar", "sec-pulse", "sec-medals"]
+        assert reloaded["prefs"]["pinnedBadges"] == ["pk_day_fresh", "fun_24h_clock", "fun_polyglot"]
     finally:
         storage._MEM_CACHE.clear()

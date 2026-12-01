@@ -28,20 +28,9 @@ async function main() {
     );
   }
 
-  const html = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Token 热力图与战绩墙</title>
-  <style>${cssResult.code}</style>
-</head>
-<body>
-  <div id="app"></div>
-  <div id="modal-root"></div>
-  <script>${jsResult.outputFiles[0].text}</script>
-</body>
-</html>`;
+  const jsText = jsResult.outputFiles[0].text;
+
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Token 热力图与战绩墙</title><style>${cssResult.code}</style></head><body><div id="app"></div><div id="modal-root"></div><script>${jsText}</script></body></html>`;
 
   const outPath = resolve(FRONTEND_DIR, '../ui/app.html');
   mkdirSync(dirname(outPath), { recursive: true });

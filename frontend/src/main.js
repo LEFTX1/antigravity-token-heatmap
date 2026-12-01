@@ -9,6 +9,10 @@ import {
   writeLocalGranularity,
   readLocalTheme,
   writeLocalTheme,
+  readPinnedBadges,
+  writePinnedBadges,
+  readLocalCollapsedSections,
+  writeLocalCollapsedSections,
   escapeHtml,
   fmtNum,
 } from './utils/format.js';
@@ -33,6 +37,7 @@ import {
   renderHeatmapSection,
   renderAchievementsSection,
   renderBadgeModal,
+  getFilteredSortedMedals,
 } from './components/heatmap_grid.js';
 import {
   renderEngineeringInner,
@@ -56,7 +61,7 @@ import { renderUpdateModal, resolveInstallCommand } from './components/update_mo
 import { renderLiveSection, renderLiveInner } from './components/live_cockpit.js';
 import { bindCurveInteractions } from './visual/live_curve_chart.js';
 
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.5.1';
 const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
 const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 
@@ -64,19 +69,11 @@ const state = {
   data: null,
   selectedDate: null,
   rangeMode: 'auto',
-  heatmapMetric: 'fresh',
   granularity: readLocalGranularity() ?? 50,
   prefsDirty: false,
   themeMode: readLocalTheme() || 'auto',
   themeDirty: false,
   hostTheme: 'dark',
-  engTab: 'convs',
-  epicSort: 'fresh',
-  trendTab: 'weekly',
-  finopsTab: 'finops',
-  arsenalTab: 'actions',
-  projTab: 'files',
-  phraseSide: 'user',
   selectedConvId: null,
   loadingConvId: null,
   windowDays: 0,
@@ -87,12 +84,13 @@ const state = {
   toastMsg: '',
   storiesOpen: false,
   storySlide: 0,
-  badgeCat: 'all',
-  badgeSort: 'default',
+  medalsExpanded: false,
+  pinnedBadges: readPinnedBadges(),
+  pinnedDirty: false,
+  collapsedSections: readLocalCollapsedSections(),
+  collapseDirty: false,
   selectedBadgeId: null,
-  hourlyMetric: 'calls',
   selectedHour: null,
-  modelSort: 'fresh',
   busy: false,
   errorMsg: '',
   posterUrl: '',
@@ -110,16 +108,9 @@ const state = {
   updateNotice: '',
   updateErr: '',
   liveScope: 'running',
-  liveSortBy: 'fresh',
-  liveSortDir: 'desc',
-  liveIncludeSubagents: true,
-  livePinRunning: true,
-  liveQuery: '',
   liveSelectedId: '',
   liveCompareId: '',
   liveLens: 'cum',
-  liveAxisMode: 'seq',
-  liveCumMetric: 'cf',
   livePollEnabled: true,
   liveBusy: false,
   liveZoomRange: [0, 1],
@@ -154,6 +145,100 @@ function hydratePrefsFromData(data) {
     }
     syncThemeToDom(false);
   }
+  if (!state.collapseDirty && data?.prefs?.saved && Array.isArray(data.prefs.collapsedSections)) {
+    state.collapsedSections = [...data.prefs.collapsedSections];
+    writeLocalCollapsedSections(state.collapsedSections);
+  }
+  if (!state.pinnedDirty && data?.prefs?.saved && Array.isArray(data.prefs.pinnedBadges)) {
+    state.pinnedBadges = [...data.prefs.pinnedBadges];
+    writePinnedBadges(state.pinnedBadges);
+  }
+}
+
+function persistCollapsedSections(nextList) {
+  const clean = Array.from(new Set((nextList || []).filter((x) => typeof x === 'string' && x))).slice(0, 32);
+  state.collapsedSections = clean;
+  state.collapseDirty = true;
+  writeLocalCollapsedSections(clean);
+  if (state.data?.prefs) state.data.prefs.collapsedSections = [...clean];
+  app.callServerTool({ name: 'save_ui_prefs', arguments: { collapsed_sections: clean } }).catch(() => {});
+}
+
+function persistPinnedBadges(nextList) {
+  const clean = Array.from(new Set((nextList || []).filter((x) => typeof x === 'string' && x))).slice(0, 3);
+  state.pinnedBadges = clean;
+  state.pinnedDirty = true;
+  writePinnedBadges(clean);
+  if (state.data?.prefs) state.data.prefs.pinnedBadges = [...clean];
+  app.callServerTool({ name: 'save_ui_prefs', arguments: { pinned_badges: clean } }).catch(() => {});
+}
+
+function updateExpandAllBtn() {
+  const btn = document.getElementById('btn-expand-all');
+  const cnt = (state.collapsedSections || []).length;
+  if (btn) {
+    btn.style.display = cnt > 0 ? '' : 'none';
+    const lbl = btn.querySelector('span');
+    if (lbl) lbl.textContent = `展开全部(${cnt})`;
+  }
+}
+
+function initCollapsibleModules(scope) {
+  if (!scope) return;
+  const collapsed = new Set(state.collapsedSections || []);
+  const nodes = scope.matches?.('[data-mod-id]')
+    ? [scope, ...scope.querySelectorAll('[data-mod-id]')]
+    : [...scope.querySelectorAll('[data-mod-id]')];
+  nodes.forEach((sec) => {
+    const id = sec.getAttribute('data-mod-id');
+    if (!id) return;
+    const isCol = collapsed.has(id);
+    sec.classList.toggle('is-collapsed', isCol);
+
+    const head =
+      sec.querySelector(':scope > .section-head') ||
+      sec.querySelector(':scope > .lang-ribbon-top') ||
+      sec.querySelector(':scope > .kpi-mod-head');
+    if (!head) return;
+
+    let btn = head.querySelector(':scope > .mod-toggle-btn');
+    const applyCol = (nextCol) => {
+      const curSet = new Set(state.collapsedSections || []);
+      if (nextCol) curSet.add(id);
+      else curSet.delete(id);
+      sec.classList.toggle('is-collapsed', nextCol);
+      btn.setAttribute('aria-expanded', nextCol ? 'false' : 'true');
+      btn.setAttribute('title', nextCol ? '展开此模块（记忆状态，更新与重载不丢失）' : '收起此模块（记忆状态，更新与重载不丢失）');
+      if (nextCol) sec.setAttribute('title', '点击展开此模块');
+      else sec.removeAttribute('title');
+      persistCollapsedSections([...curSet]);
+      updateExpandAllBtn();
+      hideSmartTooltip(true);
+    };
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mod-toggle-btn';
+      btn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+      head.appendChild(btn);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applyCol(!new Set(state.collapsedSections || []).has(id));
+      });
+    }
+    if (!sec.dataset.modBound) {
+      sec.dataset.modBound = '1';
+      sec.addEventListener('click', (e) => {
+        if (!sec.classList.contains('is-collapsed') || e.target.closest('.mod-toggle-btn')) return;
+        applyCol(false);
+      });
+    }
+    btn.setAttribute('aria-expanded', isCol ? 'false' : 'true');
+    btn.setAttribute('title', isCol ? '展开此模块（记忆状态，更新与重载不丢失）' : '收起此模块（记忆状态，更新与重载不丢失）');
+    if (isCol) sec.setAttribute('title', '点击展开此模块');
+    else sec.removeAttribute('title');
+  });
+  updateExpandAllBtn();
 }
 
 function resolveEffectiveTheme() {
@@ -206,12 +291,12 @@ function persistGranularity(gVal) {
 function renderCockpitNav() {
   const navItems = [
     ['kpi-bar', '总览'],
-    ['sec-live', '实时曲线'],
     ['sec-heatmap', '热力图'],
     ['sec-insights', '洞察参照'],
     ['sec-arsenal', '武器库'],
     ['sec-engineering', '史诗战局'],
     ['sec-autonomy', '自主续航'],
+    ['sec-live', '实时曲线'],
     ['sec-medals', '成就殿堂'],
     ['sec-rhythm', '作息模型'],
   ];
@@ -233,6 +318,7 @@ function renderCockpitNav() {
           .join('')}
       </div>
       <div class="cockpit-utils">
+        <button type="button" class="cockpit-util-btn expand-all-btn" id="btn-expand-all" style="${(state.collapsedSections || []).length ? '' : 'display:none'}" title="一键展开所有已收起模块">${uiIcon('layers', 12)} <span>展开全部(${(state.collapsedSections || []).length})</span></button>
         <div class="range-switch win-switch" role="tablist" aria-label="全局统计时间窗">
           ${winOpts
             .map(
@@ -315,7 +401,6 @@ function render() {
       ${state.errorMsg ? `<div class="banner-err">${escapeHtml(state.errorMsg)}</div>` : ''}
 
       ${renderKpiSection(data, { state, effectiveTheme: effTheme })}
-      ${renderLiveSection(data, state)}
       ${renderPulseRadarSection(data, { state })}
 
       ${renderHeatmapSection(data, { state })}
@@ -323,7 +408,8 @@ function render() {
       <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderEngineeringSection(data, { state })}
       <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
-      ${renderAchievementsSection(data, { state })}
+      ${renderLiveSection(data, state)}
+      <div id="sec-medals-wrap">${renderAchievementsSection(data, { state })}</div>
 
       <div class="split-2" id="sec-rhythm">
         ${renderHourlySection(data, { state })}
@@ -334,6 +420,7 @@ function render() {
   `;
 
   bindEvents(data);
+  initCollapsibleModules(root);
   upgradeNativeTooltips(root);
   renderModals();
 }
@@ -378,7 +465,7 @@ function renderModals() {
   modalRoot.innerHTML = `
     ${renderPosterModal({ state })}
     ${renderBadgeModal(data, { state })}
-    ${state.storiesOpen ? renderStoriesModal(data, state.storySlide, fmtNum, escapeHtml) : ''}
+    ${state.storiesOpen ? renderStoriesModal(data, state.storySlide, fmtNum, escapeHtml, state.pinnedBadges) : ''}
     ${selConv ? renderSessionModal(selConv, { fmtNum, escapeHtml, modalCurveLens: state.modalCurveLens, modalCurveZoom: state.modalCurveZoom }) : ''}
     ${state.cmdkOpen ? renderCommandPaletteModal(data, state.cmdkQuery, state.cmdkIdx, { fmtNum, escapeHtml }) : ''}
     ${renderUpdateModal(state, { appVersion: APP_VERSION, defaultRepoUrl: DEFAULT_REPO_URL, escapeHtml })}
@@ -443,13 +530,8 @@ function rerenderInsights(data) {
   const wrap = document.getElementById('sec-insights-wrap');
   if (!wrap) return;
   wrap.innerHTML = renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml });
-  wrap.querySelectorAll('[data-finops-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.finopsTab = el.getAttribute('data-finops-tab') || 'finops';
-      rerenderInsights(data);
-    });
-  });
   bindConvClicks(wrap, data);
+  initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
 }
@@ -458,18 +540,7 @@ function rerenderArsenal(data) {
   const wrap = document.getElementById('sec-arsenal-wrap');
   if (!wrap) return;
   wrap.innerHTML = renderArsenalSection(data, state, { fmtNum, escapeHtml });
-  wrap.querySelectorAll('[data-arsenal-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.arsenalTab = el.getAttribute('data-arsenal-tab') || 'actions';
-      rerenderArsenal(data);
-    });
-  });
-  wrap.querySelectorAll('[data-proj-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.projTab = el.getAttribute('data-proj-tab') || 'files';
-      rerenderArsenal(data);
-    });
-  });
+  initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
 }
@@ -478,7 +549,8 @@ function rerenderEngineering(data) {
   const wrap = document.getElementById('sec-engineering');
   if (!wrap) return;
   wrap.innerHTML = renderEngineeringInner(data, { state });
-  bindEngineeringEvents(wrap, data);
+  bindConvClicks(wrap, data);
+  initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
 }
@@ -551,17 +623,13 @@ function focusPromptTurnZoom(data, turnId, startStep, endStep) {
   const padI = Math.max(1, Math.round(pts.length * 0.025));
   const i0 = Math.max(0, loI - padI);
   const i1 = Math.min(pts.length - 1, hiI + padI);
-  const posFor = (idx) =>
-    state.liveAxisMode === 'time'
-      ? Math.max(0, Math.min(1, (Number(pts[idx].t || birthTs) - birthTs) / spanTs))
-      : idx / Math.max(1, pts.length - 1);
+  const posFor = (idx) => idx / Math.max(1, pts.length - 1);
   const loF = Math.max(0, posFor(i0));
   const hiF = Math.min(1, Math.max(loF + 0.06, posFor(i1)));
   state.liveZoomRange = [loF, hiF];
   rerenderLive(data);
 }
 
-let _liveFilterTimer = null;
 async function fetchSingleCurve(data, cid, extra = {}) {
   if (!cid) return null;
   try {
@@ -569,7 +637,7 @@ async function fetchSingleCurve(data, cid, extra = {}) {
       name: 'get_session_curve',
       arguments: {
         conv_id: cid,
-        include_subagents: state.liveIncludeSubagents !== false,
+        include_subagents: true,
         ...extra,
       },
     });
@@ -586,19 +654,17 @@ async function fetchSingleCurve(data, cid, extra = {}) {
 async function syncLiveSessions({ silent = false } = {}) {
   const data = state.data;
   if (!data || state.liveBusy) return;
-  if (silent && document.activeElement?.id === 'live-filter-input') return;
   state.liveBusy = true;
   try {
     const res = await app.callServerTool({
       name: 'get_live_sessions',
       arguments: {
         scope: state.liveScope || 'running',
-        sort_by: state.liveSortBy || 'fresh',
-        sort_dir: state.liveSortDir || 'desc',
-        include_subagents: state.liveIncludeSubagents !== false,
+        sort_by: 'fresh',
+        sort_dir: 'desc',
+        include_subagents: true,
         selected_id: state.liveSelectedId || '',
-        query: state.liveQuery || '',
-        pin_running: state.livePinRunning !== false,
+        pin_running: true,
       },
     });
     const livePayload = res?.structuredContent;
@@ -625,19 +691,11 @@ async function syncLiveSessions({ silent = false } = {}) {
 function rerenderLive(data) {
   const wrap = document.getElementById('sec-live');
   if (!wrap || !data) return;
-  const wasFilterFocused = document.activeElement?.id === 'live-filter-input';
-  const selPos = wasFilterFocused ? document.activeElement.selectionStart : null;
   wrap.innerHTML = renderLiveInner(data, state);
   bindLiveEvents(wrap, data);
+  initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
-  if (wasFilterFocused) {
-    const inp = document.getElementById('live-filter-input');
-    if (inp) {
-      inp.focus();
-      if (selPos !== null) inp.setSelectionRange(selPos, selPos);
-    }
-  }
 }
 
 function bindLiveEvents(scope, data) {
@@ -694,63 +752,15 @@ function bindLiveEvents(scope, data) {
     });
   });
 
-  scope.querySelectorAll('[data-live-sort]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.liveSortBy = btn.getAttribute('data-live-sort') || 'fresh';
-      syncLiveSessions();
-    });
-  });
-
-  scope.querySelector('#btn-live-dir')?.addEventListener('click', () => {
-    state.liveSortDir = state.liveSortDir === 'asc' ? 'desc' : 'asc';
-    syncLiveSessions();
-  });
-
-  scope.querySelector('#btn-live-sub')?.addEventListener('click', () => {
-    state.liveIncludeSubagents = !(state.liveIncludeSubagents !== false);
-    state.liveCurveCache = {};
-    syncLiveSessions();
-  });
-
-  scope.querySelector('#btn-live-pin')?.addEventListener('click', () => {
-    state.livePinRunning = !(state.livePinRunning !== false);
-    syncLiveSessions();
-  });
-
   scope.querySelector('#btn-live-poll')?.addEventListener('click', () => {
     state.livePollEnabled = !(state.livePollEnabled !== false);
     rerenderLive(data);
     if (state.livePollEnabled) syncLiveSessions({ silent: true });
   });
 
-  scope.querySelector('#btn-live-sync')?.addEventListener('click', () => {
-    syncLiveSessions();
-  });
-
-  scope.querySelector('#live-filter-input')?.addEventListener('input', (e) => {
-    state.liveQuery = e.target.value || '';
-    clearTimeout(_liveFilterTimer);
-    _liveFilterTimer = setTimeout(() => syncLiveSessions({ silent: false }), 160);
-  });
-
   scope.querySelectorAll('[data-live-lens]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.liveLens = btn.getAttribute('data-live-lens') || 'cum';
-      rerenderLive(data);
-    });
-  });
-
-  scope.querySelectorAll('[data-live-cmetric]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.liveCumMetric = btn.getAttribute('data-live-cmetric') || 'cf';
-      rerenderLive(data);
-    });
-  });
-
-  scope.querySelectorAll('[data-live-axis]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.liveAxisMode = btn.getAttribute('data-live-axis') || 'seq';
-      state.liveZoomRange = [0, 1];
+      state.liveLens = btn.getAttribute('data-live-lens') === 'ctx' ? 'ctx' : 'cum';
       rerenderLive(data);
     });
   });
@@ -817,125 +827,11 @@ function bindLiveEvents(scope, data) {
   bindConvClicks(scope, data);
 }
 
-async function savePhrasePref(argKey, nextList) {
-  const clean = [];
-  const seen = new Set();
-  for (const raw of nextList || []) {
-    const s = String(raw || '').trim();
-    if (!s || s.length > 24) continue;
-    const low = s.toLowerCase();
-    if (seen.has(low)) continue;
-    seen.add(low);
-    clean.push(s);
-    if (clean.length >= 12) break;
-  }
-  try {
-    await app.callServerTool({ name: 'save_ui_prefs', arguments: { [argKey]: clean } });
-    await refresh(state.windowDays);
-  } catch {
-    showToast('保存自定义通配符失败');
-  }
-}
-
-function rerenderAutonomy(data) {
-  const wrap = document.getElementById('sec-autonomy-wrap');
-  if (!wrap) return;
-  wrap.innerHTML = renderAutonomySection(data, state, { fmtNum, escapeHtml });
-  bindAutonomyEvents(wrap, data);
-  upgradeNativeTooltips(wrap);
-  hideSmartTooltip(true);
-}
-
-function bindAutonomyEvents(scope, data) {
-  if (!scope) return;
-  scope.querySelectorAll('[data-phrase-side]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.phraseSide = el.getAttribute('data-phrase-side') === 'ai' ? 'ai' : 'user';
-      rerenderAutonomy(data);
-    });
-  });
-
-  const bindRuleInput = (inputSel, btnSel, delAttr, prefField, toolArg) => {
-    const submit = () => {
-      const inp = scope.querySelector(inputSel);
-      const val = String(inp?.value || '').trim();
-      if (!val) return;
-      const cur = Array.isArray(data?.prefs?.[prefField]) ? data.prefs[prefField] : [];
-      if (cur.some((x) => x.toLowerCase() === val.toLowerCase())) {
-        showToast('该通配符规则已存在');
-        return;
-      }
-      savePhrasePref(toolArg, [...cur, val]);
-    };
-    scope.querySelector(btnSel)?.addEventListener('click', submit);
-    scope.querySelector(inputSel)?.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        submit();
-      }
-    });
-    scope.querySelectorAll(`[${delAttr}]`).forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const targetPat = btn.getAttribute(delAttr) || '';
-        const cur = Array.isArray(data?.prefs?.[prefField]) ? data.prefs[prefField] : [];
-        savePhrasePref(toolArg, cur.filter((x) => x !== targetPat));
-      });
-    });
-  };
-
-  bindRuleInput('#custom-phrase-input', '#btn-add-phrase', 'data-del-phrase', 'customPhrases', 'custom_phrases');
-  bindRuleInput('#custom-ai-phrase-input', '#btn-add-ai-phrase', 'data-del-ai-phrase', 'customAiPhrases', 'custom_ai_phrases');
-}
-
-function bindEngineeringEvents(scope, data) {
-  if (!scope) return;
-  scope.querySelectorAll('[data-eng-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.engTab = el.getAttribute('data-eng-tab') || 'convs';
-      rerenderEngineering(data);
-    });
-  });
-  scope.querySelectorAll('[data-trend-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.trendTab = el.getAttribute('data-trend-tab') || 'weekly';
-      rerenderEngineering(data);
-    });
-  });
-  scope.querySelectorAll('[data-epic-sort]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.epicSort = el.getAttribute('data-epic-sort') || 'fresh';
-      rerenderEngineering(data);
-    });
-  });
-  bindConvClicks(scope, data);
-}
-
-function selectDayPartial(data, dayKey) {
-  if (!dayKey) return;
-  state.selectedDate = dayKey;
-  document.querySelectorAll('.sq[data-day]').forEach((sq) => {
-    sq.classList.toggle('selected', sq.getAttribute('data-day') === dayKey);
-  });
-  const dayStrip = document.querySelector('.day-strip');
-  if (dayStrip) {
-    dayStrip.innerHTML = buildDayStripInnerHtml(data, dayKey);
-    dayStrip.querySelectorAll('.day-jump-btns [data-day]').forEach((btn) => {
-      btn.addEventListener('click', () => selectDayPartial(data, btn.getAttribute('data-day')));
-    });
-    bindConvClicks(dayStrip, data);
-    upgradeNativeTooltips(dayStrip);
-  }
-  hideSmartTooltip(true);
-}
-
 function selectHourPartial(data, hr) {
   const chrono = data.chronotype || {};
-  const metric = state.hourlyMetric || 'calls';
   const hourlyCalls = Array.isArray(chrono.hourlyCalls) ? chrono.hourlyCalls : new Array(24).fill(0);
   const hourlyFresh = Array.isArray(chrono.hourlyFresh) ? chrono.hourlyFresh : new Array(24).fill(0);
-  const hourly = metric === 'fresh' ? hourlyFresh : hourlyCalls;
-  const peakHr = hourly.indexOf(Math.max(...hourly));
+  const peakHr = hourlyCalls.indexOf(Math.max(...hourlyCalls));
 
   state.selectedHour = state.selectedHour === hr ? null : hr;
   const focusHr = state.selectedHour !== null && state.selectedHour !== undefined ? state.selectedHour : peakHr;
@@ -951,6 +847,40 @@ function selectHourPartial(data, hr) {
   hideSmartTooltip(true);
 }
 
+function rerenderMedals(data) {
+  const wrap = document.getElementById('sec-medals-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = renderAchievementsSection(data, { state });
+  bindMedalEvents(wrap, data);
+  initCollapsibleModules(wrap);
+  upgradeNativeTooltips(wrap);
+  hideSmartTooltip(true);
+}
+
+function bindMedalEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelector('#btn-medals-expand')?.addEventListener('click', () => {
+    state.medalsExpanded = !state.medalsExpanded;
+    rerenderMedals(data);
+  });
+  scope.querySelectorAll('[data-badge-id]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.selectedBadgeId = el.getAttribute('data-badge-id');
+      renderModals();
+    });
+  });
+}
+
+function stepBadgeModal(data, delta) {
+  if (!state.selectedBadgeId || !data?.achievements?.length) return;
+  const list = getFilteredSortedMedals(data.achievements, state.pinnedBadges);
+  const pool = list.some((x) => x.id === state.selectedBadgeId) ? list : data.achievements;
+  const idx = pool.findIndex((x) => x.id === state.selectedBadgeId);
+  if (idx < 0 || !pool.length) return;
+  state.selectedBadgeId = pool[(idx + delta + pool.length) % pool.length].id;
+  renderModals();
+}
+
 function bindEvents(data) {
   document.querySelectorAll('[data-day]').forEach((el) => {
     el.addEventListener('click', () => selectDayPartial(data, el.getAttribute('data-day')));
@@ -961,45 +891,10 @@ function bindEvents(data) {
       render();
     });
   });
-  document.querySelectorAll('[data-hm-metric]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.heatmapMetric = el.getAttribute('data-hm-metric') || 'fresh';
-      render();
-    });
-  });
-  document.querySelectorAll('[data-badge-sort]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.badgeSort = el.getAttribute('data-badge-sort') || 'default';
-      render();
-    });
-  });
-  document.querySelectorAll('[data-hourly-metric]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.hourlyMetric = el.getAttribute('data-hourly-metric') || 'calls';
-      render();
-    });
-  });
   document.querySelectorAll('[data-hour]').forEach((el) => {
     el.addEventListener('click', () => selectHourPartial(data, Number(el.getAttribute('data-hour'))));
   });
-  document.querySelectorAll('[data-model-sort]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.modelSort = el.getAttribute('data-model-sort') || 'fresh';
-      render();
-    });
-  });
-  document.querySelectorAll('[data-badge-cat]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.badgeCat = el.getAttribute('data-badge-cat') || 'all';
-      render();
-    });
-  });
-  document.querySelectorAll('[data-badge-id]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.selectedBadgeId = el.getAttribute('data-badge-id');
-      renderModals();
-    });
-  });
+  bindMedalEvents(document.getElementById('sec-medals-wrap'), data);
   document.getElementById('btn-refresh')?.addEventListener('click', () => refresh());
   document.getElementById('btn-update')?.addEventListener('click', () => {
     state.updateModalOpen = true;
@@ -1026,13 +921,13 @@ function bindEvents(data) {
   granSlider?.addEventListener('input', (e) => {
     const val = Number(e.target.value);
     state.granularity = val;
-    applyLiveGranularityDom(data, state.heatmapMetric || 'fresh', val);
+    applyLiveGranularityDom(data, 'fresh', val);
   });
   granSlider?.addEventListener('change', (e) => persistGranularity(Number(e.target.value)));
   document.getElementById('btn-gran-reset')?.addEventListener('click', () => {
     const s = document.getElementById('heatmap-granularity');
     if (s) s.value = '50';
-    applyLiveGranularityDom(data, state.heatmapMetric || 'fresh', 50);
+    applyLiveGranularityDom(data, 'fresh', 50);
     persistGranularity(50);
   });
 
@@ -1043,29 +938,8 @@ function bindEvents(data) {
     });
   });
 
-  document.querySelectorAll('[data-finops-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.finopsTab = el.getAttribute('data-finops-tab') || 'finops';
-      rerenderInsights(data);
-    });
-  });
   bindConvClicks(document.getElementById('sec-insights-wrap'), data);
-
-  document.querySelectorAll('[data-arsenal-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.arsenalTab = el.getAttribute('data-arsenal-tab') || 'actions';
-      rerenderArsenal(data);
-    });
-  });
-  document.querySelectorAll('[data-proj-tab]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.projTab = el.getAttribute('data-proj-tab') || 'files';
-      rerenderArsenal(data);
-    });
-  });
-
-  bindEngineeringEvents(document.getElementById('sec-engineering'), data);
-  bindAutonomyEvents(document.getElementById('sec-autonomy-wrap'), data);
+  bindConvClicks(document.getElementById('sec-engineering'), data);
   bindLiveEvents(document.getElementById('sec-live'), data);
   bindConvClicks(document.querySelector('.day-strip'), data);
 
@@ -1074,6 +948,12 @@ function bindEvents(data) {
       const wd = Number(btn.getAttribute('data-win-days') || 0);
       if (wd !== Number(state.windowDays || 0)) refresh(wd);
     });
+  });
+
+  document.getElementById('btn-expand-all')?.addEventListener('click', () => {
+    persistCollapsedSections([]);
+    initCollapsibleModules(document.getElementById('app'));
+    showToast('已展开全部模块');
   });
 
   document.querySelectorAll('[data-nav-sec]').forEach((btn) => {
@@ -1158,6 +1038,47 @@ function bindModalEvents(data) {
       state.selectedBadgeId = null;
       renderModals();
     }
+  });
+  document.querySelectorAll('[data-badge-step]').forEach((el) => {
+    el.addEventListener('click', () => stepBadgeModal(data, Number(el.getAttribute('data-badge-step') || 0)));
+  });
+  document.querySelectorAll('[data-pin-badge]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const bid = el.getAttribute('data-pin-badge');
+      if (!bid) return;
+      const cur = Array.isArray(state.pinnedBadges) ? [...state.pinnedBadges] : [];
+      const idx = cur.indexOf(bid);
+      if (idx >= 0) {
+        cur.splice(idx, 1);
+        showToast('已从荣耀陈列台取消置顶');
+      } else {
+        if (cur.length >= 3) cur.shift();
+        cur.push(bid);
+        const title = data.achievements?.find((x) => x.id === bid)?.title || '该勋章';
+        showToast(`已置顶「${title}」到荣耀陈列台`);
+      }
+      persistPinnedBadges(cur);
+      rerenderMedals(data);
+      renderModals();
+    });
+  });
+  document.querySelectorAll('[data-badge-conv]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const cid = el.getAttribute('data-badge-conv');
+      if (!cid) return;
+      state.selectedBadgeId = null;
+      openConvDetail(data, cid);
+    });
+  });
+  document.querySelectorAll('[data-badge-date]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const dk = el.getAttribute('data-badge-date');
+      if (!dk) return;
+      state.selectedBadgeId = null;
+      renderModals();
+      selectDayPartial(data, dk);
+      document.getElementById('sec-heatmap')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   });
 
   document.querySelectorAll('[data-poster-layout]').forEach((el) => {
@@ -1326,8 +1247,8 @@ function bindModalEvents(data) {
       renderModals();
     }
   });
-  document.getElementById('btn-upd-repo')?.addEventListener('click', async () => {
-    const url = state.updateInfo?.release_url || state.updateInfo?.repo_url || DEFAULT_REPO_URL;
+  const openExternalUrl = async (url, copyToast = '已复制链接') => {
+    if (!url) return;
     try {
       if (typeof app.openLink === 'function' && app.getHostCapabilities?.()?.openLinks) {
         await app.openLink({ url });
@@ -1336,10 +1257,21 @@ function bindModalEvents(data) {
     } catch {}
     try {
       await navigator.clipboard.writeText(url);
-      showToast('已复制 GitHub 仓库链接');
+      showToast(copyToast);
     } catch {
       showToast(url);
     }
+  };
+  document.getElementById('btn-upd-repo')?.addEventListener('click', () => {
+    const url = state.updateInfo?.release_url || state.updateInfo?.repo_url || DEFAULT_REPO_URL;
+    openExternalUrl(url, '已复制 GitHub 仓库链接');
+  });
+  document.querySelectorAll('[data-upd-link]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      const url = el.getAttribute('data-upd-link');
+      openExternalUrl(url, '已复制更新日志链接');
+    });
   });
 
   const bindCmdkResultClicks = () => {
@@ -1448,7 +1380,15 @@ let tickerTimer = null;
 function startKpiTicker() {
   if (tickerTimer) return;
   tickerTimer = setInterval(() => {
-    if (!state.data || state.posterUrl || state.selectedBadgeId || state.storiesOpen || document.hidden) return;
+    if (
+      !state.data ||
+      state.posterUrl ||
+      state.selectedBadgeId ||
+      state.storiesOpen ||
+      document.hidden ||
+      document.getElementById('kpi-bar')?.classList.contains('is-collapsed')
+    )
+      return;
     state.kpiStep += 1;
     const defs = buildKpiDefs(state.data);
     document.querySelectorAll('.kpi-cell[data-kpi-idx]').forEach((cell) => {
@@ -1649,6 +1589,9 @@ async function boot() {
     } else if (state.storiesOpen && e.key === 'ArrowLeft') {
       state.storySlide = Math.max(0, state.storySlide - 1);
       renderModals();
+    } else if (state.selectedBadgeId && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      stepBadgeModal(state.data, e.key === 'ArrowRight' ? 1 : -1);
     }
   });
 
@@ -1672,7 +1615,7 @@ async function boot() {
       if (_scrollRaf || !state.data) return;
       _scrollRaf = requestAnimationFrame(() => {
         _scrollRaf = 0;
-        const ids = ['kpi-bar', 'sec-live', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-medals', 'sec-rhythm'];
+        const ids = ['kpi-bar', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-live', 'sec-medals', 'sec-rhythm'];
         let activeId = ids[0];
         for (const id of ids) {
           const el = document.getElementById(id);

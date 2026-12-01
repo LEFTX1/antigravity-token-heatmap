@@ -1,5 +1,70 @@
 const PREF_LS_KEY = 'agy_token_heatmap_granularity_v1';
 const PREF_THEME_LS_KEY = 'agy_token_heatmap_theme_v1';
+const PREF_PINNED_BADGES_KEY = 'agy_token_heatmap_pinned_badges_v1';
+const PREF_COLLAPSED_KEY = 'agy_token_heatmap_collapsed_v1';
+
+export function readLocalCollapsedSections() {
+  try {
+    const raw = window.localStorage?.getItem(PREF_COLLAPSED_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.filter((x) => typeof x === 'string' && x).slice(0, 32);
+    }
+  } catch {}
+  return [];
+}
+
+export function writeLocalCollapsedSections(ids) {
+  try {
+    const clean = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x).slice(0, 32) : [];
+    window.localStorage?.setItem(PREF_COLLAPSED_KEY, JSON.stringify(clean));
+  } catch {}
+}
+
+export function readPinnedBadges() {
+  try {
+    const raw = window.localStorage?.getItem(PREF_PINNED_BADGES_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) return arr.filter((x) => typeof x === 'string' && x).slice(0, 3);
+    }
+  } catch {}
+  return [];
+}
+
+export function writePinnedBadges(ids) {
+  try {
+    const clean = Array.isArray(ids) ? ids.filter((x) => typeof x === 'string' && x).slice(0, 3) : [];
+    window.localStorage?.setItem(PREF_PINNED_BADGES_KEY, JSON.stringify(clean));
+  } catch {}
+}
+
+export function getShowcaseMedals(badges, pinnedIds = [], count = 3) {
+  const list = Array.isArray(badges) ? badges : [];
+  if (!list.length) return [];
+  const byId = new Map(list.map((b) => [b.id, b]));
+  const picked = [];
+  const used = new Set();
+  for (const id of pinnedIds || []) {
+    const m = byId.get(id);
+    if (m && !used.has(m.id)) {
+      picked.push(m);
+      used.add(m.id);
+      if (picked.length >= count) return picked;
+    }
+  }
+  const sorted = [...list].sort(
+    (a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0)
+  );
+  for (const m of sorted) {
+    if (!used.has(m.id)) {
+      picked.push(m);
+      used.add(m.id);
+      if (picked.length >= count) break;
+    }
+  }
+  return picked;
+}
 
 export function readLocalGranularity() {
   try {

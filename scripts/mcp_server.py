@@ -188,8 +188,8 @@ def get_session_curve(
 
 @mcp.tool(
     name="save_ui_prefs",
-    title="保存热力图视觉、主题与自定义词偏好",
-    description="持久化前端滑块颗粒度、夜间/日间主题及自定义常用指令通配符，跨会话记忆。",
+    title="保存热力图视觉、主题、模块折叠与自定义词偏好",
+    description="持久化前端滑块颗粒度、夜间/日间主题、模块收起展开状态、置顶勋章及自定义常用指令通配符，跨会话及更新永久记忆。",
     meta=APP_ONLY_META,
 )
 def save_ui_prefs(
@@ -197,6 +197,8 @@ def save_ui_prefs(
     theme_mode: str = None,
     custom_phrases: list[str] = None,
     custom_ai_phrases: list[str] = None,
+    collapsed_sections: list[str] = None,
+    pinned_badges: list[str] = None,
 ) -> types.CallToolResult:
     prefs = heatmap_stats.save_ui_prefs(
         DATA_DIR,
@@ -204,6 +206,8 @@ def save_ui_prefs(
         theme_mode=theme_mode,
         custom_phrases=custom_phrases,
         custom_ai_phrases=custom_ai_phrases,
+        collapsed_sections=collapsed_sections,
+        pinned_badges=pinned_badges,
     )
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=f"已保存偏好：granularity={prefs['granularity']} theme={prefs['themeMode']}")],

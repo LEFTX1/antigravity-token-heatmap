@@ -191,6 +191,7 @@ export function renderCommandPaletteModal(data, query, activeIdx, { fmtNum, esca
     ['sec-arsenal', '武器库'],
     ['sec-engineering', '史诗战局'],
     ['sec-autonomy', '自主续航'],
+    ['sec-live', '实时曲线'],
     ['sec-medals', '成就殿堂'],
     ['sec-rhythm', '作息模型'],
   ];

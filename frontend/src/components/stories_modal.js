@@ -3,8 +3,9 @@ import { renderMedalSvg } from '../visual/medal_art.js';
 import { renderChronoEmblem, renderModelLogo, getModelBrandSpec, uiIcon } from '../visual/icons.js';
 import { renderHexRadarSvg } from '../visual/charts.js';
 import { renderRichLangIcon } from '../visual/illustrations.js';
+import { getShowcaseMedals } from '../utils/format.js';
 
-export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
+export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn, pinnedBadges = []) {
   const s = data.summary || {};
   const peak = data.peakDay || {};
   const chrono = data.chronotype || {};
@@ -16,9 +17,7 @@ export function renderStoriesModal(data, slideIdx = 0, fmtNumFn, escapeHtmlFn) {
   const api = data.apiEstimate || {};
   const totalStars = badges.reduce((sum, b) => sum + Number(b.level || 0), 0);
   const unlockedCnt = badges.filter((b) => b.unlocked).length;
-  const top3Medals = [...badges]
-    .sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0))
-    .slice(0, 3);
+  const top3Medals = getShowcaseMedals(badges, pinnedBadges, 3);
   const top4Models = models.slice(0, 4);
   const totalSlides = 6;
   const idx = Math.max(0, Math.min(totalSlides - 1, Number(slideIdx || 0)));

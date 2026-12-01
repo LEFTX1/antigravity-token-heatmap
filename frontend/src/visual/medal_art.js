@@ -1,446 +1,494 @@
-// 36 Bespoke Tiered Vector Medal SVGs (0 shared emojis, distinct casing + emblem per badge)
+// 63 Bespoke Multi-Tone Enameled Collector Medals across 7 Silhouettes & 10 Jewel Tiers
 
 const MEDAL_PALETTES = [
-  { rim: ['#334155', '#1e293b', '#0f172a'], well: ['#1e293b', '#0b101b'], ink: ['#64748b', '#475569'] }, // 0 未解锁
-  { rim: ['#94a3b8', '#475569', '#1e293b'], well: ['#1e293b', '#090d16'], ink: ['#cbd5e1', '#64748b'] }, // 1 青铁
-  { rim: ['#e2e8f0', '#64748b', '#334155'], well: ['#283548', '#0c1322'], ink: ['#f1f5f9', '#94a3b8'] }, // 2 精钢
-  { rim: ['#f0a875', '#c26d38', '#6b3410'], well: ['#422006', '#1a0d04'], ink: ['#fdba74', '#c26d38'] }, // 3 青铜
-  { rim: ['#ffffff', '#cbd5e1', '#475569'], well: ['#334155', '#0f172a'], ink: ['#f8fafc', '#94a3b8'] }, // 4 白银
-  { rim: ['#fef08a', '#f59e0b', '#92400e'], well: ['#451a03', '#170b02'], ink: ['#fef08a', '#f59e0b'] }, // 5 黄金
-  { rim: ['#cffafe', '#22d3ee', '#0e7490'], well: ['#0f3d3e', '#06191e'], ink: ['#cffafe', '#2dd4bf'] }, // 6 铂金
-  { rim: ['#a7f3d0', '#10b981', '#065f46'], well: ['#064e3b', '#022c22'], ink: ['#a7f3d0', '#34d399'] }, // 7 翡翠
-  { rim: ['#f3e8ff', '#a855f7', '#581c87'], well: ['#3b0764', '#160529'], ink: ['#f3e8ff', '#c084fc'] }, // 8 紫晶
-  { rim: ['#fdf4ff', '#38bdf8', '#c084fc'], well: ['#1e1b4b', '#090d24'], ink: ['#ffffff', '#7dd3fc'] }, // 9 星钻
-  { rim: ['#fef08a', '#f472b6', '#38bdf8', '#4ade80'], well: ['#2e1065', '#0f172a', '#052e16'], ink: ['#fef9c3', '#f9a8d4', '#67e8f9'] }, // 10 传奇
+  // 0 未解锁 (Draft Gunmetal Blueprint)
+  { rim: ['#475569', '#334155', '#1e293b'], well: ['#1e293b', '#0b101b'], ink: ['#64748b', '#475569'], hi: ['#94a3b8', '#475569'], glow: '#475569' },
+  // 1 青铁 (Gunmetal + Deep Cobalt Enamel)
+  { rim: ['#94a3b8', '#475569', '#1e293b'], well: ['#1e3a5f', '#0b1526'], ink: ['#cbd5e1', '#93c5fd'], hi: ['#60a5fa', '#2563eb'], glow: '#60a5fa' },
+  // 2 精钢 (Titanium + Jade-Teal Enamel)
+  { rim: ['#e2e8f0', '#94a3b8', '#334155'], well: ['#134e4a', '#061a1c'], ink: ['#f1f5f9', '#99f6e4'], hi: ['#2dd4bf', '#0d9488'], glow: '#2dd4bf' },
+  // 3 青铜 (Burnished Bronze + Mahogany Enamel)
+  { rim: ['#fdba74', '#c26d38', '#6b2f0e'], well: ['#5c280b', '#1c0a03'], ink: ['#ffedd5', '#fb923c'], hi: ['#fde047', '#ea580c'], glow: '#fb923c' },
+  // 4 白银 (Mirror Silver + Royal Sapphire Enamel)
+  { rim: ['#ffffff', '#cbd5e1', '#64748b'], well: ['#1d4ed8', '#0f172a'], ink: ['#ffffff', '#bae6fd'], hi: ['#38bdf8', '#818cf8'], glow: '#38bdf8' },
+  // 5 黄金 (24K Gold + Crimson-Amber Enamel)
+  { rim: ['#fef9c3', '#f59e0b', '#92400e'], well: ['#5c1d0c', '#1c0703'], ink: ['#fef08a', '#fbbf24'], hi: ['#fb7185', '#f59e0b'], glow: '#f59e0b' },
+  // 6 铂金 (Glacial Platinum + Electric Cyan Enamel)
+  { rim: ['#ecfeff', '#22d3ee', '#0e7490'], well: ['#0c4a6e', '#041422'], ink: ['#ecfeff', '#67e8f9'], hi: ['#a5f3fc', '#38bdf8'], glow: '#22d3ee' },
+  // 7 翡翠 (Imperial Jade + Gold-Inlaid Emerald)
+  { rim: ['#d1fae5', '#10b981', '#065f46'], well: ['#065f46', '#022018'], ink: ['#a7f3d0', '#34d399'], hi: ['#fde047', '#f59e0b'], glow: '#10b981' },
+  // 8 紫晶 (Royal Amethyst + Rose-Gold Orchid)
+  { rim: ['#fae8ff', '#a855f7', '#581c87'], well: ['#4c1d95', '#160529'], ink: ['#f5d0fe', '#c084fc'], hi: ['#f9a8d4', '#f472b6'], glow: '#a855f7' },
+  // 9 星钻 (Star-Diamond Prism + Astral Indigo)
+  { rim: ['#ffffff', '#38bdf8', '#a855f7', '#e0f2fe'], well: ['#1e1b4b', '#05081a'], ink: ['#ffffff', '#7dd3fc'], hi: ['#f472b6', '#fde047'], glow: '#38bdf8' },
+  // 10 传奇 (Mythic Aurora Corona + Cosmic Nebula)
+  { rim: ['#fef08a', '#fb7185', '#c084fc', '#38bdf8', '#4ade80'], well: ['#3b0764', '#0f172a', '#064e3b'], ink: ['#fef9c3', '#f9a8d4', '#67e8f9'], hi: ['#fde047', '#4ade80'], glow: '#f472b6' },
 ];
 
-function buildStops(colors) {
-  const denom = Math.max(1, colors.length - 1);
-  return colors.map((col, idx) => `<stop offset="${Math.round((idx / denom) * 100)}%" stop-color="${col}"/>`).join('');
-}
+const CAT_RIBBONS = {
+  output: ['#34d399', '#059669', '#064e3b'],
+  throughput: ['#38bdf8', '#0284c7', '#0c4a6e'],
+  rhythm: ['#fbbf24', '#ea580c', '#7c2d12'],
+  tools: ['#818cf8', '#4f46e5', '#312e81'],
+  agents: ['#e879f9', '#9333ea', '#4c1d95'],
+  milestones: ['#fb7185', '#e11d48', '#881337'],
+  craft: ['#f472b6', '#22d3ee', '#7c3aed'],
+};
+
+const stops = (cols) => {
+  const n = Math.max(1, cols.length - 1);
+  return cols.map((c, i) => `<stop offset="${Math.round((i / n) * 100)}%" stop-color="${c}"/>`).join('');
+};
 
 export function renderMedalDefsSprite() {
   const tierDefs = MEDAL_PALETTES.map(
-    (p, lv) => `
-      <linearGradient id="medal-rim-${lv}" x1="0%" y1="0%" x2="100%" y2="100%">${buildStops(p.rim)}</linearGradient>
-      <radialGradient id="medal-well-${lv}" cx="50%" cy="40%" r="62%">${buildStops(p.well)}</radialGradient>
-      <linearGradient id="emblem-${lv}" x1="0%" y1="0%" x2="100%" y2="100%">${buildStops(p.ink)}</linearGradient>`
+    (p, lv) =>
+      `<linearGradient id="mr-${lv}" gradientUnits="userSpaceOnUse" x1="18" y1="20" x2="94" y2="100">${stops(p.rim)}</linearGradient>` +
+      `<radialGradient id="mw-${lv}" gradientUnits="userSpaceOnUse" cx="56" cy="52" r="36">${stops(p.well)}</radialGradient>` +
+      `<linearGradient id="me-${lv}" gradientUnits="userSpaceOnUse" x1="36" y1="38" x2="76" y2="80">${stops(p.ink)}</linearGradient>` +
+      `<linearGradient id="mh-${lv}" gradientUnits="userSpaceOnUse" x1="36" y1="80" x2="76" y2="38">${stops(p.hi)}</linearGradient>`
   ).join('');
+  const ribDefs = Object.entries(CAT_RIBBONS)
+    .map(([k, cols]) => `<linearGradient id="rb-${k}" gradientUnits="userSpaceOnUse" x1="37" y1="3" x2="75" y2="21">${stops(cols)}</linearGradient>`)
+    .join('');
 
-  return `<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
-    <defs>
-      <!-- Outer Metallic Casings, Enamel Wells & Emblem Inks Lv.0..10 -->
-      ${tierDefs}
-
-      <!-- Category Ribbons -->
-      <linearGradient id="ribbon-output" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#065f46"/>
-      </linearGradient>
-      <linearGradient id="ribbon-throughput" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#075985"/>
-      </linearGradient>
-      <linearGradient id="ribbon-rhythm" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#fbbf24"/><stop offset="100%" stop-color="#92400e"/>
-      </linearGradient>
-      <linearGradient id="ribbon-tools" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#818cf8"/><stop offset="100%" stop-color="#3730a3"/>
-      </linearGradient>
-      <linearGradient id="ribbon-agents" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#c084fc"/><stop offset="100%" stop-color="#6b21a8"/>
-      </linearGradient>
-      <linearGradient id="ribbon-milestones" x1="0%" y1="0%" x2="0%" y2="100%">
-        <stop offset="0%" stop-color="#fb7185"/><stop offset="100%" stop-color="#9f1239"/>
-      </linearGradient>
-
-      <linearGradient id="medal-gloss" x1="0%" y1="0%" x2="70%" y2="90%">
-        <stop offset="0%" stop-color="rgba(255,255,255,0.34)"/>
-        <stop offset="50%" stop-color="rgba(255,255,255,0.06)"/>
-        <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
-      </linearGradient>
-    </defs>
-  </svg>`;
+  return `<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>${tierDefs}${ribDefs}<linearGradient id="m-gloss" gradientUnits="userSpaceOnUse" x1="22" y1="22" x2="80" y2="88"><stop offset="0%" stop-color="rgba(255,255,255,0.42)"/><stop offset="46%" stop-color="rgba(255,255,255,0.08)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/></linearGradient><linearGradient id="m-bevel" gradientUnits="userSpaceOnUse" x1="56" y1="20" x2="56" y2="100"><stop offset="0%" stop-color="rgba(255,255,255,0.48)"/><stop offset="50%" stop-color="rgba(255,255,255,0)"/><stop offset="100%" stop-color="rgba(0,0,0,0.45)"/></linearGradient></defs></svg>`;
 }
 
-// 6 Architectural Medal Casings (Outer Shell + Inner Enamel Well + Gloss Overlay)
+// Compact SVG primitive builders (centered in 112x120 medal canvas, center=(56,60))
+const P = (d, s = '', sw = 2, f = 'none', fo = '') =>
+  `<path d="${d}" fill="${f}"${fo ? ` fill-opacity="${fo}"` : ''}${s ? ` stroke="${s}" stroke-width="${sw}"` : ''}/>`;
+const L = (x1, y1, x2, y2, s, sw = 1.9) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${s}" stroke-width="${sw}"/>`;
+const C = (cx, cy, r, f = 'none', s = '', sw = 1.8, fo = '') =>
+  `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${f}"${fo ? ` fill-opacity="${fo}"` : ''}${s ? ` stroke="${s}" stroke-width="${sw}"` : ''}/>`;
+const R = (x, y, w, h, rx, f = 'none', s = '', sw = 1.8, fo = '') =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${f}"${fo ? ` fill-opacity="${fo}"` : ''}${s ? ` stroke="${s}" stroke-width="${sw}"` : ''}/>`;
+const G = (pts, f = 'none', s = '', sw = 1.9, fo = '') =>
+  `<polygon points="${pts}" fill="${f}"${fo ? ` fill-opacity="${fo}"` : ''}${s ? ` stroke="${s}" stroke-width="${sw}"` : ''}/>`;
+
+// Dial guilloche ticks & engraved inner bezel marks
+function renderDialWatermark(shape, rim, lv) {
+  if (lv === 0) return C(56, 60, 22, 'none', '#475569', 0.8, '') + L(42, 60, 70, 60, 'rgba(148,163,184,0.16)', 0.7);
+  let marks = '';
+  if (shape === 'laurel' || shape === 'prism' || shape === 'crest') {
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI) / 6;
+      const r1 = i % 3 === 0 ? 22.5 : 24;
+      marks += L((56 + Math.cos(a) * r1).toFixed(1), (60 + Math.sin(a) * r1).toFixed(1), (56 + Math.cos(a) * 26.8).toFixed(1), (60 + Math.sin(a) * 26.8).toFixed(1), rim, i % 3 === 0 ? 1.2 : 0.75);
+    }
+  } else {
+    marks = C(56, 60, 22.5, 'none', rim, 0.7) + P('M56 39 L74 60 L56 81 L38 60 Z', rim, 0.65);
+  }
+  return `<g opacity="0.24">${marks}${C(56, 60, 15.5, 'none', rim, 0.6)}</g>`;
+}
+
 function renderFrameLayers(shape, category, lv) {
-  const rim = `url(#medal-rim-${lv})`;
-  const well = `url(#medal-well-${lv})`;
-  const rib = lv === 0 ? '#1e293b' : `url(#ribbon-${category})`;
-  const ringStroke = lv === 0 ? '#334155' : rim;
+  const rim = `url(#mr-${lv})`;
+  const well = `url(#mw-${lv})`;
+  const hi = `url(#mh-${lv})`;
+  const rib = lv === 0 ? '#1e293b' : `url(#rb-${category})`;
+  const gemCol = CAT_RIBBONS[category]?.[0] || '#10b981';
 
-  // Suspension ribbon clasp
-  const ribbon = `
-    <g opacity="${lv === 0 ? 0.55 : 1}">
-      <path d="M36 4 H64 L60 22 H40 Z" fill="${rib}" stroke="rgba(255,255,255,0.16)" stroke-width="0.9"/>
-      <path d="M45 4 H55 V22 H45 Z" fill="rgba(255,255,255,0.18)"/>
-      <circle cx="50" cy="21" r="4.2" fill="none" stroke="${ringStroke}" stroke-width="2.4"/>
-    </g>
-  `;
+  // Swallowtail pleated ribbon + embossed metal clasp bar + category jewel rivet
+  const ribbon = `<g opacity="${lv === 0 ? 0.55 : 1}">` +
+    P('M37 3 H75 L70 21 L56 17 L42 21 Z', 'rgba(255,255,255,0.22)', 0.9, rib) +
+    P('M50.5 3 H61.5 V18.5 L56 17 L50.5 18.5 Z', '', 0, 'rgba(255,255,255,0.22)') +
+    P('M37 3 L42 21 L46 19.5 L42 3 Z', '', 0, 'rgba(0,0,0,0.25)') +
+    P('M75 3 L70 21 L66 19.5 L70 3 Z', '', 0, 'rgba(0,0,0,0.25)') +
+    R(40, 18, 32, 5.2, 2.5, rim, 'rgba(255,255,255,0.34)', 0.8) +
+    C(56, 20.6, 2.2, lv === 0 ? '#475569' : gemCol, '#fff', 0.6) +
+    C(56, 25.5, 4.2, 'none', rim, 2.2) +
+    `</g>`;
 
-  // Tier 7+ celestial aura spikes behind casing (Lv.7-8: 4 rays; Lv.9-10: full 8-ray sunburst)
-  const aura =
-    lv >= 9
-      ? `<g stroke="url(#medal-rim-${lv})" stroke-width="1.7" opacity="0.82">
-           <line x1="50" y1="14" x2="50" y2="21"/><line x1="50" y1="92" x2="50" y2="98"/>
-           <line x1="7" y1="56" x2="14" y2="56"/><line x1="86" y1="56" x2="93" y2="56"/>
-           <line x1="17" y1="25" x2="23" y2="31"/><line x1="83" y1="25" x2="77" y2="31"/>
-           <line x1="17" y1="87" x2="23" y2="81"/><line x1="83" y1="87" x2="77" y2="81"/>
-         </g>`
-      : lv >= 7
-        ? `<g stroke="url(#medal-rim-${lv})" stroke-width="1.35" opacity="0.62">
-             <line x1="13" y1="36" x2="19" y2="41"/><line x1="87" y1="36" x2="81" y2="41"/>
-             <line x1="13" y1="76" x2="19" y2="71"/><line x1="87" y1="76" x2="81" y2="71"/>
-           </g>`
-        : '';
+  // Tier-progressive side ornaments & celestial aura
+  let aura = '';
+  if (lv >= 9) {
+    aura = `<g stroke="${rim}" stroke-width="1.8" opacity="0.88" stroke-linecap="round">` +
+      L(56, 12, 56, 19, rim, 1.8) + L(56, 100, 56, 107, rim, 1.8) +
+      L(7, 60, 14, 60, rim, 1.8) + L(98, 60, 105, 60, rim, 1.8) +
+      L(16, 28, 23, 35, rim, 1.6) + L(96, 28, 89, 35, rim, 1.6) +
+      L(16, 92, 23, 85, rim, 1.6) + L(96, 92, 89, 85, rim, 1.6) +
+      `</g>` +
+      `<g class="kin-twinkle">${G('56,6 58,10.5 62.5,11 58.5,13 56,17 53.5,13 49.5,11 54,10.5', hi)}` +
+      `${C(18, 38, 1.8, hi)}${C(94, 38, 1.8, hi)}</g>`;
+  } else if (lv >= 7) {
+    aura = `<g stroke="${rim}" stroke-width="1.5" opacity="0.72" stroke-linecap="round">` +
+      L(13, 36, 20, 42, rim, 1.5) + L(99, 36, 92, 42, rim, 1.5) +
+      L(13, 84, 20, 78, rim, 1.5) + L(99, 84, 92, 78, rim, 1.5) +
+      `</g>` +
+      G('20,27 21.5,30 24.5,30.5 21.5,31.5 20,34.5 18.5,31.5 15.5,30.5 18.5,30', hi) +
+      G('92,27 93.5,30 96.5,30.5 93.5,31.5 92,34.5 90.5,31.5 87.5,30.5 90.5,30', hi);
+  }
 
-  // Gold+ (Lv.5+) decorative side laurel sprigs
-  const wings =
-    lv >= 5
-      ? `<g fill="none" stroke="${rim}" stroke-width="${lv >= 8 ? '1.8' : '1.5'}" stroke-linecap="round" opacity="${lv >= 8 ? '0.92' : '0.80'}">
-           <path d="M14 68 C10 56 12 43 20 34"/>
-           <path d="M13 62 L17 59 M12 54 L16 52 M14 46 L18 45"/>
-           <path d="M86 68 C90 56 88 43 80 34"/>
-           <path d="M87 62 L83 59 M88 54 L84 52 M86 46 L82 45"/>
-         </g>`
-      : '';
+  let wings = '';
+  if (lv >= 5) {
+    const wSw = lv >= 8 ? 2 : 1.6;
+    wings = `<g fill="none" stroke="${rim}" stroke-width="${wSw}" stroke-linecap="round" opacity="${lv >= 8 ? 0.95 : 0.82}">` +
+      P('M15 74 C9 60 11 45 21 35', rim, wSw) +
+      P('M14 68 L19 64 M12 59 L17 57 M14 50 L19 49 M17 42 L22 42', rim, 1.5) +
+      P('M97 74 C103 60 101 45 91 35', rim, wSw) +
+      P('M98 68 L93 64 M100 59 L95 57 M98 50 L93 49 M95 42 L90 42', rim, 1.5) +
+      `</g>`;
+  } else if (lv >= 3) {
+    wings = `<g stroke="${rim}" stroke-width="1.5" opacity="0.55" fill="none">` +
+      P('M16 67 L13 60 L16 53 M96 67 L99 60 L96 53', rim, 1.5) + `</g>`;
+  }
 
   let outerPath = '';
+  let midPath = '';
   let wellPath = '';
   let glossPath = '';
+  let bolts = '';
 
   switch (shape) {
     case 'shield':
-      outerPath = 'M50 22 L81 29 V54 C81 73 66 86 50 93 C34 86 19 73 19 54 V29 Z';
-      wellPath = 'M50 28 L74 34 V54 C74 69 62 79 50 85 C38 79 26 69 26 54 V34 Z';
-      glossPath = 'M50 24 L78 30 V48 C62 42 36 52 22 61 V30 Z';
+      outerPath = 'M56 23 L90 31 V57 C90 78 73 92 56 100 C39 92 22 78 22 57 V31 Z';
+      midPath = 'M56 27 L85.5 34 V57 C85.5 75 70.5 87.5 56 95 C41.5 87.5 26.5 75 26.5 57 V34 Z';
+      wellPath = 'M56 30.5 L82 36.8 V57 C82 72.5 68.5 84 56 91 C43.5 84 30 72.5 30 57 V36.8 Z';
+      glossPath = 'M56 25 L87 32 V51 C70 45 42 56 25 65 V32 Z';
+      bolts = C(29, 34, 1.5, hi) + C(83, 34, 1.5, hi) + C(56, 95, 1.6, hi);
       break;
     case 'hex':
-      outerPath = 'M50 20 L82 38 V74 L50 92 L18 74 V38 Z';
-      wellPath = 'M50 27 L75 41 V71 L50 85 L25 71 V41 Z';
-      glossPath = 'M50 22 L79 39 V52 C60 44 37 54 21 63 V39 Z';
+      outerPath = 'M56 22 L91 41 V79 L56 98 L21 79 V41 Z';
+      midPath = 'M56 26.5 L87 43.5 V76.5 L56 93.5 L25 76.5 V43.5 Z';
+      wellPath = 'M56 30.5 L83 45.5 V74.5 L56 89.5 L29 74.5 V45.5 Z';
+      glossPath = 'M56 24 L88 42 V56 C68 48 42 58 24 67 V42 Z';
+      bolts = C(56, 26, 1.4, hi) + C(87, 43, 1.4, hi) + C(87, 77, 1.4, hi) + C(56, 94, 1.4, hi) + C(25, 77, 1.4, hi) + C(25, 43, 1.4, hi);
       break;
     case 'diamond':
-      outerPath = 'M50 18 L86 56 L50 94 L14 56 Z';
-      wellPath = 'M50 26 L78 56 L50 86 L22 56 Z';
-      glossPath = 'M50 20 L83 55 L50 52 L20 55 Z';
+      outerPath = 'M56 19 L96 60 L56 101 L16 60 Z';
+      midPath = 'M56 24.5 L90.5 60 L56 95.5 L21.5 60 Z';
+      wellPath = 'M56 29.5 L85.5 60 L56 90.5 L26.5 60 Z';
+      glossPath = 'M56 21 L93 59 L56 56 L22 59 Z';
+      bolts = G('56,22 58.2,25 56,28 53.8,25', hi) + G('56,92 58.2,95 56,98 53.8,95', hi);
       break;
     case 'octagon':
-      outerPath = 'M36 21 H64 L84 41 V71 L64 91 H36 L16 71 V41 Z';
-      wellPath = 'M38 27 H62 L78 43 V69 L62 85 H38 L22 69 V43 Z';
-      glossPath = 'M37 23 H63 L81 41 V52 C62 45 35 53 19 60 V41 Z';
+      outerPath = 'M40 22 H72 L94 44 V76 L72 98 H40 L18 76 V44 Z';
+      midPath = 'M41.5 26.5 H70.5 L89.5 45.5 V74.5 L70.5 93.5 H41.5 L22.5 74.5 V45.5 Z';
+      wellPath = 'M43 30.5 H69 L85.5 47 V73 L69 89.5 H43 L26.5 73 V47 Z';
+      glossPath = 'M41 24 H71 L91 44 V56 C70 49 41 58 21 65 V44 Z';
+      bolts = C(41, 25, 1.3, hi) + C(71, 25, 1.3, hi) + C(41, 95, 1.3, hi) + C(71, 95, 1.3, hi);
       break;
     case 'crest':
-      // Royal 12-point starburst seal
-      outerPath =
-        'M50 19 L58 24 L68 22 L72 31 L82 34 L81 44 L88 53 L82 62 L84 72 L74 77 L72 87 L62 87 L54 94 L45 88 L35 90 L30 81 L20 79 L21 69 L14 60 L20 51 L18 41 L27 36 L29 26 L39 26 Z';
-      wellPath = 'M50 28 A28 28 0 1 1 49.9 28 Z';
-      glossPath = 'M50 28 A28 28 0 0 1 77 49 C60 45 36 55 24 66 A28 28 0 0 1 50 28 Z';
+      outerPath = 'M56 20 L65 25.5 L76 23.5 L80 33.5 L91 37 L90 48 L98 57.5 L91 67 L93 78 L82 83 L80 94 L69 94 L60 101 L50 94.5 L39 97 L34 87 L23 85 L24 74 L16 64.5 L23 55 L20 44 L30 39 L32 28 L43 28 Z';
+      midPath = 'M56 27 A33 33 0 1 1 55.9 27 Z';
+      wellPath = 'M56 31.5 A28.5 28.5 0 1 1 55.9 31.5 Z';
+      glossPath = 'M56 31.5 A28.5 28.5 0 0 1 84 54 C66 49 41 59 29 70 A28.5 28.5 0 0 1 56 31.5 Z';
+      bolts = C(56, 26, 1.8, hi) + C(56, 94, 1.8, hi) + C(22, 60, 1.8, hi) + C(90, 60, 1.8, hi);
+      break;
+    case 'prism':
+      // Celestial 8-point astrolabe compass seal for Craft / Easter-Egg medals
+      outerPath = 'M56 18 L66 30 L82 26 L80 42 L95 52 L84 63 L92 78 L76 80 L74 96 L59 88 L47 98 L41 83 L25 85 L29 69 L16 59 L28 49 L22 33 L38 34 L44 20 Z';
+      midPath = 'M56 27.5 L79 37 L88.5 60 L79 83 L56 92.5 L33 83 L23.5 60 L33 37 Z';
+      wellPath = 'M56 31.5 A28.5 28.5 0 1 1 55.9 31.5 Z';
+      glossPath = 'M56 31.5 A28.5 28.5 0 0 1 84 54 C66 49 41 59 29 70 A28.5 28.5 0 0 1 56 31.5 Z';
+      bolts = G('56,21 59,26 56,30 53,26', hi) + G('56,90 59,94 56,99 53,94', hi) + G('18,60 23,57 27,60 23,63', hi) + G('94,60 89,57 85,60 89,63', hi);
       break;
     case 'laurel':
     default:
-      outerPath = 'M50 21 A35 35 0 1 1 49.9 21 Z';
-      wellPath = 'M50 28 A28 28 0 1 1 49.9 28 Z';
-      glossPath = 'M50 23 A33 33 0 0 1 81 47 C62 42 36 53 19 64 A33 33 0 0 1 50 23 Z';
+      outerPath = 'M56 22 A38 38 0 1 1 55.9 22 Z';
+      midPath = 'M56 26.5 A33.5 33.5 0 1 1 55.9 26.5 Z';
+      wellPath = 'M56 31 A29 29 0 1 1 55.9 31 Z';
+      glossPath = 'M56 24 A36 36 0 0 1 89 51 C69 45 41 56 23 68 A36 36 0 0 1 56 24 Z';
+      bolts = C(56, 25, 1.5, hi) + C(56, 95, 1.5, hi);
       break;
   }
 
-  return `${ribbon}${aura}${wings}
-    <path d="${outerPath}" fill="${rim}" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
-    <path d="${wellPath}" fill="${well}" stroke="rgba(0,0,0,0.55)" stroke-width="1.4"/>
-    <path d="${wellPath}" fill="none" stroke="${rim}" stroke-width="0.9" stroke-opacity="0.45"/>
-    <path d="${glossPath}" fill="url(#medal-gloss)" pointer-events="none"/>
-  `;
+  return `${ribbon}${aura}${wings}` +
+    P(outerPath, 'rgba(255,255,255,0.34)', 1.1, rim) +
+    P(outerPath, 'url(#m-bevel)', 0.9, 'none') +
+    P(midPath, 'rgba(0,0,0,0.45)', 1.1, 'none') +
+    P(wellPath, 'rgba(0,0,0,0.68)', 1.5, well) +
+    P(wellPath, rim, 0.95, 'none') +
+    renderDialWatermark(shape, rim, lv) +
+    (lv >= 2 ? `<g opacity="${lv >= 5 ? 0.9 : 0.6}">${bolts}</g>` : '') +
+    `<path d="${glossPath}" fill="url(#m-gloss)" pointer-events="none"/>`;
 }
 
-// Bottom tier diamond pips (5+5 grouped layout for 10-tier badges)
+// Crisp 5+5 faceted rank pips along bottom of medallion
 function renderRankPips(lv, maxLv = 10) {
   const dots = [];
-  if (maxLv > 5) {
-    const half = Math.ceil(maxLv / 2);
-    const gap = 7.2;
-    const midGap = 5.4;
-    const totalW = (maxLv - 1) * gap + midGap;
-    const startX = 50 - totalW / 2;
-    for (let i = 0; i < maxLv; i++) {
-      const cx = startX + i * gap + (i >= half ? midGap : 0);
-      const filled = i < lv;
-      const fill = filled ? `url(#medal-rim-${lv})` : '#1e293b';
-      const stroke = filled ? 'rgba(255,255,255,0.52)' : '#334155';
-      dots.push(
-        `<polygon points="${cx},98.5 ${cx + 2.3},101.6 ${cx},104.7 ${cx - 2.3},101.6" fill="${fill}" stroke="${stroke}" stroke-width="0.75"/>`
-      );
-    }
-  } else {
-    const gap = 8.5;
-    const startX = 50 - ((maxLv - 1) * gap) / 2;
-    for (let i = 0; i < maxLv; i++) {
-      const cx = startX + i * gap;
-      const filled = i < lv;
-      const fill = filled ? `url(#medal-rim-${lv})` : '#1e293b';
-      const stroke = filled ? 'rgba(255,255,255,0.5)' : '#334155';
-      dots.push(
-        `<polygon points="${cx},98 ${cx + 2.8},101.5 ${cx},105 ${cx - 2.8},101.5" fill="${fill}" stroke="${stroke}" stroke-width="0.8"/>`
-      );
-    }
+  const half = Math.ceil(maxLv / 2);
+  const gap = maxLv > 5 ? 7.8 : 9;
+  const midGap = maxLv > 5 ? 6 : 0;
+  const totalW = (maxLv - 1) * gap + midGap;
+  const startX = 56 - totalW / 2;
+  for (let i = 0; i < maxLv; i++) {
+    const cx = startX + i * gap + (i >= half ? midGap : 0);
+    const filled = i < lv;
+    const fill = filled ? `url(#mr-${lv})` : '#1e293b';
+    const stroke = filled ? 'rgba(255,255,255,0.65)' : '#334155';
+    dots.push(`<polygon points="${cx},106.2 ${cx + 2.6},109.8 ${cx},113.4 ${cx - 2.6},109.8" fill="${fill}" stroke="${stroke}" stroke-width="0.8"/>`);
   }
   return `<g>${dots.join('')}</g>`;
 }
 
-// 36 Unique Centerpiece Vector Emblems (each centered in (34..66, 40..72), center = (50,56))
+// 63 Unique Dual-Tone Relief Centerpiece Artworks (centered at (56, 60), span ~38..74 x 42..78)
 const EMBLEM_ART = {
-  // --- Category 1: Creation & Engineering ---
-  out_total: (c) => `
-    <path d="M36 47 C41 44 46 45 50 48 C54 45 59 44 64 47 V66 C59 64 54 64 50 67 C46 64 41 64 36 66 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <line x1="50" y1="48" x2="50" y2="67" stroke="${c}" stroke-width="1.8"/>
-    <path d="M55 41 L61 36 L63 39 L57 44 Z" fill="${c}"/>`,
-  eng_prompts: (c) => `
-    <path d="M37 45 H63 V61 H47 L40 67 V61 H37 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <circle cx="44.5" cy="53" r="1.9" fill="${c}"/>
-    <circle cx="50" cy="53" r="1.9" fill="${c}"/>
-    <circle cx="55.5" cy="53" r="1.9" fill="${c}"/>`,
-  eng_prompt_chars: (c) => `
-    <path d="M50 40 L59 55 L53 68 H47 L41 55 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <line x1="50" y1="40" x2="50" y2="53" stroke="${c}" stroke-width="1.8"/>
-    <circle cx="50" cy="55" r="2.4" fill="${c}"/>
-    <line x1="44" y1="71" x2="56" y2="71" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  eng_unique_files: (c) => `
-    <path d="M40 42 H54 L61 49 V68 H40 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <polyline points="54,42 54,49 61,49" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>
-    <path d="M45 55 L42.5 58 L45 61 M55 55 L57.5 58 L55 61 M51.5 53.5 L48.5 62.5" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
-  eng_main_convs: (c) => `
-    <path d="M39 42 V69" stroke="${c}" stroke-width="2.3" stroke-linecap="round"/>
-    <path d="M39 44 H61 L56 51.5 L61 59 H39" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <circle cx="47" cy="51.5" r="2.2" fill="${c}"/>`,
-  eng_epic_convs: (c) => `
-    <polygon points="50,40 62,48 58,67 42,67 38,48" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <polyline points="44,54 50,48 56,54" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="50" y1="48" x2="50" y2="62" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  eng_mega_convs: (c) => `
-    <path d="M36 61 L40 49 H60 L64 61 L50 68 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <path d="M44 49 V43 H56 V49" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <line x1="50" y1="40" x2="50" y2="43" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="42" y1="56" x2="58" y2="56" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`,
-  eng_new_files: (c) => `
-    <path d="M40 42 H54 L60 48 V68 H40 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="50" y1="52" x2="50" y2="62" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="45" y1="57" x2="55" y2="57" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>`,
-  eng_conv_files: (c) => `
-    <rect x="37" y="47" width="16" height="19" rx="2" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <path d="M43 47 V42 H61 V60 H53" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>
-    <line x1="41" y1="54" x2="49" y2="54" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>
-    <line x1="41" y1="59" x2="49" y2="59" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`,
+  // === 1. Creative Engineering (output) ===
+  out_total: (c, h) =>
+    P('M40 50 C46 47 51 48 56 52 C61 48 66 47 72 50 V71 C66 68 61 69 56 72 C51 69 46 68 40 71 Z', c, 2, c, '0.24') +
+    L(56, 52, 56, 72, c, 1.8) + L(44, 55, 52, 56, h, 1.4) + L(44, 60, 52, 61, h, 1.4) +
+    P('M58 49 L68 39 L71 42 L61 52 L57 53 Z', h, 1, h, '0.95') + C(71, 41, 1.6, '#fff'),
+  eng_prompts: (c, h) =>
+    P('M39 45 H73 V65 H54 L45 73 V65 H39 Z', c, 2, c, '0.22') +
+    P('M46 51 L51 55 L46 59', h, 2.2) + L(54, 59, 64, 59, h, 2.2) +
+    G('67,40 68.5,43.5 72,44 68.5,45.5 67,49 65.5,45.5 62,44 65.5,43.5', h),
+  eng_prompt_chars: (c, h) =>
+    G('56,40 67,56 60,72 52,72 45,56', c, 2, c, '0.24') +
+    L(56, 40, 56, 56, c, 1.8) + C(56, 57, 2.8, h, '#fff', 0.8) +
+    P('M46 75 H66', h, 2.2) + G('41,47 44,49 42,52', h) + G('71,47 68,49 70,52', h),
+  eng_unique_files: (c, h) =>
+    P('M40 46 H51 L54 49 H72 V72 H40 Z', c, 2, c, '0.22') +
+    P('M49 56 L45.5 60 L49 64 M63 56 L66.5 60 L63 64 M58 54 L54 66', h, 2),
+  eng_main_convs: (c, h) =>
+    L(43, 41, 43, 76, c, 2.5) + C(43, 41, 2.5, h) +
+    P('M43 44 H71 L65 52.5 L71 61 H43 Z', c, 2, c, '0.28') +
+    G('55,47 56.8,51 61,51.5 57.8,54 58.8,58 55,55.8 51.2,58 52.2,54 49,51.5 53.2,51', h),
+  eng_epic_convs: (c, h) =>
+    P('M43 46 V74 H69 V46 L64 46 V50 H59 V46 H53 V50 H48 V46 Z', c, 2, c, '0.24') +
+    P('M52 74 V64 A4 4 0 0 1 60 64 V74', h, 1.8, h, '0.45') +
+    L(56, 39, 56, 46, h, 2) + G('56,39 63,42 56,45', h),
+  eng_mega_convs: (c, h) =>
+    P('M37 64 L42 51 H70 L75 64 L56 72 Z', c, 2, c, '0.28') +
+    P('M47 51 V44 H65 V51', c, 1.9, h, '0.25') + L(56, 39, 56, 44, h, 2.2) +
+    C(47, 58, 2, h) + C(56, 58, 2, h) + C(65, 58, 2, h) + L(48, 75, 64, 75, h, 1.8),
+  eng_new_files: (c, h) =>
+    P('M43 42 H60 L68 50 V74 H43 Z', c, 2, c, '0.24') + P('M60 42 V50 H68', c, 1.8) +
+    L(55.5, 55, 55.5, 67, h, 2.5) + L(49.5, 61, 61.5, 61, h, 2.5) +
+    G('68,39 69.5,42 72.5,42.5 69.5,43.5 68,46.5 66.5,43.5 63.5,42.5 66.5,42', h),
+  eng_conv_files: (c, h) =>
+    R(40, 49, 18, 22, 2.5, c, c, 1.8, '0.2') + P('M46 49 V43 H66 V64 H58', c, 1.9) +
+    L(45, 56, 53, 56, h, 1.8) + L(45, 62, 53, 62, h, 1.8) +
+    P('M58 68 L73 51 L75 53 L60 72 L56 73 Z', h, 1, h, '0.95'),
 
-  // --- Category 2: Compute & Battle ---
-  tp_fresh_total: (c) => `
-    <circle cx="50" cy="56" r="13" fill="none" stroke="${c}" stroke-width="2"/>
-    <circle cx="50" cy="56" r="4" fill="${c}"/>
-    <path d="M50 43 C54 47 54 51 50 52 M63 56 C59 60 55 60 54 56 M50 69 C46 65 46 61 50 60 M37 56 C41 52 45 52 46 56" fill="none" stroke="${c}" stroke-width="1.9" stroke-linecap="round"/>`,
-  tp_calls: (c) => `
-    <circle cx="40" cy="47" r="3" fill="${c}"/><circle cx="60" cy="47" r="3" fill="${c}"/>
-    <circle cx="38" cy="63" r="3" fill="${c}"/><circle cx="62" cy="63" r="3" fill="${c}"/>
-    <circle cx="50" cy="55" r="4" fill="none" stroke="${c}" stroke-width="2.2"/>
-    <path d="M42 49 L47 53 M58 49 L53 53 M41 61 L47 57 M59 61 L53 57" stroke="${c}" stroke-width="1.6"/>`,
-  tp_active_weeks: (c) => `
-    <rect x="37" y="45" width="26" height="22" rx="3" fill="none" stroke="${c}" stroke-width="2"/>
-    <line x1="37" y1="52" x2="63" y2="52" stroke="${c}" stroke-width="1.8"/>
-    <path d="M43 58 H57 M43 62.5 H52" stroke="${c}" stroke-width="2.1" stroke-linecap="round"/>`,
-  tp_active_months: (c) => `
-    <path d="M50 68 V50" stroke="${c}" stroke-width="2.1" stroke-linecap="round"/>
-    <path d="M50 56 C42 56 38 51 39 44 C46 44 50 49 50 56 Z" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>
-    <path d="M50 52 C58 52 62 47 61 41 C54 41 50 46 50 52 Z" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>
-    <line x1="43" y1="68" x2="57" y2="68" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  tp_peak_week: (c) => `
-    <rect x="38" y="57" width="5" height="10" rx="1.3" fill="${c}" opacity="0.65"/>
-    <rect x="47.5" y="50" width="5" height="17" rx="1.3" fill="${c}" opacity="0.85"/>
-    <rect x="57" y="42" width="5" height="25" rx="1.3" fill="${c}"/>
-    <line x1="35" y1="68" x2="65" y2="68" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`,
-  tp_focus_days: (c) => `
-    <circle cx="50" cy="56" r="13" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <circle cx="50" cy="56" r="7.5" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <circle cx="50" cy="56" r="2.8" fill="${c}"/>`,
-  tp_hyper_days: (c) => `
-    <polygon points="50,39 54,49 64,49 56,56 59,67 50,60 41,67 44,56 36,49 46,49" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>
-    <circle cx="50" cy="55" r="3" fill="${c}"/>`,
-  tp_debug_kills: (c) => `
-    <path d="M40 46 L50 41 L60 46 V57 C60 64 55 68 50 70 C45 68 40 64 40 57 Z" fill="none" stroke="${c}" stroke-width="2"/>
-    <polyline points="45,56 49,60 56,51" fill="none" stroke="${c}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>`,
-  tp_big_input: (c) => `
-    <path d="M36 56 C41 47 59 47 64 56 C59 65 41 65 36 56 Z" fill="none" stroke="${c}" stroke-width="2"/>
-    <circle cx="50" cy="56" r="4.5" fill="none" stroke="${c}" stroke-width="2"/>
-    <circle cx="50" cy="56" r="1.8" fill="${c}"/>`,
+  // === 2. Compute Throughput (throughput) ===
+  tp_fresh_total: (c, h) =>
+    C(56, 60, 15, c, c, 1.8, '0.15') + C(56, 60, 5.2, h, '#fff', 0.8) +
+    '<ellipse cx="56" cy="60" rx="16" ry="6.2" transform="rotate(30 56 60)" fill="none" stroke="' + c + '" stroke-width="1.8"/>' +
+    '<ellipse cx="56" cy="60" rx="16" ry="6.2" transform="rotate(-30 56 60)" fill="none" stroke="' + h + '" stroke-width="1.8"/>',
+  tp_calls: (c, h) =>
+    C(56, 60, 5, h, c, 2) + L(56, 42, 56, 55, c, 1.8) + L(43, 69, 52, 63, c, 1.8) + L(69, 69, 60, 63, c, 1.8) +
+    C(56, 42, 3.2, c) + C(43, 69, 3.2, c) + C(69, 69, 3.2, c) +
+    P('M44 47 A16 16 0 0 1 68 47', h, 1.5) + P('M40 42 A22 22 0 0 1 72 42', h, 1.2),
+  tp_active_weeks: (c, h) =>
+    R(40, 46, 32, 26, 4, c, c, 2, '0.2') + L(40, 54, 72, 54, c, 1.8) +
+    L(48, 42, 48, 48, h, 2.2) + L(64, 42, 64, 48, h, 2.2) +
+    P('M46 63 C49 58 53 58 56 63 C59 68 63 68 66 63', h, 2.2),
+  tp_active_months: (c, h) =>
+    L(56, 74, 56, 52, c, 2.3) + L(47, 74, 65, 74, c, 2.2) +
+    P('M56 60 C46 60 41 54 42 46 C50 46 56 52 56 60 Z', c, 1.9, c, '0.32') +
+    P('M56 55 C66 55 71 49 70 42 C62 42 56 48 56 55 Z', h, 1.9, h, '0.45') +
+    C(56, 44, 2.6, h),
+  tp_peak_week: (c, h) =>
+    R(41, 61, 6, 13, 1.5, c, c, 1.2, '0.5') + R(50, 53, 6, 21, 1.5, c, c, 1.2, '0.75') +
+    R(59, 44, 6, 30, 1.5, h, h, 1.2, '0.95') + L(38, 75, 74, 75, c, 2) +
+    P('M42 54 L53 46 L64 39', h, 2) + G('65,38 61,38.5 64.5,42', h),
+  tp_focus_days: (c, h) =>
+    C(56, 60, 15, c, c, 1.9, '0.14') + C(56, 60, 9, 'none', h, 1.9) + C(56, 60, 3.6, h) +
+    L(56, 40, 56, 47, c, 1.9) + L(56, 73, 56, 80, c, 1.9) + L(36, 60, 43, 60, c, 1.9) + L(69, 60, 76, 60, c, 1.9),
+  tp_cache_saved: (c, h) =>
+    G('56,40 70,50 65,71 47,71 42,50', c, 2, c, '0.26') +
+    G('56,46 64,53 61,66 51,66 48,53', h, 1.6, h, '0.32') +
+    G('58,47 50,59 55,59 53,69 63,56 57,56', h, '#fff', 0.7),
+  tp_big_input: (c, h) =>
+    P('M38 60 C44 48 68 48 74 60 C68 72 44 72 38 60 Z', c, 2.1, c, '0.22') +
+    C(56, 60, 7, 'none', h, 2) + C(56, 60, 3, h) + C(58, 58, 1.1, '#fff'),
+  tp_checkpoints: (c, h) =>
+    G('56,41 72,51 56,61 40,51', c, 1.9, c, '0.32') +
+    P('M40 59 L56 69 L72 59', h, 2) + P('M40 66 L56 76 L72 66', c, 2) +
+    G('56,47 61,51 56,55 51,51', h, '#fff', 0.6),
 
-  // --- Category 3: Endurance & Flow ---
-  str_longest: (c) => `
-    <path d="M50 39 C55 46 61 50 61 58 C61 65 56 70 50 70 C44 70 39 65 39 58 C39 52 44 48 45 44 C47 47 49 48 50 39 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <path d="M50 53 C53 56 54 60 52 64 C50 66 47 64 47 60 C47 57 49 55 50 53 Z" fill="${c}"/>`,
-  flow_total: (c) => `
-    <path d="M40 43 H60 L50 56 L60 69 H40 L50 56 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <line x1="38" y1="43" x2="62" y2="43" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="38" y1="69" x2="62" y2="69" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <circle cx="50" cy="64" r="2.2" fill="${c}"/>`,
-  flow_longest: (c) => `
-    <path d="M35 56 C38 48 44 48 47 56 C50 64 56 64 59 56 C61 51 63 51 65 56" fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/>
-    <circle cx="41" cy="50" r="2.2" fill="${c}"/>
-    <circle cx="53" cy="62" r="2.2" fill="${c}"/>`,
-  act_days: (c) => `
-    <rect x="37" y="44" width="26" height="23" rx="3" fill="none" stroke="${c}" stroke-width="2"/>
-    <line x1="37" y1="51" x2="63" y2="51" stroke="${c}" stroke-width="1.8"/>
-    <line x1="44" y1="40" x2="44" y2="46" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="56" y1="40" x2="56" y2="46" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <polygon points="50,54 52,58 56,58.5 53,61.5 54,65 50,63 46,65 47,61.5 44,58.5 48,58" fill="${c}"/>`,
-  hr_midnight: (c) => `
-    <path d="M54 42 C46 43 40 50 41 58 C42 65 48 70 56 69 C50 67 47 61 48 54 C49 48 52 44 54 42 Z" fill="${c}"/>
-    <circle cx="59" cy="46" r="1.7" fill="${c}"/><circle cx="63" cy="54" r="1.4" fill="${c}"/>
-    <path d="M57 50 L58 53 L61 54 L58 55 L57 58 L56 55 L53 54 L56 53 Z" fill="${c}"/>`,
-  hr_morning: (c) => `
-    <path d="M36 62 H64" stroke="${c}" stroke-width="2.1" stroke-linecap="round"/>
-    <path d="M41 62 A9 9 0 0 1 59 62" fill="none" stroke="${c}" stroke-width="2.1"/>
-    <path d="M50 42 V47 M40 48 L43 51 M60 48 L57 51" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  hr_afternoon: (c) => `
-    <circle cx="50" cy="56" r="6.2" fill="none" stroke="${c}" stroke-width="2.1"/>
-    <path d="M50 42 V46 M50 66 V70 M36 56 H40 M60 56 H64 M40 46 L43 49 M57 63 L60 66 M60 46 L57 49 M43 63 L40 66" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  hr_evening: (c) => `
-    <path d="M36 63 H64" stroke="${c}" stroke-width="2" stroke-linecap="round"/>
-    <path d="M40 63 C42 54 46 50 50 50 C54 50 58 54 60 63" fill="none" stroke="${c}" stroke-width="2"/>
-    <path d="M55 43 C53 45 53 48 56 49 C58 50 60 48 61 46 C59 46 57 45 55 43 Z" fill="${c}"/>
-    <circle cx="42" cy="46" r="1.6" fill="${c}"/>`,
-  act_weekend: (c) => `
-    <circle cx="50" cy="56" r="13" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <polygon points="50,43 54,56 50,69 46,56" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <polygon points="50,45 53,55 47,55" fill="${c}"/>
-    <circle cx="50" cy="56" r="2.2" fill="${c}"/>`,
+  // === 3. Rhythm & Flow (rhythm) ===
+  str_longest: (c, h) =>
+    P('M56 39 C63 48 70 53 70 63 C70 72 64 78 56 78 C48 78 42 72 42 63 C42 55 48 50 50 45 C52 49 54 50 56 39 Z', c, 2.1, c, '0.32') +
+    P('M56 54 C60 58 61 64 59 70 C56 73 52 70 52 64 C52 60 54 57 56 54 Z', h, 1, h, '0.95') +
+    C(66, 46, 1.6, h) + C(44, 49, 1.4, h),
+  flow_total: (c, h) =>
+    P('M44 43 H68 L56 59 L68 75 H44 L56 59 Z', c, 2.1, c, '0.24') +
+    L(41, 43, 71, 43, h, 2.4) + L(41, 75, 71, 75, h, 2.4) +
+    P('M49 47 H63 L56 56 Z', h, 0, h, '0.75') + P('M48 72 L56 64 L64 72 Z', h, 0, h, '0.95'),
+  flow_longest: (c, h) =>
+    P('M38 60 C42 49 48 49 52 60 C56 71 62 71 66 60 C68 54 71 54 74 60', c, 2.4) +
+    P('M38 66 C44 58 50 62 56 54 C62 46 68 58 74 52', h, 1.5) +
+    C(45, 52, 2.4, h) + C(59, 68, 2.4, h),
+  act_days: (c, h) =>
+    R(40, 45, 32, 28, 3.5, c, c, 2, '0.22') + L(40, 53, 72, 53, c, 1.8) +
+    L(48, 40, 48, 47, h, 2.3) + L(64, 40, 64, 47, h, 2.3) +
+    G('56,57 58.3,61.8 63.5,62.4 59.6,66 60.8,71 56,68.4 51.2,71 52.4,66 48.5,62.4 53.7,61.8', h),
+  hr_midnight: (c, h) =>
+    P('M61 42 C51 43 43 51 44 61 C45 70 53 76 63 75 C56 72 52 65 53 57 C54 49 57 44 61 42 Z', c, 1.8, c, '0.9') +
+    G('66,47 67.5,51 71.5,51.5 67.5,53 66,57 64.5,53 60.5,51.5 64.5,51', h) +
+    C(71, 61, 1.6, h) + C(62, 64, 1.4, '#fff'),
+  hr_morning: (c, h) =>
+    L(38, 67, 74, 67, c, 2.2) + P('M45 67 A11 11 0 0 1 67 67 Z', h, 1.8, h, '0.82') +
+    L(56, 43, 56, 50, h, 2) + L(43, 49, 47, 53, h, 1.9) + L(69, 49, 65, 53, h, 1.9) +
+    P('M43 44 Q47 41 50 45 Q53 41 57 44', c, 1.6),
+  hr_afternoon: (c, h) =>
+    C(56, 60, 8, h, c, 2, '0.88') + C(56, 60, 12.5, 'none', c, 1.1) +
+    L(56, 42, 56, 47, h, 2.2) + L(56, 73, 56, 78, h, 2.2) + L(38, 60, 43, 60, h, 2.2) + L(69, 60, 74, 60, h, 2.2) +
+    L(43, 47, 47, 51, c, 2) + L(69, 73, 65, 69, c, 2) + L(69, 47, 65, 51, c, 2) + L(43, 73, 47, 69, c, 2),
+  hr_evening: (c, h) =>
+    P('M40 66 L46 54 H66 L72 66 L56 72 Z', c, 2, c, '0.26') + L(56, 42, 56, 54, h, 2) +
+    P('M56 43 L68 51 H56 Z', h, 1, h, '0.88') + C(44, 46, 2.2, h) + L(38, 74, 74, 74, c, 1.7),
+  act_weekend: (c, h) =>
+    R(38, 49, 36, 22, 9, c, c, 2, '0.26') +
+    L(45, 60, 51, 60, h, 2.2) + L(48, 57, 48, 63, h, 2.2) +
+    C(63, 57, 2, h) + C(67, 62, 2, h) + G('57,41 54,47 58,47 55,53', h),
 
-  // --- Category 4: Tools ---
-  tl_total: (c) => `
-    <circle cx="46" cy="53" r="6" fill="none" stroke="${c}" stroke-width="2.1"/>
-    <path d="M46 44 V47 M46 59 V62 M37 53 H40 M52 53 H55 M40 47 L42 49 M50 57 L52 59" stroke="${c}" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="57" cy="61" r="4.5" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <path d="M57 54 V56.5 M57 65.5 V68 M50 61 H52.5 M61.5 61 H64" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`,
-  tl_cmd: (c) => `
-    <rect x="36" y="44" width="28" height="23" rx="3.5" fill="none" stroke="${c}" stroke-width="2"/>
-    <polyline points="42,52 47,56 42,60" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="50" y1="60" x2="58" y2="60" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>`,
-  tl_write: (c) => `
-    <path d="M38 64 L54 44 L59 48 L43 68 L37 69 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="50" y1="48" x2="55" y2="52" stroke="${c}" stroke-width="1.9"/>
-    <path d="M47 68 H63" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>`,
-  tl_read: (c) => `
-    <circle cx="47" cy="53" r="8.5" fill="none" stroke="${c}" stroke-width="2.2"/>
-    <circle cx="47" cy="53" r="3" fill="${c}"/>
-    <line x1="53" y1="59" x2="62" y2="68" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/>`,
-  tl_web: (c) => `
-    <circle cx="50" cy="56" r="13" fill="none" stroke="${c}" stroke-width="2"/>
-    <ellipse cx="50" cy="56" rx="6" ry="13" fill="none" stroke="${c}" stroke-width="1.6"/>
-    <line x1="37" y1="56" x2="63" y2="56" stroke="${c}" stroke-width="1.6"/>
-    <line x1="39" y1="50" x2="61" y2="50" stroke="${c}" stroke-width="1.3"/>`,
-  tl_browser: (c) => `
-    <rect x="36" y="44" width="26" height="19" rx="2.5" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <line x1="36" y1="50" x2="62" y2="50" stroke="${c}" stroke-width="1.6"/>
-    <polygon points="52,54 64,61 58,63 55,69" fill="${c}"/>`,
-  tl_mcp: (c) => `
-    <path d="M44 45 V52 M56 45 V52" stroke="${c}" stroke-width="2.3" stroke-linecap="round"/>
-    <path d="M40 52 H60 V57 C60 62 55 65 50 65 C45 65 40 62 40 57 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="50" y1="65" x2="50" y2="70" stroke="${c}" stroke-width="2.3" stroke-linecap="round"/>`,
-  tl_tasks: (c) => `
-    <circle cx="50" cy="56" r="11.5" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="14 6"/>
-    <polyline points="50,49 50,56 56,59" fill="none" stroke="${c}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
-  tl_conv_peak: (c) => `
-    <polygon points="48,40 39,55 46,55 44,69 57,51 49,51" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>
-    <path d="M58 44 L63 49 M59 58 L64 62 M36 46 L40 49" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`,
+  // === 4. Tool Mastery (tools) ===
+  tl_total: (c, h) =>
+    C(50, 56, 7.5, c, c, 2.2, '0.26') + C(50, 56, 2.8, h) +
+    L(50, 45, 50, 48.5, c, 2.2) + L(50, 63.5, 50, 67, c, 2.2) + L(39, 56, 42.5, 56, c, 2.2) + L(57.5, 56, 61, 56, c, 2.2) +
+    C(64, 66, 5.5, h, h, 2, '0.32') + L(64, 58, 64, 60.5, h, 2) + L(64, 71.5, 64, 74, h, 2) + L(56, 66, 58.5, 66, h, 2) + L(69.5, 66, 72, 66, h, 2),
+  tl_cmd: (c, h) =>
+    R(38, 45, 36, 28, 4, c, c, 2, '0.24') + L(38, 52, 74, 52, c, 1.5) +
+    C(43, 48.5, 1.3, h) + C(47.5, 48.5, 1.3, c) +
+    P('M44 58 L50 62.5 L44 67', h, 2.3) + L(54, 67, 64, 67, h, 2.3),
+  tl_write: (c, h) =>
+    P('M40 70 L61 44 L67 49 L46 75 L39 76 Z', c, 2, c, '0.28') +
+    L(56, 50, 62, 55, h, 2) + L(50, 75, 72, 75, h, 2.3) + G('65,40 69,43 66,46', h),
+  tl_read: (c, h) =>
+    C(52, 56, 10.5, c, c, 2.3, '0.2') + C(52, 56, 4, h) +
+    L(60, 64, 71, 75, h, 3.2) + P('M46 53 L49 56 L46 59 M58 53 L55 56 L58 59', '#fff', 1.3),
+  tl_web: (c, h) =>
+    C(56, 60, 14.5, c, c, 2, '0.18') +
+    '<ellipse cx="56" cy="60" rx="6.8" ry="14.5" fill="none" stroke="' + c + '" stroke-width="1.6"/>' +
+    L(41.5, 60, 70.5, 60, c, 1.6) + L(44, 53, 68, 53, h, 1.4) + C(67, 47, 2.6, h, '#fff', 0.7),
+  tl_browser: (c, h) =>
+    R(38, 45, 32, 23, 3.5, c, c, 2, '0.2') + L(38, 52, 70, 52, c, 1.6) +
+    C(42.5, 48.5, 1.2, h) + C(46.5, 48.5, 1.2, h) +
+    G('57,56 72,64 64,66.5 61,74', h, '#fff', 0.8),
+  tl_mcp: (c, h) =>
+    L(49, 43, 49, 51, h, 2.5) + L(63, 43, 63, 51, h, 2.5) +
+    P('M43 51 H69 V59 C69 65 63 69 56 69 C49 69 43 65 43 59 Z', c, 2, c, '0.32') +
+    L(56, 69, 56, 77, c, 2.6) + C(56, 59, 3, h),
+  tl_tasks: (c, h) =>
+    C(56, 60, 14, c, c, 2, '0.18') +
+    '<circle cx="56" cy="60" r="10" fill="none" stroke="' + h + '" stroke-width="1.8" stroke-dasharray="9 5"/>' +
+    P('M56 53 V60 L62 63', h, 2.2) + C(56, 60, 2, '#fff'),
+  tl_conv_peak: (c, h) =>
+    G('54,40 43,58 52,58 49,76 67,54 57,54', h, c, 1.8, '0.92') +
+    L(66, 44, 72, 49, c, 2) + L(68, 62, 74, 67, c, 2) + L(40, 47, 45, 50, c, 2),
 
-  // --- Category 5: Thinking & Agents ---
-  ai_think_chars: (c) => `
-    <circle cx="50" cy="43" r="2.6" fill="${c}"/>
-    <circle cx="38" cy="52" r="2.3" fill="${c}"/><circle cx="62" cy="52" r="2.3" fill="${c}"/>
-    <circle cx="42" cy="66" r="2.3" fill="${c}"/><circle cx="58" cy="66" r="2.3" fill="${c}"/>
-    <circle cx="50" cy="55" r="3.4" fill="none" stroke="${c}" stroke-width="2"/>
-    <path d="M50 46 V51.5 M40 53 L46.8 54.5 M60 53 L53.2 54.5 M43.5 64 L48 58 M56.5 64 L52 58 M40 50 L48 44 M60 50 L52 44" stroke="${c}" stroke-width="1.65" stroke-linecap="round"/>`,
-  ai_think_calls: (c) => `
-    <path d="M50 42 C43 42 39 47 39 53 C39 57 42 60 44 62 V66 H56 V62 C58 60 61 57 61 53 C61 47 57 42 50 42 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="45" y1="70" x2="55" y2="70" stroke="${c}" stroke-width="2.1" stroke-linecap="round"/>
-    <circle cx="50" cy="52" r="2.4" fill="${c}"/>`,
-  ag_subagents: (c) => `
-    <polygon points="50,41 55,50 45,50" fill="${c}"/>
-    <polygon points="40,56 45,65 35,65" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <polygon points="60,56 65,65 55,65" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <path d="M50 50 V55 M50 55 L41 56 M50 55 L59 56" stroke="${c}" stroke-width="1.7"/>`,
-  ag_swarm_peak: (c) => `
-    <polygon points="50,41 56,45 56,52 50,56 44,52 44,45" fill="${c}"/>
-    <polygon points="40,56 45,59 45,65 40,68 35,65 35,59" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <polygon points="60,56 65,59 65,65 60,68 55,65 55,59" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <polygon points="50,59 55,62 55,68 50,71 45,68 45,62" fill="none" stroke="${c}" stroke-width="1.8"/>`,
-  ag_messages: (c) => `
-    <circle cx="41" cy="56" r="3" fill="${c}"/><circle cx="59" cy="56" r="3" fill="${c}"/>
-    <path d="M44 50 C48 47 52 47 56 50" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/>
-    <path d="M56 62 C52 65 48 65 44 62" fill="none" stroke="${c}" stroke-width="2" stroke-linecap="round"/>
-    <polygon points="55,48 58,51 54,52" fill="${c}"/>
-    <polygon points="45,64 42,61 46,60" fill="${c}"/>`,
-  pl_plans: (c) => `
-    <circle cx="50" cy="43" r="2.5" fill="none" stroke="${c}" stroke-width="2"/>
-    <line x1="49" y1="45" x2="41" y2="68" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <line x1="51" y1="45" x2="59" y2="68" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M42 58 Q50 63 58 58" fill="none" stroke="${c}" stroke-width="1.8"/>`,
-  mm_media: (c) => `
-    <circle cx="50" cy="56" r="12.5" fill="none" stroke="${c}" stroke-width="2"/>
-    <circle cx="50" cy="56" r="4.5" fill="none" stroke="${c}" stroke-width="1.9"/>
-    <line x1="50" y1="44" x2="54" y2="52" stroke="${c}" stroke-width="1.6"/>
-    <line x1="61" y1="53" x2="54" y2="58" stroke="${c}" stroke-width="1.6"/>
-    <line x1="56" y1="67" x2="48" y2="60" stroke="${c}" stroke-width="1.6"/>
-    <line x1="40" y1="60" x2="46" y2="53" stroke="${c}" stroke-width="1.6"/>`,
-  mm_imggen: (c) => `
-    <rect x="37" y="44" width="26" height="22" rx="3" fill="none" stroke="${c}" stroke-width="2"/>
-    <circle cx="44" cy="51" r="2.2" fill="${c}"/>
-    <polyline points="38,63 46,55 52,60 57,54 62,62" fill="none" stroke="${c}" stroke-width="1.9" stroke-linejoin="round"/>`,
-  ag_workflows: (c) => `
-    <rect x="37" y="43" width="9" height="7" rx="1.6" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <rect x="54" y="43" width="9" height="7" rx="1.6" fill="none" stroke="${c}" stroke-width="1.8"/>
-    <rect x="45.5" y="61" width="9" height="7" rx="1.6" fill="${c}"/>
-    <path d="M41.5 50 V55.5 H58.5 V50 M50 55.5 V61" fill="none" stroke="${c}" stroke-width="1.8"/>`,
+  // === 5. Agent Collaboration (agents) ===
+  ai_think_chars: (c, h) =>
+    C(56, 44, 3, h) + C(42, 54, 2.6, c) + C(70, 54, 2.6, c) + C(46, 71, 2.6, c) + C(66, 71, 2.6, c) +
+    C(56, 59, 4.5, h, '#fff', 0.9) +
+    L(56, 47, 56, 54.5, c, 1.8) + L(44.5, 55, 51.5, 58, c, 1.8) + L(67.5, 55, 60.5, 58, c, 1.8) +
+    L(47.5, 69, 53, 63, c, 1.8) + L(64.5, 69, 59, 63, c, 1.8) + L(44, 52, 53, 45, h, 1.4) + L(68, 52, 59, 45, h, 1.4),
+  ai_think_calls: (c, h) =>
+    P('M56 42 C47 42 42 48 42 55 C42 60 46 63 48 66 V70 H64 V66 C66 63 70 60 70 55 C70 48 65 42 56 42 Z', c, 2, c, '0.24') +
+    L(50, 75, 62, 75, h, 2.3) + G('56,48 59,55 56,62 53,55', h, '#fff', 0.7),
+  ag_subagents: (c, h) =>
+    G('56,41 62,51 50,51', h, c, 1.6, '0.95') +
+    G('44,60 50,70 38,70', c, 1.9, c, '0.28') + G('68,60 74,70 62,70', c, 1.9, c, '0.28') +
+    P('M56 51 V56 M44 60 L56 56 L68 60', h, 1.9),
+  ag_swarm_peak: (c, h) =>
+    G('56,42 63,46 63,54 56,58 49,54 49,46', h, '#fff', 0.8, '0.95') +
+    G('44,58 50,61.5 50,68.5 44,72 38,68.5 38,61.5', c, 1.8, c, '0.32') +
+    G('68,58 74,61.5 74,68.5 68,72 62,68.5 62,61.5', c, 1.8, c, '0.32') +
+    G('56,62 62,65.5 62,72.5 56,76 50,72.5 50,65.5', c, 1.8, c, '0.32'),
+  ag_messages: (c, h) =>
+    C(44, 60, 4, h, c, 1.5) + C(68, 60, 4, h, c, 1.5) +
+    P('M47 52 C52 47 60 47 65 52', c, 2.1) + P('M65 68 C60 73 52 73 47 68', h, 2.1) +
+    G('64,49 68,53 62,54', c) + G('48,71 44,67 50,66', h),
+  pl_plans: (c, h) =>
+    C(56, 44, 3, h, c, 1.8) + L(54.5, 47, 45, 74, c, 2.3) + L(57.5, 47, 67, 74, c, 2.3) +
+    P('M44 62 Q56 69 68 62', h, 2) + L(42, 74, 70, 74, c, 1.4),
+  mm_media: (c, h) =>
+    C(56, 60, 14.5, c, c, 2, '0.2') + C(56, 60, 5.2, h, '#fff', 0.9) +
+    L(56, 45.5, 60, 56, h, 1.7) + L(70, 56, 59, 63, c, 1.7) + L(63, 73, 53, 64, h, 1.7) + L(42, 63, 52, 56, c, 1.7),
+  mm_imggen: (c, h) =>
+    R(40, 46, 32, 26, 3.5, c, c, 2, '0.22') + C(48, 54, 2.8, h) +
+    P('M41 69 L51 58 L58 64 L64 57 L71 68 Z', h, 1.5, h, '0.42') +
+    G('67,40 68.5,43 71.5,43.5 68.5,45 67,48 65.5,45 62.5,43.5 65.5,43', h),
+  ag_workflows: (c, h) =>
+    R(39, 44, 11, 8, 2, c, c, 1.8, '0.3') + R(62, 44, 11, 8, 2, c, c, 1.8, '0.3') +
+    R(50.5, 66, 11, 8, 2, h, '#fff', 0.8) +
+    P('M44.5 52 V59 H67.5 V52 M56 59 V66', h, 2),
 
-  // --- Category 6: Milestones ---
-  pk_day_fresh: (c) => `
-    <polyline points="35,66 46,45 53,56 58,49 65,66" fill="none" stroke="${c}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-    <polygon points="46,45 49,51 43,51" fill="${c}"/>
-    <line x1="34" y1="66" x2="66" y2="66" stroke="${c}" stroke-width="1.9" stroke-linecap="round"/>`,
-  pk_day_output: (c) => `
-    <path d="M39 66 C41 53 49 44 61 42 C58 51 53 58 43 62 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="38" y1="67" x2="54" y2="51" stroke="${c}" stroke-width="1.9" stroke-linecap="round"/>`,
-  pk_day_calls: (c) => `
-    <polygon points="52,40 41,57 49,57 47,71 59,53 51,53" fill="${c}"/>`,
-  pk_10m_days: (c) => `
-    <path d="M36 62 C41 49 52 44 63 45 C58 50 56 54 61 56 C55 60 52 64 46 66 Z" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <path d="M40 60 L54 49" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>
-    <circle cx="56" cy="48" r="2" fill="${c}"/>`,
-  pk_30m_days: (c) => `
-    <circle cx="50" cy="56" r="4.5" fill="${c}"/>
-    <circle cx="50" cy="56" r="11" fill="none" stroke="${c}" stroke-width="1.9" stroke-dasharray="6 4"/>
-    <path d="M50 40 V45 M50 67 V72 M34 56 H39 M61 56 H66" stroke="${c}" stroke-width="2" stroke-linecap="round"/>`,
-  pk_50m_days: (c) => `
-    <polygon points="50,39 54,51 66,56 54,61 50,73 46,61 34,56 46,51" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round"/>
-    <circle cx="50" cy="56" r="3.2" fill="${c}"/>`,
-  pk_conv_fresh: (c) => `
-    <path d="M50 40 C55 46 56 54 54 61 H46 C44 54 45 46 50 40 Z" fill="none" stroke="${c}" stroke-width="2.1"/>
-    <path d="M46 56 L40 63 H46 M54 56 L60 63 H54" fill="none" stroke="${c}" stroke-width="1.8" stroke-linejoin="round"/>
-    <circle cx="50" cy="51" r="2.2" fill="${c}"/>
-    <path d="M48 64 L50 70 L52 64 Z" fill="${c}"/>`,
-  cv_marathon: (c) => `
-    <path d="M50 56 C50 53 54 53 54 56 C54 61 46 62 45 56 C44 48 56 46 59 54 C62 63 50 69 41 63 C35 58 37 45 48 43 C57 42 64 49 63 59" fill="none" stroke="${c}" stroke-width="2.1" stroke-linecap="round"/>`,
-  pk_1m_out_days: (c) => `
-    <path d="M37 64 L39 48 L46 55 L50 43 L54 55 L61 48 L63 64 Z" fill="none" stroke="${c}" stroke-width="2.1" stroke-linejoin="round"/>
-    <circle cx="39" cy="46" r="1.8" fill="${c}"/><circle cx="50" cy="41" r="2.1" fill="${c}"/><circle cx="61" cy="46" r="1.8" fill="${c}"/>`,
+  // === 6. Legendary Milestones (milestones) ===
+  pk_day_fresh: (c, h) =>
+    G('38,72 51,47 58,60 64,51 74,72', c, c, 2, '0.28') + G('51,47 55,54 47,54', '#fff', '', 0, '0.85') +
+    G('64,40 65.5,43.5 69,44 65.5,45.5 64,49 62.5,45.5 59,44 62.5,43.5', h),
+  pk_day_output: (c, h) =>
+    P('M42 71 C44 55 54 44 70 42 C66 53 60 62 47 67 Z', h, 1.8, h, '0.36') +
+    L(40, 73, 62, 50, c, 2.2) + P('M45 73 Q56 70 69 74', c, 2),
+  pk_day_calls: (c, h) =>
+    L(41, 73, 69, 43, c, 2.5) + L(71, 73, 43, 43, c, 2.5) +
+    G('57,41 48,57 55,57 53,73 65,55 57,55', h, '#fff', 0.8),
+  pk_10m_days: (c, h) =>
+    P('M40 68 C45 53 56 46 70 46 C64 52 62 56 68 59 C60 63 55 68 48 72 Z', c, 2, c, '0.28') +
+    L(43, 67, 60, 52, h, 2) + C(63, 50, 3.2, h, '#fff', 0.8),
+  pk_heavy_convs: (c, h) =>
+    G('56,41 69,48 67,69 56,76 45,69 43,48', c, 2, c, '0.28') +
+    P('M47 55 H65 L62 61 H50 Z', h, 1, h, '0.92') + L(56, 41, 56, 51, h, 2) + L(49, 68, 63, 68, c, 1.8),
+  pk_50m_days: (c, h) =>
+    G('56,39 60.5,54.5 76,59 60.5,63.5 56,79 51.5,63.5 36,59 51.5,54.5', c, 2, c, '0.3') +
+    C(56, 59, 5, h, '#fff', 0.9) + C(56, 59, 11, 'none', h, 1.2),
+  pk_conv_fresh: (c, h) =>
+    P('M56 39 C62 46 64 56 61 65 H51 C48 56 50 46 56 39 Z', c, 2, c, '0.3') +
+    P('M50 58 L43 66 H51 M62 58 L69 66 H61', c, 1.9, c, '0.4') +
+    C(56, 52, 2.8, h) + G('52,67 56,77 60,67', h),
+  cv_marathon: (c, h) =>
+    P('M56 60 C56 56 61 56 61 60 C61 66 51 67 50 60 C49 50 64 48 67 57 C71 68 56 75 46 68 C38 62 41 47 53 44 C64 42 73 51 71 63', c, 2.2) +
+    C(56, 60, 2.6, h),
+  pk_1m_out_days: (c, h) =>
+    G('40,68 43,49 51,57 56,43 61,57 69,49 72,68', c, 2, c, '0.3') +
+    L(40, 72, 72, 72, h, 2.4) + C(43, 47, 2.1, h) + C(56, 41, 2.6, h, '#fff', 0.7) + C(69, 47, 2.1, h),
+
+  // === 7. Geek Craft & Easter Eggs (craft) ===
+  fun_autonomy: (c, h) =>
+    P('M42 54 H66 V66 A10 10 0 0 1 42 66 Z', c, 2, c, '0.28') +
+    P('M66 57 H70 A4 4 0 0 1 70 65 H66', c, 2) + L(39, 75, 71, 75, h, 2.2) +
+    P('M49 48 C49 44 52 44 52 40 M56 48 C56 44 59 44 59 40', h, 1.8) +
+    C(54, 63, 3.2, h),
+  fun_leverage: (c, h) =>
+    G('50,74 56,64 62,74', c, 1.8, c, '0.45') + L(42, 74, 70, 74, c, 2) +
+    L(40, 67, 72, 55, h, 2.6) + R(39, 57, 8, 7, 2, c, c, 1.6, '0.35') +
+    G('66,41 74,46 74,54 66,59 58,54 58,46', h, '#fff', 0.7, '0.88'),
+  fun_parallel: (c, h) =>
+    C(56, 60, 4.2, h, '#fff', 0.8) +
+    L(56, 41, 56, 54, h, 2) + L(56, 66, 56, 79, h, 2) +
+    L(39, 50, 51, 57, c, 2) + L(73, 70, 61, 63, c, 2) +
+    L(73, 50, 61, 57, c, 2) + L(39, 70, 51, 63, c, 2) +
+    C(56, 41, 2.2, c) + C(56, 79, 2.2, c) + C(39, 50, 2, h) + C(73, 50, 2, h) + C(39, 70, 2, h) + C(73, 70, 2, h),
+  fun_24h_clock: (c, h) =>
+    C(56, 60, 14.5, c, c, 1.9, '0.16') + C(56, 60, 10.5, 'none', h, 1.5) +
+    P('M56 49 V60 L64 64', h, 2.2) + C(56, 60, 2.5, h) +
+    C(56, 42, 1.8, '#fff') + C(74, 60, 1.8, h) + C(56, 78, 1.8, '#fff') + C(38, 60, 1.8, h),
+  fun_polyglot: (c, h) =>
+    R(40, 67, 32, 7, 2, c, c, 1.8, '0.35') + R(44, 58, 24, 7, 2, c, c, 1.8, '0.5') + R(48, 49, 16, 7, 2, h, h, 1.6, '0.75') +
+    G('56,39 60,44 56,48 52,44', h, '#fff', 0.7),
+  fun_finops: (c, h) =>
+    C(56, 60, 14, c, c, 2.1, '0.26') + C(56, 60, 10.5, 'none', h, 1.3) +
+    P('M60 53 C53 51 51 56 56 59 C61 62 59 68 52 66 M56 49 V71', h, 2.1) +
+    G('69,43 71,47 75,47 71,49 71,53 68,49 64,47 68,47', h),
+  fun_bug_slayer: (c, h) =>
+    '<ellipse cx="56" cy="61" rx="7.5" ry="9" fill="' + c + '" fill-opacity="0.28" stroke="' + c + '" stroke-width="2"/>' +
+    C(56, 50, 3.8, c) +
+    L(45, 56, 49, 58, c, 1.8) + L(44, 62, 48.5, 62, c, 1.8) + L(45, 68, 49, 66, c, 1.8) +
+    L(67, 56, 63, 58, c, 1.8) + L(68, 62, 63.5, 62, c, 1.8) + L(67, 68, 63, 66, c, 1.8) +
+    P('M49 61 L54 66 L64 54', h, 2.6),
+  fun_million_ctx: (c, h) =>
+    G('56,40 73,50 39,50', h, c, 1.8, '0.45') + L(40, 74, 72, 74, c, 2.2) +
+    L(44, 51, 44, 73, c, 2.4) + L(52, 51, 52, 73, c, 2.4) + L(60, 51, 60, 73, c, 2.4) + L(68, 51, 68, 73, c, 2.4) +
+    C(56, 45.5, 2.2, '#fff'),
+  fun_arsenal: (c, h) =>
+    L(56, 40, 56, 76, h, 2.4) + P('M48 47 V54 C48 58 64 58 64 54 V47', c, 2.1) +
+    G('56,39 59,45 53,45', h) + L(43, 69, 69, 47, c, 1.8) + L(69, 69, 43, 47, c, 1.8) +
+    C(56, 61, 3.2, h, '#fff', 0.8),
 };
 
-export function renderMedalSvg(badge, size = 76) {
+export function renderMedalSvg(badge, size = 78) {
   const lv = Math.max(0, Math.min(10, Number(badge?.level || 0)));
   const frame = renderFrameLayers(badge?.shape || 'laurel', badge?.category || 'output', lv);
-  const ink = `url(#emblem-${lv})`;
+  const ink = `url(#me-${lv})`;
+  const hi = `url(#mh-${lv})`;
   const artFn = EMBLEM_ART[badge?.id] || EMBLEM_ART.out_total;
-  const art = `<g opacity="${lv === 0 ? 0.42 : 1}">${artFn(ink)}</g>`;
+  const art = `<g stroke-linecap="round" stroke-linejoin="round" opacity="${lv === 0 ? 0.48 : 1}">${artFn(ink, hi)}</g>`;
   const pips = renderRankPips(lv, Number(badge?.maxLevel || 10));
 
-  return `<svg width="${size}" height="${Math.round(size * 1.08)}" viewBox="0 0 100 108" class="medal-svg lv-tier-${lv}" role="img" aria-label="${badge?.title || '勋章'}">
-    ${frame}
-    ${art}
-    ${pips}
-  </svg>`;
+  return `<svg width="${size}" height="${Math.round(size * 1.07)}" viewBox="0 0 112 120" class="medal-svg lv-tier-${lv}" role="img" aria-label="${badge?.title || '勋章'}">${frame}${art}${pips}</svg>`;
 }

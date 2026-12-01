@@ -626,6 +626,11 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _wit
     total_error_events = total_checkpoints = longest_flow_sec = total_flow_sec = 0
     max_single_out = max_single_in = max_conv_calls = max_conv_tools = max_conv_files = 0
     weekend_calls = total_media_events = main_conv_count = sub_conv_count = 0
+    champions: dict[str, tuple[float, str, str]] = {}
+
+    def _bump_champ(key: str, val: float, cid_v: str, title_v: str) -> None:
+        if val > champions.get(key, (-1.0, "", ""))[0]:
+            champions[key] = (val, cid_v, title_v)
 
     for cid, fp, st in uniq_stat:
         cached = disk_cache.get(fp)
@@ -668,15 +673,35 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _wit
         total_user_chars += int(parsed.get("user_chars") or 0)
         total_error_events += int(parsed.get("error_events") or 0)
         total_checkpoints += int(parsed.get("checkpoints") or 0)
-        longest_flow_sec = max(longest_flow_sec, int(parsed.get("longest_flow_sec") or 0))
+        c_flow_s = int(parsed.get("longest_flow_sec") or 0)
+        c_calls_n = int(parsed.get("conv_calls") or 0)
+        c_tools_n = sum(int(v) for v in (parsed.get("tools") or {}).values())
+        c_files_n = len(parsed.get("unique_files") or [])
+        c_sin_n = int(parsed.get("max_single_in") or 0)
+        c_ctx_n = int(parsed.get("max_ctx") or 0)
+        c_auto_max = max((float(x) for x in (parsed.get("run_durations") or ())), default=0.0)
+        c_par_max = int(parsed.get("max_parallel_tools") or 0)
+        longest_flow_sec = max(longest_flow_sec, c_flow_s)
         total_flow_sec += int(parsed.get("total_flow_sec") or 0)
         max_single_out = max(max_single_out, int(parsed.get("max_single_out") or 0))
-        max_single_in = max(max_single_in, int(parsed.get("max_single_in") or 0))
-        max_conv_calls = max(max_conv_calls, int(parsed.get("conv_calls") or 0))
-        max_conv_tools = max(max_conv_tools, sum(int(v) for v in (parsed.get("tools") or {}).values()))
-        max_conv_files = max(max_conv_files, len(parsed.get("unique_files") or []))
+        max_single_in = max(max_single_in, c_sin_n)
+        max_conv_calls = max(max_conv_calls, c_calls_n)
+        max_conv_tools = max(max_conv_tools, c_tools_n)
+        max_conv_files = max(max_conv_files, c_files_n)
         weekend_calls += int(parsed.get("weekend_calls") or 0)
         total_media_events += int(parsed.get("media_events") or 0)
+
+        p_cid_ref = (find_root_parent(cid, parent_map, child_cids) or cid) if is_child else cid
+        p_title_ref = titles.get(p_cid_ref) or conv_title
+        _bump_champ("flow_longest", c_flow_s, p_cid_ref, p_title_ref)
+        _bump_champ("cv_marathon", c_calls_n, p_cid_ref, p_title_ref)
+        _bump_champ("tl_conv_peak", c_tools_n, p_cid_ref, p_title_ref)
+        _bump_champ("eng_conv_files", c_files_n, p_cid_ref, p_title_ref)
+        _bump_champ("tp_big_input", c_sin_n, p_cid_ref, p_title_ref)
+        _bump_champ("fun_million_ctx", c_ctx_n, p_cid_ref, p_title_ref)
+        if not is_child:
+            _bump_champ("fun_autonomy", c_auto_max, cid, conv_title)
+            _bump_champ("fun_parallel", c_par_max, cid, conv_title)
 
         for ek, ev in (parsed.get("error_cats") or {}).items():
             error_cats_agg[ek] = error_cats_agg.get(ek, 0) + int(ev)
@@ -995,6 +1020,7 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _wit
     for p_cid, child_cnt in sorted(parent_children_agg.items(), key=lambda kv: -kv[1])[:5]:
         p_match = next((r for r in conv_rows if r["id"] == p_cid), None)
         top_parents.append({
+            "id": p_cid,
             "title": p_match["title"] if p_match else (titles.get(p_cid) or f"任务 {p_cid[:6]}"),
             "children": child_cnt,
             "fresh": p_match["fresh"] if p_match else 0,
@@ -1238,6 +1264,38 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _wit
         "editHitRate": edit_hit_rate, "toolCleanRate": tool_clean_rate,
         "longestFlowHours": round(longest_flow_sec / 3600, 1), "totalFlowHours": round(total_flow_sec / 3600, 1),
     }
+    max_conv_fresh_r = max(conv_rows, key=lambda r: r["fresh"], default=None)
+    max_day_out_r = max(days_out.values(), key=lambda r: r["output"], default=None)
+    max_day_calls_r = max(days_out.values(), key=lambda r: r["calls"], default=None)
+    max_week_kv = max(weekly_models_agg.items(), key=lambda kv: sum(kv[1].values()), default=None)
+    top_swarm_p = top_parents[0] if top_parents else None
+    proofs: dict[str, dict[str, Any]] = {}
+    for pk, (pval, pcid, ptitle) in champions.items():
+        if pval > 0 and pcid:
+            proofs[pk] = {"convId": pcid, "convTitle": ptitle[:48]}
+    if max_conv_fresh_r and max_conv_fresh_r.get("fresh", 0) > 0:
+        proofs["pk_conv_fresh"] = {"convId": max_conv_fresh_r["id"], "convTitle": str(max_conv_fresh_r["title"])[:48]}
+    if top_swarm_p and top_swarm_p.get("children", 0) > 0:
+        proofs["ag_swarm_peak"] = {"convId": top_swarm_p.get("id", ""), "convTitle": str(top_swarm_p["title"])[:48]}
+    if peak_day and peak_day.get("date"):
+        proofs["pk_day_fresh"] = {"date": peak_day["date"], "text": f"{peak_day['date']} 创下 {round(peak_day['fresh']/1e6, 1)}M 纪录"}
+    if max_day_out_r and max_day_out_r.get("output", 0) > 0:
+        proofs["pk_day_output"] = {"date": max_day_out_r["date"], "text": f"{max_day_out_r['date']} 产出 {round(max_day_out_r['output']/1e6, 2)}M"}
+    if max_day_calls_r and max_day_calls_r.get("calls", 0) > 0:
+        proofs["pk_day_calls"] = {"date": max_day_calls_r["date"], "text": f"{max_day_calls_r['date']} 单日 {max_day_calls_r['calls']:,} 轮"}
+    if max_week_kv:
+        proofs["tp_peak_week"] = {"text": f"{max_week_kv[0]} 净消耗 {round(sum(max_week_kv[1].values())/1e6, 1)}M"}
+    lit_hours = [h for h, cnt in enumerate(hourly_calls) if cnt > 0]
+    dark_hours = [f"{h:02d}" for h, cnt in enumerate(hourly_calls) if cnt == 0]
+    proofs["fun_24h_clock"] = {
+        "lit": lit_hours,
+        "text": "24 时辰全点亮！" if not dark_hours else f"待点亮时段：{', '.join(dark_hours[:6])}{'…' if len(dark_hours) > 6 else ''} 点",
+    }
+    lang_names = [x["name"] for x in lang_sorted[:6]]
+    if lang_names:
+        proofs["fun_polyglot"] = {"text": f"主力栈：{' · '.join(lang_names)}"}
+    proofs["fun_arsenal"] = {"text": f"模型 {len(models_agg)} · MCP {len(mcp_servers_agg)} · CLI {len(cmd_bins_agg)}"}
+
     extra_stats = {
         "userPrompts": total_user_prompts, "userCharsK": round(total_user_chars / 1000, 1),
         "uniqueFiles": len(unique_files_agg),
@@ -1249,23 +1307,32 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _wit
         "activeMonths": len({dk[:7] for dk in days_out}),
         "maxWeekFreshM": round(max((sum(wm.values()) for wm in weekly_models_agg.values()), default=0) / 1_000_000, 1),
         "daysOver500Calls": sum(1 for r in days_out.values() if r["calls"] >= 500),
-        "daysOver1000Calls": sum(1 for r in days_out.values() if r["calls"] >= 1000),
+        "checkpoints": total_checkpoints,
+        "heavyConvs": context_health_out["heavyConvsCount"],
         "maxSingleInK": round(max_single_in / 1000, 1),
         "errorRecoveries": total_error_events,
         "totalFlowHours": round(total_flow_sec / 3600, 1), "longestFlowHours": round(longest_flow_sec / 3600, 1),
         "maxSwarmChildren": swarm_stats["maxChildren"],
-        "maxConvFreshM": round(max((r["fresh"] for r in conv_rows), default=0) / 1_000_000, 1),
+        "maxConvFreshM": round((max_conv_fresh_r["fresh"] if max_conv_fresh_r else 0) / 1_000_000, 1),
         "maxConvCalls": max_conv_calls,
-        "maxDayOutM": round(max((r["output"] for r in days_out.values()), default=0) / 1_000_000, 2),
-        "maxDayCalls": max((r["calls"] for r in days_out.values()), default=0),
+        "maxDayOutM": round((max_day_out_r["output"] if max_day_out_r else 0) / 1_000_000, 2),
+        "maxDayCalls": max_day_calls_r["calls"] if max_day_calls_r else 0,
         "weekendCalls": weekend_calls,
         "mediaEvents": total_media_events + img_gen_cnt, "imgGenCnt": img_gen_cnt,
         "mcpCalls": mcp_calls, "taskOps": task_ops, "workflowOps": workflow_ops,
         "daysOver10M": sum(1 for r in days_out.values() if r["fresh"] >= 10_000_000),
-        "daysOver30M": sum(1 for r in days_out.values() if r["fresh"] >= 30_000_000),
         "daysOver50M": sum(1 for r in days_out.values() if r["fresh"] >= 50_000_000),
         "daysOver1MOut": sum(1 for r in days_out.values() if r["output"] >= 1_000_000),
         "agentMsgs": agent_msgs, "planOps": plan_ops,
+        "autonomyMaxMin": autonomy_out["maxMin"],
+        "charRatio": leverage_stats["charRatio"],
+        "maxParallelTools": max_parallel_tools_agg,
+        "activeHours": len(lit_hours),
+        "distinctLangs": len(lang_map),
+        "savedUsd": round(finops_out["totalSavedUsd"]),
+        "maxCtxK": round(context_health_out["maxCtx"] / 1000, 1),
+        "distinctArsenal": len(models_agg) + len(mcp_servers_agg) + len(cmd_bins_agg),
+        "proofs": proofs,
     }
     achievements = full_data["achievements"] if full_data else build_achievements(summary, peak_day, tools_summary, hourly_calls, extra_stats)
 
