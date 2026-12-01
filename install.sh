@@ -54,6 +54,19 @@ else
   echo "WARNING: Python 3.10+ not found on PATH. Install Python 3.10+ and run: pip3 install mcp>=1.2.0"
 fi
 
+REFRESHED=0
+if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ] && command -v curl >/dev/null 2>&1; then
+  LS_ADDR="${ANTIGRAVITY_LS_ADDRESS/localhost:/127.0.0.1:}"
+  if curl -sf --max-time 3 -H "Content-Type: application/json" -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" -d '{"serverName":"token-heatmap_heatmap"}' "http://${LS_ADDR}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1; then
+    REFRESHED=1
+    echo ">>> Triggered Antigravity MCP hot-reload (token-heatmap_heatmap)."
+  fi
+fi
+
 echo ""
 echo "Installation complete! Installed at: ${TARGET_DIR}"
-echo "Reload plugins in Antigravity (or restart IDE), then prompt: 打开我的 Token 热力图"
+if [ "${REFRESHED}" -eq 1 ]; then
+  echo "MCP server reloaded automatically; reopen 'Token 热力图' panel if currently open."
+else
+  echo "Reload plugins in Antigravity (or restart IDE), then prompt: 打开我的 Token 热力图"
+fi

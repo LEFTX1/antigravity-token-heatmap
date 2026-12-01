@@ -148,6 +148,10 @@ export class App {
     return this._request('ui/download-file', params);
   }
 
+  openLink(params) {
+    return this._request('ui/open-link', params);
+  }
+
   getHostContext() {
     return this._hostContext;
   }

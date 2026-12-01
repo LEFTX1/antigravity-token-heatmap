@@ -15,20 +15,21 @@ This file defines mandatory structural, style, and verification standards for ev
 │       ├── metadata.py          # Workspace, project, archetype, and SQLite metadata loaders
 │       ├── parser.py            # Transcript JSONL parser & pure-active autonomy metrics
 │       ├── achievements.py      # 54-badge 10-tier evaluation logic
-│       └── aggregator.py        # Multi-window rollup, subagent merge, session detail RPC
+│       ├── aggregator.py        # Multi-window rollup, subagent merge, session detail RPC
+│       └── updater.py           # GitHub version check cache & safe zip/git self-updater
 ├── frontend/
 │   ├── scripts/build.mjs        # esbuild JS bundle + CSS minifier (~50 lines, zero inline styles)
 │   ├── styles/                  # Extracted stylesheets loaded in strict cascade order:
 │   │   ├── tokens.css           # Design tokens, custom properties, resets, keyframes
 │   │   ├── layout.css           # Shell, sticky cockpit nav, cards, buttons, tooltips
 │   │   ├── modules.css          # Dashboard sections (KPI, heatmap, medals, radar, autonomy)
-│   │   └── modals.css           # Badge, poster, stories, session, Ctrl+K palette modals
+│   │   └── modals.css           # Badge, poster, stories, session, update & Ctrl+K modals
 │   └── src/
 │       ├── main.js              # Entry point, central state store, lifecycle & event binding
 │       ├── bridge/mcp_bridge.js # Sandbox-safe JSON-RPC bridge over postMessage
 │       ├── utils/               # Pure helpers (`format.js`, `color_scale.js`, `tooltip.js`)
 │       ├── visual/              # Vector/Canvas visuals (`icons`, `illustrations`, `charts`, `medal_art`, `poster_renderer`)
-│       └── components/          # UI renderers (`kpi_pulse`, `heatmap_grid`, `insights`, `engineering`, `session_modal`, `stories_modal`)
+│       └── components/          # UI renderers (`kpi_pulse`, `heatmap_grid`, `insights`, `engineering`, `session_modal`, `stories_modal`, `update_modal`)
 ├── ui/app.html                  # Prebuilt single-file MCP App bundle (< 400 KB)
 └── tests/                       # Synthetic-fixture pytest suite (never depends on real ~/.gemini)
 ```

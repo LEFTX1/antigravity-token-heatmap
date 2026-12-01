@@ -32,6 +32,10 @@ def test_frontend_bundle_builds_and_stays_clean() -> None:
     assert "<!doctype html>" in html.lower()
     assert '<div id="app"></div>' in html
     assert "agy plugin install" in html
+    assert "btn-update" in html
+    assert "new-badge" in html
+    assert "check_plugin_update" in html
+    assert "apply_plugin_update" in html
 
     for forbidden in ("topRuns", "topExact", "data-auto-tab", "autonomyTab", "exact-cloud"):
         assert forbidden not in html, f"Forbidden legacy marker leaked into bundle: {forbidden}"

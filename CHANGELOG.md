@@ -2,6 +2,17 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.5.0] - 2026-12-01
+
+### Added
+- **实时会话生命曲线驾驶舱（Live Cockpit）**:
+  - 新增 `scripts/heatmap/{live_state,session_curve,curve_analytics,live_sessions}.py` 与前端 `live_cockpit.js` / `live_curve_chart.js`，支持运行中对话实时监控、7 维排序、诞生 0 点至当前生命周期曲线、缩放平移、拐点 Prompt 归因与多场叠加对比。
+- **GitHub 版本检测、极光 `NEW` 新版徽标与自动热重载**:
+  - 顶栏操作区新增轻量「检查更新」按钮；打开看板时基于 6 小时缓存静默检测 GitHub 仓库新版本（绝不阻塞首屏统计与对话加载）。
+  - 存在新版本时，顶栏按钮自动升格为带渐变呼吸光晕的极光翡翠-青色 `NEW` 徽标，点击弹窗支持查看版本对比、更新摘要、`一键更新`（严格保留 `data/` 与 `node_modules/`）、`复制更新命令`与跳转 GitHub。
+  - `apply_plugin_update` 与 `install.ps1` / `install.sh` 更新完成后自动触发 `RefreshMcpServers` 热重载，并通过 `applied_by_pid` / `BOOT_VERSION` 校验消除旧进程工具未注册与重载状态误报。
+- **Modular Updater**: Added `scripts/heatmap/updater.py` (`check_plugin_update`, `apply_plugin_update`, `schedule_mcp_server_refresh`) and `frontend/src/components/update_modal.js`.
+
 ## [3.4.1] - 2026-11-30
 
 ### Added

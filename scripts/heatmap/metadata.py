@@ -69,7 +69,7 @@ def strip_prefixes(title: str) -> str:
     """Remove conversation monitor status glyphs and context-size badges from titles."""
     if not title:
         return ""
-    s = re.sub(r"^(?:(?:🟢|🟡)\s*|\[?[🟠🔴]\s*\d+(?:\.\d+)?[kM]\]?\s*)+", "", title)
+    s = re.sub(r"^(?:(?:🟢|🟡|🔵)\s*|\[?[🟠🔴]\s*\d+(?:\.\d+)?[kM]\]?\s*)+", "", title)
     s = re.sub(r"(?:\s*\[?[🟠🔴]\s*\d+(?:\.\d+)?[kM]\]?)+$", "", s)
     return s.strip()
 

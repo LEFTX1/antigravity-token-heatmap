@@ -25,10 +25,12 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import heatmap as heatmap_stats  # noqa: E402
+from heatmap import updater as hm_updater  # noqa: E402
 
 UI_HTML_PATH = os.path.join(PLUGIN_ROOT, "ui", "app.html")
 _UI_REV = int(os.path.getmtime(UI_HTML_PATH)) if os.path.exists(UI_HTML_PATH) else 1
 APP_URI = f"ui://token-heatmap/app-v{_UI_REV}.html"
+SERVER_VERSION = str(hm_updater.BOOT_VERSION or hm_updater.read_local_manifest(PLUGIN_ROOT).get("version") or "").strip()
 
 PANE_META = {
     "ui": {"resourceUri": APP_URI},
@@ -80,6 +82,8 @@ def heatmap_app_html() -> str:
 )
 def open_token_heatmap() -> types.CallToolResult:
     data = heatmap_stats.collect_heatmap_data(DATA_DIR)
+    if SERVER_VERSION:
+        data["server_version"] = SERVER_VERSION
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=_fmt_summary(data))],
         structuredContent=data,
@@ -94,6 +98,8 @@ def open_token_heatmap() -> types.CallToolResult:
 )
 def get_heatmap_data(window_days: int = 0) -> types.CallToolResult:
     data = heatmap_stats.collect_heatmap_data(DATA_DIR, window_days=window_days)
+    if SERVER_VERSION:
+        data["server_version"] = SERVER_VERSION
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=_fmt_summary(data))],
         structuredContent=data,
@@ -116,6 +122,67 @@ def get_session_detail(conv_id: str) -> types.CallToolResult:
     return types.CallToolResult(
         content=[types.TextContent(type="text", text=f"已加载：{detail.get('title', conv_id)}")],
         structuredContent=detail,
+    )
+
+
+@mcp.tool(
+    name="get_live_sessions",
+    title="实时获取运行中对话与 Token 生命曲线",
+    description="供前端实时轮询运行中对话列表、多维排序及选中对话的诞生至当前 Token 消耗曲线。",
+    meta=APP_ONLY_META,
+)
+def get_live_sessions(
+    scope: str = "running",
+    sort_by: str = "fresh",
+    sort_dir: str = "desc",
+    include_subagents: bool = True,
+    selected_id: str = "",
+    query: str = "",
+    pin_running: bool = True,
+) -> types.CallToolResult:
+    payload = heatmap_stats.collect_live_sessions(
+        DATA_DIR,
+        scope=scope,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        include_subagents=include_subagents,
+        selected_id=selected_id,
+        query=query,
+        pin_running=pin_running,
+    )
+    cnt = (payload.get("counts") or {}).get("running", 0)
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"实时会话：运行中 {cnt} 场")],
+        structuredContent=payload,
+    )
+
+
+@mcp.tool(
+    name="get_session_curve",
+    title="按需加载单场对话完整诞生曲线",
+    description="供前端实时绘制任意对话从诞生之初开始的 Token 消耗曲线与上下文水位曲线（支持步进窗口放大）。",
+    meta=APP_ONLY_META,
+)
+def get_session_curve(
+    conv_id: str,
+    include_subagents: bool = True,
+    start_step: int = None,
+    end_step: int = None,
+) -> types.CallToolResult:
+    curve = heatmap_stats.get_single_session_curve(
+        conv_id=conv_id,
+        include_subagents=include_subagents,
+        start_step=start_step,
+        end_step=end_step,
+    )
+    if not curve:
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text="未找到对应对话曲线")],
+            isError=True,
+        )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=f"已加载曲线：{curve.get('title', conv_id)}")],
+        structuredContent=curve,
     )
 
 
@@ -281,6 +348,40 @@ def copy_poster_clipboard(data_url: str) -> types.CallToolResult:
                 os.remove(tmp_path)
             except OSError:
                 pass
+
+
+@mcp.tool(
+    name="check_plugin_update",
+    title="检查插件版本更新",
+    description="检查 GitHub 仓库是否存在新版本，用于界面展示 NEW 徽标与更新摘要。",
+    meta=APP_ONLY_META,
+)
+def check_plugin_update(force: bool = False) -> types.CallToolResult:
+    info = heatmap_stats.check_plugin_update(DATA_DIR, force=bool(force))
+    txt = (
+        f"发现新版 v{info.get('latest_version')}（当前 v{info.get('current_version')}）"
+        if info.get("has_update")
+        else f"当前版本 v{info.get('current_version')}"
+    )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=txt)],
+        structuredContent=info,
+    )
+
+
+@mcp.tool(
+    name="apply_plugin_update",
+    title="一键安装插件更新",
+    description="从 GitHub 拉取最新版本并安全更新本地插件文件（严格保留 data/ 缓存与偏好）。",
+    meta=APP_ONLY_META,
+)
+def apply_plugin_update() -> types.CallToolResult:
+    res = heatmap_stats.apply_plugin_update(DATA_DIR)
+    return types.CallToolResult(
+        isError=not bool(res.get("ok")),
+        content=[types.TextContent(type="text", text=str(res.get("message") or res.get("error") or ""))],
+        structuredContent=res,
+    )
 
 
 def main():

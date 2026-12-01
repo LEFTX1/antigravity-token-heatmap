@@ -1,8 +1,9 @@
 // Session Inspector Drawer/Modal + Global Command-K Search Palette + Markdown Report Exporter
 
 import { uiIcon, renderModelLogo, renderMiniRingSvg } from '../visual/icons.js';
+import { renderSessionCurveSvg } from '../visual/live_curve_chart.js';
 
-export function renderSessionModal(conv, { fmtNum, escapeHtml }) {
+export function renderSessionModal(conv, { fmtNum, escapeHtml, modalCurveLens = 'cum', modalCurveZoom = [0, 1] }) {
   if (!conv) return '';
   if (conv.loading) {
     return `
@@ -27,6 +28,18 @@ export function renderSessionModal(conv, { fmtNum, escapeHtml }) {
   const models = Array.isArray(conv.models) ? conv.models : [];
   const tools = Array.isArray(conv.topTools) ? conv.topTools : [];
   const maxToolCnt = Math.max(1, ...tools.map((t) => Number(t.count || 0)));
+  const hasCurve = Boolean(conv.curve && Array.isArray(conv.curve.points) && conv.curve.points.length);
+  const curveRes = hasCurve
+    ? renderSessionCurveSvg(conv.curve, {
+        chartId: 'modal-session-curve',
+        lens: modalCurveLens,
+        axisMode: 'seq',
+        cumMetric: 'cf',
+        includeSubagents: true,
+        compact: true,
+        zoomRange: modalCurveZoom,
+      })
+    : null;
 
   return `
     <div class="modal-backdrop" id="session-backdrop">
@@ -61,6 +74,31 @@ export function renderSessionModal(conv, { fmtNum, escapeHtml }) {
             <div class="sk-v gold">$${conv.estUsd || 0} <small>/ 省 $${conv.savedUsd || 0}</small></div>
           </div>
         </div>
+
+        ${
+          curveRes
+            ? `<div class="modal-curve-box">
+                <div class="sc-head">
+                  <span class="sc-title">诞生至当前 Token 生命曲线（滚轮/框选缩放 · 悬停◆看触发指令）</span>
+                  <div class="range-switch" role="tablist" aria-label="详情曲线视角">
+                    ${[
+                      ['cum', '累计'],
+                      ['ctx', '水位'],
+                      ['step', '脉冲'],
+                      ['rate', '燃速'],
+                    ]
+                      .map(
+                        ([lid, llbl]) =>
+                          `<button type="button" class="range-btn ${modalCurveLens === lid ? 'active' : ''}" data-modal-clens="${lid}">${llbl}</button>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                <div class="curve-hud" data-curve-hud="${curveRes.chartId}">${curveRes.hudHtml}</div>
+                ${curveRes.html}
+              </div>`
+            : ''
+        }
 
         <div class="session-comp-box">
           <div class="sc-head">

@@ -52,8 +52,13 @@ import {
   buildMarkdownReport,
 } from './components/session_modal.js';
 import { renderStoriesModal } from './components/stories_modal.js';
+import { renderUpdateModal, resolveInstallCommand } from './components/update_modal.js';
+import { renderLiveSection, renderLiveInner } from './components/live_cockpit.js';
+import { bindCurveInteractions } from './visual/live_curve_chart.js';
 
-const app = new App({ name: 'Token Heatmap', version: '3.4.1' }, {});
+const APP_VERSION = '3.5.0';
+const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
+const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 
 const state = {
   data: null,
@@ -98,6 +103,33 @@ const state = {
   posterCopied: false,
   activeRadarKey: '',
   kpiStep: 0,
+  updateModalOpen: false,
+  updateChecking: false,
+  updateApplying: false,
+  updateInfo: null,
+  updateNotice: '',
+  updateErr: '',
+  liveScope: 'running',
+  liveSortBy: 'fresh',
+  liveSortDir: 'desc',
+  liveIncludeSubagents: true,
+  livePinRunning: true,
+  liveQuery: '',
+  liveSelectedId: '',
+  liveCompareId: '',
+  liveLens: 'cum',
+  liveAxisMode: 'seq',
+  liveCumMetric: 'cf',
+  livePollEnabled: true,
+  liveBusy: false,
+  liveZoomRange: [0, 1],
+  liveZoomCurve: null,
+  liveFocusTurnId: 0,
+  liveReplayFrac: null,
+  liveReplayActive: false,
+  liveCurveCache: {},
+  modalCurveLens: 'cum',
+  modalCurveZoom: [0, 1],
 };
 
 function hydratePrefsFromData(data) {
@@ -174,6 +206,7 @@ function persistGranularity(gVal) {
 function renderCockpitNav() {
   const navItems = [
     ['kpi-bar', '总览'],
+    ['sec-live', '实时曲线'],
     ['sec-heatmap', '热力图'],
     ['sec-insights', '洞察参照'],
     ['sec-arsenal', '武器库'],
@@ -227,6 +260,26 @@ function render() {
 
   const s = data.summary || {};
   const effTheme = resolveEffectiveTheme();
+  const upd = state.updateInfo;
+  const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
+  const restartReq = Boolean(upd?.restart_required);
+  const updCur = upd?.current_version || APP_VERSION;
+  const updLatest = upd?.latest_version || updCur;
+  const updBtnCls = hasNew
+    ? 'btn subtle icon-btn upd-btn has-new'
+    : restartReq
+      ? 'btn subtle icon-btn upd-btn has-restart'
+      : 'btn subtle icon-btn upd-btn';
+  const updTip = hasNew
+    ? `发现新版本 v${updLatest}（当前 v${updCur}）· 点击查看`
+    : restartReq
+      ? `已更新至 v${updLatest} · 请重载插件或重启客户端生效`
+      : `检查更新 · 当前 v${updCur}`;
+  const updInner = hasNew
+    ? `${uiIcon('update', 13)}<span class="new-badge">NEW</span>`
+    : restartReq
+      ? uiIcon('check', 14)
+      : uiIcon('update', 14);
 
   root.innerHTML = `
     ${renderMedalDefsSprite()}
@@ -252,6 +305,7 @@ function render() {
             <button type="button" class="theme-btn ${effTheme === 'dark' ? 'active' : ''}" data-theme-set="dark" title="夜间模式">${uiIcon('moon', 13)}</button>
             <button type="button" class="theme-btn ${effTheme === 'light' ? 'active' : ''}" data-theme-set="light" title="日间模式">${uiIcon('sun', 13)}</button>
           </div>
+          <button type="button" class="${updBtnCls}" id="btn-update" title="${escapeHtml(updTip)}">${updInner}</button>
           <button class="btn primary icon-btn" id="btn-export-png" title="生成纪念海报">${uiIcon('poster', 14)}</button>
           <button class="btn ghost icon-btn" id="btn-refresh" title="刷新统计" ${state.busy ? 'disabled' : ''}>${uiIcon('refresh', 14)}</button>
         </div>
@@ -261,6 +315,7 @@ function render() {
       ${state.errorMsg ? `<div class="banner-err">${escapeHtml(state.errorMsg)}</div>` : ''}
 
       ${renderKpiSection(data, { state, effectiveTheme: effTheme })}
+      ${renderLiveSection(data, state)}
       ${renderPulseRadarSection(data, { state })}
 
       ${renderHeatmapSection(data, { state })}
@@ -324,8 +379,9 @@ function renderModals() {
     ${renderPosterModal({ state })}
     ${renderBadgeModal(data, { state })}
     ${state.storiesOpen ? renderStoriesModal(data, state.storySlide, fmtNum, escapeHtml) : ''}
-    ${selConv ? renderSessionModal(selConv, { fmtNum, escapeHtml }) : ''}
+    ${selConv ? renderSessionModal(selConv, { fmtNum, escapeHtml, modalCurveLens: state.modalCurveLens, modalCurveZoom: state.modalCurveZoom }) : ''}
     ${state.cmdkOpen ? renderCommandPaletteModal(data, state.cmdkQuery, state.cmdkIdx, { fmtNum, escapeHtml }) : ''}
+    ${renderUpdateModal(state, { appVersion: APP_VERSION, defaultRepoUrl: DEFAULT_REPO_URL, escapeHtml })}
   `;
 
   bindModalEvents(data);
@@ -335,7 +391,11 @@ function renderModals() {
 
 async function openConvDetail(data, cid) {
   if (!cid) return;
-  if (data.convDetails?.[cid]) {
+  state.modalCurveZoom = [0, 1];
+  const isLiveRunning = Boolean(
+    (data.liveSessions?.sessions || []).some((s) => s.id === cid && s.runState !== 'idle')
+  );
+  if (data.convDetails?.[cid] && data.convDetails[cid].curve && !isLiveRunning) {
     state.selectedConvId = cid;
     state.loadingConvId = null;
     renderModals();
@@ -421,6 +481,340 @@ function rerenderEngineering(data) {
   bindEngineeringEvents(wrap, data);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
+}
+
+let _replayTimer = null;
+function stopCurveReplay() {
+  if (_replayTimer) {
+    clearInterval(_replayTimer);
+    _replayTimer = null;
+  }
+  state.liveReplayActive = false;
+  state.liveReplayFrac = null;
+}
+
+function toggleCurveReplay(data) {
+  if (state.liveReplayActive) {
+    stopCurveReplay();
+    rerenderLive(data);
+    return;
+  }
+  state.liveReplayActive = true;
+  state.liveReplayFrac = 0.04;
+  rerenderLive(data);
+  const tStart = performance.now();
+  const durMs = 3000;
+  _replayTimer = setInterval(() => {
+    const prog = Math.min(1, (performance.now() - tStart) / durMs);
+    state.liveReplayFrac = 0.04 + prog * 0.96;
+    if (prog >= 1) {
+      stopCurveReplay();
+    }
+    rerenderLive(data);
+  }, 45);
+}
+
+function getActiveLiveCurve(data) {
+  const live = data?.liveSessions || {};
+  const cid = state.liveSelectedId || live.selectedId || '';
+  if (state.liveZoomCurve && state.liveZoomCurve.id === cid) return state.liveZoomCurve;
+  if (live.selectedCurve && live.selectedCurve.id === cid) return live.selectedCurve;
+  return state.liveCurveCache?.[cid] || null;
+}
+
+function focusPromptTurnZoom(data, turnId, startStep, endStep) {
+  const tid = Number(turnId || 0);
+  if (!tid || state.liveFocusTurnId === tid) {
+    state.liveFocusTurnId = 0;
+    state.liveZoomRange = [0, 1];
+    rerenderLive(data);
+    return;
+  }
+  const curve = getActiveLiveCurve(data);
+  const pts = Array.isArray(curve?.points) ? curve.points : [];
+  if (!pts.length) return;
+  state.liveFocusTurnId = tid;
+  const birthTs = Number(curve.birthTs || pts[0].t || 0);
+  const lastTs = Number(curve.lastTs || pts[pts.length - 1].t || birthTs);
+  const spanTs = Math.max(1, lastTs - birthTs);
+
+  let loI = pts.findIndex((p) => Number(p.tid || 0) === tid || Number(p.s || 0) >= Number(startStep || 0));
+  let hiI = -1;
+  for (let i = pts.length - 1; i >= 0; i--) {
+    if (Number(pts[i].tid || 0) === tid || Number(pts[i].s || 0) <= Number(endStep || 0)) {
+      hiI = i;
+      break;
+    }
+  }
+  if (loI < 0) loI = 0;
+  if (hiI < loI) hiI = Math.min(pts.length - 1, loI + 2);
+  const padI = Math.max(1, Math.round(pts.length * 0.025));
+  const i0 = Math.max(0, loI - padI);
+  const i1 = Math.min(pts.length - 1, hiI + padI);
+  const posFor = (idx) =>
+    state.liveAxisMode === 'time'
+      ? Math.max(0, Math.min(1, (Number(pts[idx].t || birthTs) - birthTs) / spanTs))
+      : idx / Math.max(1, pts.length - 1);
+  const loF = Math.max(0, posFor(i0));
+  const hiF = Math.min(1, Math.max(loF + 0.06, posFor(i1)));
+  state.liveZoomRange = [loF, hiF];
+  rerenderLive(data);
+}
+
+let _liveFilterTimer = null;
+async function fetchSingleCurve(data, cid, extra = {}) {
+  if (!cid) return null;
+  try {
+    const res = await app.callServerTool({
+      name: 'get_session_curve',
+      arguments: {
+        conv_id: cid,
+        include_subagents: state.liveIncludeSubagents !== false,
+        ...extra,
+      },
+    });
+    const curve = res?.structuredContent;
+    if (curve?.id) {
+      state.liveCurveCache = state.liveCurveCache || {};
+      state.liveCurveCache[curve.id] = curve;
+      return curve;
+    }
+  } catch {}
+  return null;
+}
+
+async function syncLiveSessions({ silent = false } = {}) {
+  const data = state.data;
+  if (!data || state.liveBusy) return;
+  if (silent && document.activeElement?.id === 'live-filter-input') return;
+  state.liveBusy = true;
+  try {
+    const res = await app.callServerTool({
+      name: 'get_live_sessions',
+      arguments: {
+        scope: state.liveScope || 'running',
+        sort_by: state.liveSortBy || 'fresh',
+        sort_dir: state.liveSortDir || 'desc',
+        include_subagents: state.liveIncludeSubagents !== false,
+        selected_id: state.liveSelectedId || '',
+        query: state.liveQuery || '',
+        pin_running: state.livePinRunning !== false,
+      },
+    });
+    const livePayload = res?.structuredContent;
+    if (livePayload && Array.isArray(livePayload.sessions)) {
+      data.liveSessions = livePayload;
+      if (livePayload.selectedCurve?.id) {
+        state.liveCurveCache = state.liveCurveCache || {};
+        state.liveCurveCache[livePayload.selectedCurve.id] = livePayload.selectedCurve;
+        if (!state.liveSelectedId || !livePayload.sessions.some((s) => s.id === state.liveSelectedId)) {
+          state.liveSelectedId = livePayload.selectedCurve.id;
+        }
+      }
+      if (!silent || (!state.liveReplayActive && !state.cmdkOpen && !state.posterUrl && !state.storiesOpen)) {
+        rerenderLive(data);
+      }
+    }
+  } catch (err) {
+    if (!silent) showToast(`实时刷新失败：${err?.message || err}`);
+  } finally {
+    state.liveBusy = false;
+  }
+}
+
+function rerenderLive(data) {
+  const wrap = document.getElementById('sec-live');
+  if (!wrap || !data) return;
+  const wasFilterFocused = document.activeElement?.id === 'live-filter-input';
+  const selPos = wasFilterFocused ? document.activeElement.selectionStart : null;
+  wrap.innerHTML = renderLiveInner(data, state);
+  bindLiveEvents(wrap, data);
+  upgradeNativeTooltips(wrap);
+  hideSmartTooltip(true);
+  if (wasFilterFocused) {
+    const inp = document.getElementById('live-filter-input');
+    if (inp) {
+      inp.focus();
+      if (selPos !== null) inp.setSelectionRange(selPos, selPos);
+    }
+  }
+}
+
+function bindLiveEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelectorAll('[data-live-select]').forEach((el) => {
+    const pick = async () => {
+      const cid = el.getAttribute('data-live-select');
+      if (!cid) return;
+      stopCurveReplay();
+      state.liveSelectedId = cid;
+      state.liveZoomRange = [0, 1];
+      state.liveZoomCurve = null;
+      state.liveFocusTurnId = 0;
+      if (state.liveCompareId === cid) state.liveCompareId = '';
+      rerenderLive(data);
+      if (!state.liveCurveCache?.[cid] || data.liveSessions?.selectedCurve?.id !== cid) {
+        await fetchSingleCurve(data, cid);
+        rerenderLive(data);
+      }
+    };
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-live-compare]')) return;
+      pick();
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pick();
+      }
+    });
+  });
+
+  scope.querySelectorAll('[data-live-compare]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const cid = btn.getAttribute('data-live-compare') || '';
+      if (!cid) return;
+      state.liveCompareId = state.liveCompareId === cid ? '' : cid;
+      rerenderLive(data);
+      if (state.liveCompareId && !state.liveCurveCache?.[state.liveCompareId]) {
+        await fetchSingleCurve(data, state.liveCompareId);
+        rerenderLive(data);
+      }
+    });
+  });
+
+  scope.querySelectorAll('[data-live-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      stopCurveReplay();
+      state.liveScope = btn.getAttribute('data-live-scope') || 'running';
+      state.liveZoomRange = [0, 1];
+      state.liveFocusTurnId = 0;
+      syncLiveSessions();
+    });
+  });
+
+  scope.querySelectorAll('[data-live-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.liveSortBy = btn.getAttribute('data-live-sort') || 'fresh';
+      syncLiveSessions();
+    });
+  });
+
+  scope.querySelector('#btn-live-dir')?.addEventListener('click', () => {
+    state.liveSortDir = state.liveSortDir === 'asc' ? 'desc' : 'asc';
+    syncLiveSessions();
+  });
+
+  scope.querySelector('#btn-live-sub')?.addEventListener('click', () => {
+    state.liveIncludeSubagents = !(state.liveIncludeSubagents !== false);
+    state.liveCurveCache = {};
+    syncLiveSessions();
+  });
+
+  scope.querySelector('#btn-live-pin')?.addEventListener('click', () => {
+    state.livePinRunning = !(state.livePinRunning !== false);
+    syncLiveSessions();
+  });
+
+  scope.querySelector('#btn-live-poll')?.addEventListener('click', () => {
+    state.livePollEnabled = !(state.livePollEnabled !== false);
+    rerenderLive(data);
+    if (state.livePollEnabled) syncLiveSessions({ silent: true });
+  });
+
+  scope.querySelector('#btn-live-sync')?.addEventListener('click', () => {
+    syncLiveSessions();
+  });
+
+  scope.querySelector('#live-filter-input')?.addEventListener('input', (e) => {
+    state.liveQuery = e.target.value || '';
+    clearTimeout(_liveFilterTimer);
+    _liveFilterTimer = setTimeout(() => syncLiveSessions({ silent: false }), 160);
+  });
+
+  scope.querySelectorAll('[data-live-lens]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.liveLens = btn.getAttribute('data-live-lens') || 'cum';
+      rerenderLive(data);
+    });
+  });
+
+  scope.querySelectorAll('[data-live-cmetric]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.liveCumMetric = btn.getAttribute('data-live-cmetric') || 'cf';
+      rerenderLive(data);
+    });
+  });
+
+  scope.querySelectorAll('[data-live-axis]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.liveAxisMode = btn.getAttribute('data-live-axis') || 'seq';
+      state.liveZoomRange = [0, 1];
+      rerenderLive(data);
+    });
+  });
+
+  const stepZoom = (factor) => {
+    const [lo, hi] = Array.isArray(state.liveZoomRange) ? state.liveZoomRange : [0, 1];
+    const span = hi - lo;
+    const nextSpan = Math.max(0.05, Math.min(1, span * factor));
+    if (nextSpan >= 0.995) {
+      state.liveZoomRange = [0, 1];
+      state.liveFocusTurnId = 0;
+    } else {
+      const mid = (lo + hi) / 2;
+      let nLo = mid - nextSpan / 2;
+      let nHi = mid + nextSpan / 2;
+      if (nLo < 0) {
+        nHi -= nLo;
+        nLo = 0;
+      }
+      if (nHi > 1) {
+        nLo -= nHi - 1;
+        nHi = 1;
+      }
+      state.liveZoomRange = [Math.max(0, nLo), Math.min(1, nHi)];
+    }
+    rerenderLive(data);
+  };
+
+  scope.querySelector('#btn-curve-zoom-in')?.addEventListener('click', () => stepZoom(0.65));
+  scope.querySelector('#btn-curve-zoom-out')?.addEventListener('click', () => stepZoom(1.5));
+  scope.querySelector('#btn-curve-zoom-reset')?.addEventListener('click', () => {
+    state.liveZoomRange = [0, 1];
+    state.liveFocusTurnId = 0;
+    rerenderLive(data);
+  });
+  scope.querySelector('#btn-curve-replay')?.addEventListener('click', () => toggleCurveReplay(data));
+  scope.querySelector('#btn-clear-turn-focus')?.addEventListener('click', () => {
+    state.liveFocusTurnId = 0;
+    state.liveZoomRange = [0, 1];
+    rerenderLive(data);
+  });
+
+  scope.querySelectorAll('[data-focus-turn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      focusPromptTurnZoom(
+        data,
+        btn.getAttribute('data-focus-turn'),
+        btn.getAttribute('data-turn-s0'),
+        btn.getAttribute('data-turn-s1')
+      );
+    });
+  });
+
+  bindCurveInteractions(scope, {
+    onZoomChange: (nextRange) => {
+      stopCurveReplay();
+      state.liveZoomRange = nextRange;
+      if (nextRange[0] <= 0.005 && nextRange[1] >= 0.995) {
+        state.liveFocusTurnId = 0;
+      }
+      rerenderLive(data);
+    },
+  });
+  bindConvClicks(scope, data);
 }
 
 async function savePhrasePref(argKey, nextList) {
@@ -607,6 +1001,14 @@ function bindEvents(data) {
     });
   });
   document.getElementById('btn-refresh')?.addEventListener('click', () => refresh());
+  document.getElementById('btn-update')?.addEventListener('click', () => {
+    state.updateModalOpen = true;
+    state.updateErr = '';
+    renderModals();
+    if (!state.updateInfo || !state.updateInfo.ok) {
+      checkPluginUpdate(true, false);
+    }
+  });
   document.getElementById('btn-export-png')?.addEventListener('click', () => {
     try {
       state.posterUrl = generatePosterDataUrl(data, { state });
@@ -664,6 +1066,7 @@ function bindEvents(data) {
 
   bindEngineeringEvents(document.getElementById('sec-engineering'), data);
   bindAutonomyEvents(document.getElementById('sec-autonomy-wrap'), data);
+  bindLiveEvents(document.getElementById('sec-live'), data);
   bindConvClicks(document.querySelector('.day-strip'), data);
 
   document.querySelectorAll('[data-win-days]').forEach((btn) => {
@@ -878,6 +1281,18 @@ function bindModalEvents(data) {
       renderModals();
     }
   });
+  document.querySelectorAll('[data-modal-clens]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.modalCurveLens = btn.getAttribute('data-modal-clens') || 'cum';
+      renderModals();
+    });
+  });
+  bindCurveInteractions(document.getElementById('session-backdrop'), {
+    onZoomChange: (nextRange) => {
+      state.modalCurveZoom = nextRange;
+      renderModals();
+    },
+  });
 
   document.getElementById('btn-cmdk-close')?.addEventListener('click', () => {
     state.cmdkOpen = false;
@@ -887,6 +1302,43 @@ function bindModalEvents(data) {
     if (e.target && e.target.id === 'cmdk-backdrop') {
       state.cmdkOpen = false;
       renderModals();
+    }
+  });
+  document.getElementById('btn-upd-close')?.addEventListener('click', () => {
+    state.updateModalOpen = false;
+    renderModals();
+  });
+  document.getElementById('update-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'update-backdrop') {
+      state.updateModalOpen = false;
+      renderModals();
+    }
+  });
+  document.getElementById('btn-upd-recheck')?.addEventListener('click', () => checkPluginUpdate(true, false));
+  document.getElementById('btn-upd-apply')?.addEventListener('click', () => applyPluginUpdateNow());
+  document.getElementById('btn-upd-copy')?.addEventListener('click', async () => {
+    const cmd = resolveInstallCommand(state.updateInfo, DEFAULT_REPO_URL);
+    try {
+      await navigator.clipboard.writeText(cmd);
+      showToast('已复制更新命令到剪贴板');
+    } catch {
+      state.updateErr = `请手动复制命令：${cmd}`;
+      renderModals();
+    }
+  });
+  document.getElementById('btn-upd-repo')?.addEventListener('click', async () => {
+    const url = state.updateInfo?.release_url || state.updateInfo?.repo_url || DEFAULT_REPO_URL;
+    try {
+      if (typeof app.openLink === 'function' && app.getHostCapabilities?.()?.openLinks) {
+        await app.openLink({ url });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast('已复制 GitHub 仓库链接');
+    } catch {
+      showToast(url);
     }
   });
 
@@ -962,6 +1414,9 @@ async function refresh(winDays = state.windowDays) {
     const res = await app.callServerTool({ name: 'get_heatmap_data', arguments: { window_days: targetWin } });
     if (res?.structuredContent) {
       state.data = res.structuredContent;
+      if (state.data.server_version && state.data.server_version !== APP_VERSION && !state.updateInfo) {
+        state.updateInfo = { ok: true, current_version: state.data.server_version, latest_version: APP_VERSION, has_update: false, restart_required: true, pending_restart_version: APP_VERSION };
+      }
       state.windowDays = Number(res.structuredContent.windowDays ?? targetWin);
       hydratePrefsFromData(state.data);
       state.errorMsg = '';
@@ -978,6 +1433,9 @@ app.ontoolinput = () => render();
 app.ontoolresult = (r) => {
   if (r?.structuredContent?.days) {
     state.data = r.structuredContent;
+    if (state.data.server_version && state.data.server_version !== APP_VERSION && !state.updateInfo) {
+      state.updateInfo = { ok: true, current_version: state.data.server_version, latest_version: APP_VERSION, has_update: false, restart_required: true, pending_restart_version: APP_VERSION };
+    }
     state.windowDays = Number(r.structuredContent.windowDays || 0);
     hydratePrefsFromData(state.data);
     state.errorMsg = '';
@@ -1004,6 +1462,16 @@ function startKpiTicker() {
       }, idx * 90);
     });
   }, 3600);
+}
+
+let _livePollTimer = null;
+function startLivePoller() {
+  if (_livePollTimer) return;
+  _livePollTimer = setInterval(() => {
+    if (!state.data || state.livePollEnabled === false || state.liveBusy || state.liveReplayActive || document.hidden) return;
+    if (state.posterUrl || state.selectedBadgeId || state.storiesOpen || state.cmdkOpen || state.updateModalOpen) return;
+    syncLiveSessions({ silent: true });
+  }, 3000);
 }
 
 let _copyResetTimer = null;
@@ -1057,6 +1525,68 @@ async function copyPosterImage() {
   renderModals();
 }
 
+const fmtUpdErr = (err) => {
+  const s = String(err?.message || err || '');
+  return /not found on mcp server|permission_denied|unknown tool/i.test(s)
+    ? '后台 MCP 服务仍为旧版本，请在 Customizations 中重载插件或重启客户端后重试。'
+    : s;
+};
+
+async function checkPluginUpdate(force = false, silent = false) {
+  if (state.updateChecking) return;
+  state.updateChecking = true;
+  if (!silent) {
+    state.updateErr = '';
+    renderModals();
+  }
+  try {
+    const res = await app.callServerTool({ name: 'check_plugin_update', arguments: { force: Boolean(force) } });
+    const sc = res?.structuredContent;
+    if (sc && sc.current_version) {
+      state.updateInfo = sc;
+      state.updateErr = !silent && sc.ok === false ? sc.error || '检查更新失败' : '';
+    }
+  } catch (err) {
+    if (!silent) state.updateErr = fmtUpdErr(err);
+  } finally {
+    state.updateChecking = false;
+    const anyModal = Boolean(
+      state.selectedConvId ||
+        state.cmdkOpen ||
+        state.selectedBadgeId ||
+        state.posterUrl ||
+        state.storiesOpen ||
+        state.updateModalOpen
+    );
+    if (!anyModal && state.data) render();
+    else renderModals();
+  }
+}
+
+async function applyPluginUpdateNow() {
+  if (state.updateApplying) return;
+  state.updateApplying = true;
+  state.updateErr = '';
+  state.updateNotice = '';
+  renderModals();
+  try {
+    const res = await app.callServerTool({ name: 'apply_plugin_update', arguments: {} });
+    const sc = res?.structuredContent;
+    if (res?.isError || !sc?.ok) {
+      state.updateErr = sc?.error || res?.content?.[0]?.text || '更新失败，请使用下方命令手动升级';
+    } else {
+      state.updateInfo = { ...(state.updateInfo || {}), ...sc, has_update: false, restart_required: true };
+      state.updateNotice = sc.message || `已更新至 v${sc.updated_version || ''}，请重载插件或重启客户端生效。`;
+      showToast(sc.auto_reloaded ? '已更新并自动重载 MCP，请重开面板' : '更新包已写入，请重载插件生效');
+    }
+  } catch (err) {
+    state.updateErr = fmtUpdErr(err);
+  } finally {
+    state.updateApplying = false;
+    renderModals();
+  }
+}
+
 async function boot() {
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -1078,12 +1608,21 @@ async function boot() {
         return;
       }
     }
-    if (e.key === 'Escape' && (state.selectedConvId || state.cmdkOpen || state.selectedBadgeId || state.posterUrl || state.storiesOpen)) {
+  const modalOpen = Boolean(
+    state.selectedConvId ||
+      state.cmdkOpen ||
+      state.selectedBadgeId ||
+      state.posterUrl ||
+      state.storiesOpen ||
+      state.updateModalOpen
+  );
+  if (e.key === 'Escape' && modalOpen) {
       state.selectedConvId = null;
       state.cmdkOpen = false;
       state.selectedBadgeId = null;
       state.posterUrl = '';
       state.storiesOpen = false;
+      state.updateModalOpen = false;
       renderModals();
     } else if (state.cmdkOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
       const items = getFilteredCmdkConvs(state.data, state.cmdkQuery);
@@ -1117,11 +1656,15 @@ async function boot() {
   initSmartTooltips();
   render();
   startKpiTicker();
+  startLivePoller();
   await app.connect();
   applyTheme(app.getHostContext());
   if (!state.data) {
     await refresh();
   }
+  setTimeout(() => {
+    checkPluginUpdate(false, true).catch(() => {});
+  }, 450);
   let _scrollRaf = 0;
   window.addEventListener(
     'scroll',
@@ -1129,7 +1672,7 @@ async function boot() {
       if (_scrollRaf || !state.data) return;
       _scrollRaf = requestAnimationFrame(() => {
         _scrollRaf = 0;
-        const ids = ['kpi-bar', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-medals', 'sec-rhythm'];
+        const ids = ['kpi-bar', 'sec-live', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-medals', 'sec-rhythm'];
         let activeId = ids[0];
         for (const id of ids) {
           const el = document.getElementById(id);

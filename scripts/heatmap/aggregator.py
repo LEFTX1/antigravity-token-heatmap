@@ -40,6 +40,7 @@ from .metadata import (
     resolve_conv_workspace,
 )
 from .parser import parse_line_dt, parse_transcript
+from .live_sessions import collect_live_sessions, get_single_session_curve
 from .storage import _MEM_CACHE, get_data_dir, load_disk_cache, load_ui_prefs, save_disk_cache
 
 _CONV_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
@@ -543,7 +544,7 @@ def _build_ai_phrases(
     }
 
 
-def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> dict[str, Any]:
+def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0, _with_live: bool = True) -> dict[str, Any]:
     """Aggregate local transcripts and metadata into the full cockpit JSON telemetry payload."""
     data_dir = get_data_dir(data_dir)
     wdays = int(window_days or 0)
@@ -576,7 +577,10 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     )
     results_cache = _MEM_CACHE.setdefault("results", {})
     if sig in results_cache:
-        return results_cache[sig]
+        cached_res = results_cache[sig]
+        if _with_live:
+            return {**cached_res, "liveSessions": collect_live_sessions(data_dir=data_dir)}
+        return cached_res
 
     titles, child_cids, conv_workspaces, parent_map, max_nesting = load_conv_meta()
     disk_cache = _MEM_CACHE.get("disk")
@@ -1153,7 +1157,7 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     projects_out = [{**w, "pct": round((w["fresh"] / tot_proj_fresh) * 100, 1)} for w in sorted(workspaces_agg.values(), key=lambda x: -x["fresh"])[:8]]
 
     # Anchor lifetime career metrics (streak, today rings, 7D momentum & achievements) even inside 7D/30D windows
-    full_data = collect_heatmap_data(data_dir=data_dir, window_days=0) if wdays > 0 else None
+    full_data = collect_heatmap_data(data_dir=data_dir, window_days=0, _with_live=False) if wdays > 0 else None
     if full_data:
         full_s = full_data["summary"]
         cur_streak = full_s["currentStreak"]
@@ -1312,6 +1316,8 @@ def collect_heatmap_data(data_dir: str | None = None, window_days: int = 0) -> d
     if len(results_cache) >= 4:
         results_cache.pop(next(iter(results_cache)))
     results_cache[sig] = result
+    if _with_live:
+        return {**result, "liveSessions": collect_live_sessions(data_dir=data_dir)}
     return result
 
 
@@ -1322,7 +1328,9 @@ def get_single_session_detail(data_dir: str | None = None, conv_id: str = "") ->
         return None
     details_mem = _MEM_CACHE.get("all_details") or {}
     if cid in details_mem:
-        return details_mem[cid]
+        cached_det = details_mem[cid]
+        curve = get_single_session_curve(cid)
+        return {**cached_det, "curve": curve} if curve else cached_det
 
     data_dir = get_data_dir(data_dir)
     fp = ""
@@ -1365,4 +1373,5 @@ def get_single_session_detail(data_dir: str | None = None, conv_id: str = "") ->
         c_in, c_ca, c_out, c_fr, c_wo, c_act, cm_fr, cm_c, cm_nm,
     )
     _MEM_CACHE.setdefault("all_details", {})[cid] = detail
-    return detail
+    curve = get_single_session_curve(cid)
+    return {**detail, "curve": curve} if curve else detail
