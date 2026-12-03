@@ -170,6 +170,12 @@ If this plugin makes your AI coding stats more insightful or enjoyable, feel fre
 
 ---
 
+## ⭐ Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=LEFTX1/antigravity-token-heatmap&type=Date)](https://www.star-history.com/#LEFTX1/antigravity-token-heatmap&Date)
+
+---
+
 ## License
 
 [MIT License](LICENSE) © 2026 [LEFTX1](https://github.com/LEFTX1)
