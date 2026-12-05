@@ -29,8 +29,11 @@ async function main() {
   }
 
   const jsText = jsResult.outputFiles[0].text;
+  const rawLogo = readFileSync(resolve(FRONTEND_DIR, '../assets/logo.svg'), 'utf-8');
+  const compactLogo = rawLogo.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
+  const faviconTag = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(compactLogo)}" />`;
 
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Token 热力图与战绩墙</title><style>${cssResult.code}</style></head><body><div id="app"></div><div id="modal-root"></div><script>${jsText}</script></body></html>`;
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Token 热力图与战绩墙</title>${faviconTag}<style>${cssResult.code}</style></head><body><div id="app"></div><div id="modal-root"></div><script>${jsText}</script></body></html>`;
 
   const outPath = resolve(FRONTEND_DIR, '../ui/app.html');
   mkdirSync(dirname(outPath), { recursive: true });
