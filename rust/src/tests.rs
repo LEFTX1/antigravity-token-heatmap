@@ -9,7 +9,7 @@ use crate::metadata::{
 };
 use crate::parser::parse_transcript;
 use crate::session_curve::{build_session_curve_with_roots, find_transcript_path_with_roots};
-use crate::storage::{clear_mem_cache, load_ui_prefs, save_ui_prefs};
+use crate::storage::{load_ui_prefs, save_ui_prefs};
 use crate::updater::{
     apply_plugin_update_with, check_plugin_update_with, extract_changelog_section,
     extract_github_slug, is_newer_version, parse_semver, safe_extract_zip, UPDATE_CACHE_FILENAME,
@@ -205,7 +205,6 @@ fn test_collect_heatmap_data_and_session_detail_and_prefs() {
     .unwrap();
     drop(conn);
 
-    clear_mem_cache();
     let saved = save_ui_prefs(
         Some(&data_dir),
         Some(65),
@@ -425,7 +424,6 @@ fn test_manual_conv_tag_override_and_aggregator_rollup() {
     .unwrap();
     drop(conn);
 
-    clear_mem_cache();
     let mut tags = HashMap::new();
     tags.insert(cid1.to_string(), "能源数字孪生".to_string());
     save_ui_prefs(Some(&data_dir), None, None, None, None, None, None, None, Some(&tags));

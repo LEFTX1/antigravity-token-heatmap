@@ -3212,7 +3212,7 @@ pub fn get_single_session_detail_with_roots(
         &cm_c,
         &cm_nm,
         0,
-        0,
+        child_cnt,
         0,
         &dom_meta,
     );

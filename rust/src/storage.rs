@@ -51,6 +51,7 @@ pub fn mem_cache() -> &'static Mutex<MemCache> {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 pub fn clear_mem_cache() {
     if let Ok(mut g) = mem_cache().lock() {
         *g = MemCache::default();
