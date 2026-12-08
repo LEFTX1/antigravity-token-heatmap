@@ -42,9 +42,9 @@ fi
 
 if command -v cargo >/dev/null 2>&1; then
   echo "[token-heatmap] Building native Rust binary..."
-  (cd "${PLUGIN_DIR}" && cargo build --release)
+  (cd "${PLUGIN_DIR}" && cargo build --release --manifest-path rust/Cargo.toml)
   mkdir -p "${PLUGIN_DIR}/bin"
-  cp -f "${PLUGIN_DIR}/target/release/token-heatmap" "${PLUGIN_DIR}/bin/token-heatmap"
+  cp -f "${PLUGIN_DIR}/rust/target/release/token-heatmap" "${PLUGIN_DIR}/bin/token-heatmap"
   chmod +x "${PLUGIN_DIR}/bin/token-heatmap"
   cat > "${PLUGIN_DIR}/mcp_config.json" <<'EOF'
 {

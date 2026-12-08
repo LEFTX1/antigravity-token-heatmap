@@ -22,12 +22,12 @@ jobs:
 
       - name: Install frontend dependencies & verify ui/app.html bundle
         run: |
-          npm ci --prefix frontend
-          node tests/test_frontend_build.js
+          npm ci --prefix ui/frontend
+          node scripts/test_frontend_build.js
           git diff --exit-code ui/app.html
 
       - name: Run Rust unit & integration tests
-        run: cargo test --verbose
+        run: cargo test --manifest-path rust/Cargo.toml --verbose
 
       - name: Verify release build compiles
-        run: cargo check --release
+        run: cargo check --release --manifest-path rust/Cargo.toml

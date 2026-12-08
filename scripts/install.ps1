@@ -49,9 +49,9 @@ if (-not (Test-Path $BinPath)) {
         Write-Host '[token-heatmap] Building native Rust binary...' -ForegroundColor Cyan
         Push-Location $PluginDir
         try {
-            cargo build --release
+            cargo build --release --manifest-path rust/Cargo.toml
             New-Item -ItemType Directory -Force -Path (Join-Path $PluginDir 'bin') | Out-Null
-            Copy-Item -Force (Join-Path $PluginDir 'target\release\token-heatmap.exe') $BinPath
+            Copy-Item -Force (Join-Path $PluginDir 'rust\target\release\token-heatmap.exe') $BinPath
         } finally {
             Pop-Location
         }

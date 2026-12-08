@@ -240,7 +240,7 @@ export function resolveInstallCommand(info, defaultRepoUrl) {
   return (
     cmds.windows ||
     cmds.agy ||
-    `irm ${defaultRepoUrl.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/main/install.ps1 | iex`
+    `irm ${defaultRepoUrl.replace('https://github.com/', 'https://raw.githubusercontent.com/')}/main/scripts/install.ps1 | iex`
   );
 }
 

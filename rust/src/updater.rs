@@ -23,28 +23,18 @@ const CACHE_TTL_SEC: f64 = 6.0 * 3600.0;
 const MANAGED_TOP_FILES: &[&str] = &[
     "plugin.json",
     "gemini-extension.json",
-    "README.md",
-    "CHANGELOG.md",
-    "AGENTS.md",
-    "CONTRIBUTING.md",
-    ".editorconfig",
-    "LICENSE",
-    "Cargo.toml",
     "mcp_config.json",
-    "frontend/package.json",
-    "frontend/package-lock.json",
+    "README.md",
+    "LICENSE",
 ];
 
 const MANAGED_DIRS: &[&str] = &[
-    "assets",
     "bin",
     "docs",
+    "rust",
+    "scripts",
     "skills",
-    "src",
     "ui",
-    "frontend/src",
-    "frontend/styles",
-    "frontend/scripts",
 ];
 
 const STALE_PRUNE_EXTS: &[&str] = &[
@@ -409,8 +399,8 @@ fn default_download_file(url: &str, dest_path: &Path, timeout_sec: f64) -> Resul
 
 fn commands_for_slug(slug: &str) -> Value {
     json!({
-        "windows": format!("irm https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/install.ps1 | iex"),
-        "unix": format!("curl -fsSL https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/install.sh | bash"),
+        "windows": format!("irm https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/scripts/install.ps1 | iex"),
+        "unix": format!("curl -fsSL https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/scripts/install.sh | bash"),
         "agy": format!("agy plugin install https://github.com/{slug}"),
     })
 }
@@ -613,11 +603,17 @@ where
             String::new()
         };
         if has_update || force || notes.is_empty() || cached_clv != 2 {
-            let cl_url = format!(
-                "https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/CHANGELOG.md{bust}"
-            );
-            if let Ok(ch_raw) = fetch_text(&cl_url, timeout_sec) {
-                notes = extract_changelog_section(&ch_raw, &remote_ver);
+            for rel in ["docs/CHANGELOG.md", "CHANGELOG.md"] {
+                let cl_url = format!(
+                    "https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/{rel}{bust}"
+                );
+                if let Ok(ch_raw) = fetch_text(&cl_url, timeout_sec) {
+                    let parsed = extract_changelog_section(&ch_raw, &remote_ver);
+                    if !parsed.is_empty() {
+                        notes = parsed;
+                        break;
+                    }
+                }
             }
         }
 
@@ -959,15 +955,24 @@ where
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| prev_ver.clone());
 
-    let local_cl = root.join("CHANGELOG.md");
-    let notes = if local_cl.is_file() {
-        fs::read_to_string(&local_cl)
+    let local_cl = ["docs/CHANGELOG.md", "CHANGELOG.md"]
+        .into_iter()
+        .map(|rel| root.join(rel))
+        .find(|p| p.is_file());
+    let notes = if let Some(cl_path) = local_cl {
+        fs::read_to_string(&cl_path)
             .map(|t| extract_changelog_section(&t, &new_ver))
             .unwrap_or_default()
     } else {
-        let cl_url = format!("https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/CHANGELOG.md");
-        fetch_text(&cl_url, 5.0)
-            .map(|t| extract_changelog_section(&t, &new_ver))
+        ["docs/CHANGELOG.md", "CHANGELOG.md"]
+            .into_iter()
+            .find_map(|rel| {
+                let cl_url = format!("https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/{rel}");
+                fetch_text(&cl_url, 5.0)
+                    .ok()
+                    .map(|t| extract_changelog_section(&t, &new_ver))
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_default()
     };
 

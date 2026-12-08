@@ -2,24 +2,15 @@
 data/
 *.json.tmp
 
-# Frontend build dependencies (keep ui/app.html prebuilt, source in frontend/)
-frontend/node_modules/
+# Frontend build dependencies (keep ui/app.html prebuilt, source in ui/frontend/)
 node_modules/
 
-# Python caches & virtualenvs
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
-venv/
-.pytest_cache/
+# Rust build output & local native binaries
+target/
+/bin/
 
 # OS & editor junk
 .DS_Store
 Thumbs.db
 desktop.ini
 *.log
-
-# Rust build output & local native binaries
-/target/
-/bin/

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="84" height="84" alt="Antigravity Token Heatmap Logo" />
+<img src="docs/assets/logo.svg" width="84" height="84" alt="Antigravity Token Heatmap Logo" />
 
 # Antigravity Token Heatmap Cockpit (`token-heatmap`)
 
@@ -22,27 +22,27 @@
 ## Visual Preview · 实机视觉一览
 
 <p align="center">
-  <img src="docs/preview-cockpit.png" alt="Token Heatmap Cockpit Top Overview" width="100%" />
+  <img src="docs/assets/preview-cockpit.png" alt="Token Heatmap Cockpit Top Overview" width="100%" />
 </p>
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/preview-live-curves.png" alt="Live Session Birth-to-Now Curves Cockpit" width="100%" /><br />
+      <img src="docs/assets/preview-live-curves.png" alt="Live Session Birth-to-Now Curves Cockpit" width="100%" /><br />
       <sub><strong>⚡ 实时会话生命曲线驾驶舱（v3.5 新增）</strong><br />运行中对话实时监控 · 诞生 0 点至当前走势 · 高耗 Prompt 拐点定位</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/preview-autonomy.png" alt="Single-Prompt Active Autonomy & Bilingual Wildcard Command Frequency" width="100%" /><br />
+      <img src="docs/assets/preview-autonomy.png" alt="Single-Prompt Active Autonomy & Bilingual Wildcard Command Frequency" width="100%" /><br />
       <sub><strong>🧭 单指令纯活跃续航 &amp; 高频指令通配符榜</strong><br />剥离 &gt;6m 空洞的纯活跃耗时 · <code>*</code> 通配符词频与提示词深度对比</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" /><br />
+      <img src="docs/assets/preview-finops.png" alt="AI Engineering Insights and API Equivalent Cache Savings" width="100%" /><br />
       <sub><strong>💎 上下文深度体检 &amp; API 等效省费参照</strong><br />极限上下文战局解剖 · 公开 API 阶梯折算与缓存省费对照</sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/preview-medals.png" alt="63x10-Tier Collector Medal Hall" width="100%" /><br />
+      <img src="docs/assets/preview-medals.png" alt="63x10-Tier Collector Medal Hall" width="100%" /><br />
       <sub><strong>🏆 63 枚 10 阶收藏勋章殿堂（v3.5 升级）</strong><br />殿堂段位进度 · 荣耀 3 槽置顶陈列台 · 破纪录战局一键直达</sub>
     </td>
   </tr>
@@ -54,17 +54,17 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/preview-ai-phrases.png" alt="Gemini Reply Frequent Words, Formatting DNA and Custom Wildcards" width="100%" /><br />
+      <img src="docs/assets/preview-ai-phrases.png" alt="Gemini Reply Frequent Words, Formatting DNA and Custom Wildcards" width="100%" /><br />
       <sub><strong>💬 Gemini 回复高频词 &amp; 排版 DNA</strong></sub>
     </td>
     <td align="center" width="50%">
-      <img src="docs/preview-arsenal.png" alt="Toolchain Arsenal and Hot Source Files" width="100%" /><br />
+      <img src="docs/assets/preview-arsenal.png" alt="Toolchain Arsenal and Hot Source Files" width="100%" /><br />
       <sub><strong>🛠️ AI 工具武器库 &amp; 热点工程文件榜</strong></sub>
     </td>
   </tr>
   <tr>
     <td align="center" colspan="2">
-      <img src="docs/preview-poster-gold.png" alt="Obsidian Gold Collector Poster" width="420" /><br />
+      <img src="docs/assets/preview-poster-gold.png" alt="Obsidian Gold Collector Poster" width="420" /><br />
       <sub><strong>🖼️ 黑金收藏级年鉴海报（支持 9:16 竖版 / 16:9 横版 &amp; 剪贴板直复制）</strong></sub>
     </td>
   </tr>
@@ -95,16 +95,16 @@ Please install the Google Antigravity plugin from https://github.com/LEFTX1/anti
 agy plugin install https://github.com/LEFTX1/antigravity-token-heatmap
 ```
 
-### Option 2: Windows PowerShell (No `agy` CLI needed · 自动配置依赖)
+### Option 2: Windows PowerShell (No `agy` CLI needed · 自动编译原生 Rust 二进制)
 
 ```powershell
-irm https://raw.githubusercontent.com/LEFTX1/antigravity-token-heatmap/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/LEFTX1/antigravity-token-heatmap/main/scripts/install.ps1 | iex
 ```
 
 ### Option 3: macOS / Linux (`curl`)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-token-heatmap/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-token-heatmap/main/scripts/install.sh | bash
 ```
 
 ### Option 4: Google Gemini CLI Extension
@@ -113,7 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/LEFTX1/antigravity-token-heatmap/ma
 gemini extensions install https://github.com/LEFTX1/antigravity-token-heatmap
 ```
 
-> **Requirement / 运行要求**：Python 3.10+ (`mcp>=1.2.0`). The installer scripts automatically check and install `mcp`, and the MCP server also auto-bootstraps `mcp` if missing on first launch.
+> **Requirement / 运行要求**：**Pure Native Rust (Zero Python required)** — compiles to a single standalone binary with SIMD parsing & multi-core aggregation (`~85 ms` cold parse on 244 MB logs). Installing from source requires Rust (`cargo`).
 
 ---
 
@@ -151,29 +151,21 @@ After installation, reload MCP servers (or restart Antigravity) and simply ask:
 ## Architecture · 架构说明
 
 ```text
-~/.gemini/config/plugins/token-heatmap/
-├── plugin.json                # Antigravity native plugin manifest
+antigravity-token-heatmap/
+├── .github/                   # CI workflow (ci.yml) & CONTRIBUTING.md
+├── docs/                      # CHANGELOG.md, AGENTS.md & assets/ (logo, screenshots, sponsor QR)
+├── rust/                      # Pure native Rust crate (Cargo.toml, Cargo.lock, src/)
+│   └── src/                   # parser (SIMD), aggregator (parallel), domains, achievements, live_sessions, session_curve, updater, mcp_stdio
+├── scripts/                   # install.ps1, install.sh, test_frontend_build.js
+├── skills/token-heatmap/      # Agent Skill manifest (SKILL.md)
+├── ui/
+│   ├── app.html               # Prebuilt single-file MCP App UI (dark + light themes)
+│   └── frontend/              # Zero-dependency modular UI source (src/, styles/, scripts/build.mjs)
 ├── gemini-extension.json      # Gemini CLI extension manifest
-├── mcp_config.json            # MCP stdio launcher (${PLUGIN_ROOT}, ${PLUGIN_DATA})
-├── pyproject.toml / AGENTS.md # Package configuration, lint/test config & repo contract
-├── .github/workflows/ci.yml   # Automated CI: py_compile, frontend build, bundle diff & pytest
-├── install.ps1 / install.sh   # 1-command cross-platform installers
-├── assets/logo.svg            # Crisp square SVG plugin icon
-├── skills/token-heatmap/SKILL.md
-├── frontend/                  # Zero-dependency modular UI source
-│   ├── scripts/build.mjs      # Bundles src/main.js + minifies styles/*.css into ../ui/app.html
-│   ├── styles/                # tokens.css, layout.css, modules.css, modals.css
-│   └── src/
-│       ├── main.js            # Central state store, lifecycle & DOM orchestration
-│       ├── bridge/            # mcp_bridge.js JSON-RPC postMessage host adapter
-│       ├── utils/             # format.js, color_scale.js, tooltip.js
-│       ├── visual/            # icons.js, illustrations.js, charts.js, live_curve_chart.js, medal_art.js, poster_renderer.js
-│       └── components/        # kpi_pulse.js, heatmap_grid.js, live_cockpit.js, insights.js, engineering.js, session_modal.js, stories_modal.js, update_modal.js
-├── scripts/
-│   ├── heatmap/               # constants, storage, metadata, parser, achievements, aggregator, live_sessions, session_curve, updater
-│   └── mcp_server.py          # FastMCP App server (heatmap, live curves, session detail, PNG/clipboard, updater)
-├── tests/                     # Synthetic-fixture pytest unit, integration & build tests
-└── ui/app.html                # Prebuilt single-file MCP App UI (dark + light themes)
+├── mcp_config.json            # MCP stdio launcher (${PLUGIN_DATA})
+├── plugin.json                # Antigravity native plugin manifest
+├── LICENSE
+└── README.md
 ```
 
 ---
@@ -198,11 +190,11 @@ If this plugin makes your AI coding stats more insightful or enjoyable, feel fre
 <table>
   <tr>
     <td align="center">
-      <img src="docs/sponsor-wechat.png" width="220" alt="微信赞赏码 WeChat Pay" /><br/>
+      <img src="docs/assets/sponsor-wechat.png" width="220" alt="微信赞赏码 WeChat Pay" /><br/>
       <b>微信支付 · WeChat Pay</b>
     </td>
     <td align="center">
-      <img src="docs/sponsor-alipay.jpg" width="220" alt="支付宝收款码 Alipay" /><br/>
+      <img src="docs/assets/sponsor-alipay.jpg" width="220" alt="支付宝收款码 Alipay" /><br/>
       <b>支付宝 · Alipay</b>
     </td>
   </tr>

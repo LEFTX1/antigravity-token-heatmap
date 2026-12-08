@@ -7,9 +7,9 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.resolve(__dirname, '..');
-const BUILD_SCRIPT = path.join(ROOT, 'frontend', 'scripts', 'build.mjs');
+const BUILD_SCRIPT = path.join(ROOT, 'ui', 'frontend', 'scripts', 'build.mjs');
 const UI_HTML = path.join(ROOT, 'ui', 'app.html');
-const ACH_RS = path.join(ROOT, 'src', 'achievements.rs');
+const ACH_RS = path.join(ROOT, 'rust', 'src', 'achievements.rs');
 
 // 1. Run esbuild bundle and verify single-file HTML integrity
 execFileSync(process.execPath, [BUILD_SCRIPT], { cwd: ROOT, stdio: 'pipe' });
@@ -33,7 +33,7 @@ const idMatches = [...achSrc.matchAll(/\(\s*"([a-z0-9_]+)"\s*,\s*"(?:output|thro
 const badgeIds = [...new Set(idMatches.map((m) => m[1]))];
 assert.strictEqual(badgeIds.length, 63, `Expected 63 badge IDs in src/achievements.rs, got ${badgeIds.length}`);
 
-const medalsJsPath = path.join(ROOT, 'frontend', 'src', 'visual', 'medal_art.js');
+const medalsJsPath = path.join(ROOT, 'ui', 'frontend', 'src', 'visual', 'medal_art.js');
 const medalsSrc = fs.readFileSync(medalsJsPath, 'utf8');
 for (const bid of badgeIds) {
   assert(
@@ -43,7 +43,7 @@ for (const bid of badgeIds) {
 }
 
 // 4. Smoke-test markdown changelog renderer in isolated VM if present
-const updJsPath = path.join(ROOT, 'frontend', 'src', 'components', 'update_modal.js');
+const updJsPath = path.join(ROOT, 'ui', 'frontend', 'src', 'components', 'update_modal.js');
 if (fs.existsSync(updJsPath)) {
   const updSrc = fs.readFileSync(updJsPath, 'utf8');
   const fnMatch = updSrc.match(/function\s+renderChangelogMarkdown\s*\([\s\S]*?\n\}/);
