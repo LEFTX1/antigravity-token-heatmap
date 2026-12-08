@@ -13,6 +13,7 @@ import {
   writePinnedBadges,
   readLocalCollapsedSections,
   writeLocalCollapsedSections,
+  isModuleRevealed,
   escapeHtml,
   fmtNum,
 } from './utils/format.js';
@@ -40,6 +41,7 @@ import {
   getFilteredSortedMedals,
 } from './components/heatmap_grid.js';
 import {
+  renderLangDnaRibbon,
   renderEngineeringInner,
   renderEngineeringSection,
   generatePosterDataUrl,
@@ -53,6 +55,8 @@ import {
 import {
   renderSessionModal,
   renderCommandPaletteModal,
+  renderCmdkResultRows,
+  renderConvTagModal,
   getFilteredCmdkConvs,
   buildMarkdownReport,
 } from './components/session_modal.js';
@@ -83,7 +87,11 @@ const state = {
   activeSection: 'kpi-bar',
   toastMsg: '',
   storiesOpen: false,
-  storySlide: 0,
+  langRibbonExpanded: false,
+  flipAnnual: false,
+  flipBusy: false,
+  flipResult: null,
+  flipError: '',
   medalsExpanded: false,
   pinnedBadges: readPinnedBadges(),
   pinnedDirty: false,
@@ -91,11 +99,18 @@ const state = {
   collapseDirty: false,
   selectedBadgeId: null,
   selectedHour: null,
+  unmaskedModules: new Set(),
+  sessionRevealed: false,
+  badgeRevealed: false,
+  cmdkRevealed: false,
+  editingConvId: null,
   busy: false,
   errorMsg: '',
   posterUrl: '',
   posterLayout: 'portrait',
   posterTheme: 'dark',
+  posterPrivacy: true,
+  posterAnnual: false,
   posterStatus: '',
   posterError: '',
   posterCopied: false,
@@ -386,7 +401,7 @@ function render() {
           </div>
         </div>
         <div class="actions">
-          <button type="button" class="btn subtle icon-btn" id="btn-open-stories" title="战绩回顾 Stories">${uiIcon('play', 13)}</button>
+          <button type="button" class="btn subtle icon-btn" id="btn-open-stories" title="3D 动态翻页战报 HTML">${uiIcon('play', 13)}</button>
           <div class="theme-pill" role="group" aria-label="明暗主题切换">
             <button type="button" class="theme-btn ${effTheme === 'dark' ? 'active' : ''}" data-theme-set="dark" title="夜间模式">${uiIcon('moon', 13)}</button>
             <button type="button" class="theme-btn ${effTheme === 'light' ? 'active' : ''}" data-theme-set="light" title="日间模式">${uiIcon('sun', 13)}</button>
@@ -403,7 +418,7 @@ function render() {
       ${renderKpiSection(data, { state, effectiveTheme: effTheme })}
       ${renderPulseRadarSection(data, { state })}
 
-      ${renderHeatmapSection(data, { state })}
+      <div id="sec-heatmap-wrap">${renderHeatmapSection(data, { state })}</div>
       <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
       <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
       ${renderEngineeringSection(data, { state })}
@@ -465,9 +480,10 @@ function renderModals() {
   modalRoot.innerHTML = `
     ${renderPosterModal({ state })}
     ${renderBadgeModal(data, { state })}
-    ${state.storiesOpen ? renderStoriesModal(data, state.storySlide, fmtNum, escapeHtml, state.pinnedBadges) : ''}
-    ${selConv ? renderSessionModal(selConv, { fmtNum, escapeHtml, modalCurveLens: state.modalCurveLens, modalCurveZoom: state.modalCurveZoom }) : ''}
-    ${state.cmdkOpen ? renderCommandPaletteModal(data, state.cmdkQuery, state.cmdkIdx, { fmtNum, escapeHtml }) : ''}
+    ${state.storiesOpen ? renderStoriesModal(data, state, fmtNum, escapeHtml) : ''}
+    ${selConv ? renderSessionModal(selConv, { fmtNum, escapeHtml, modalCurveLens: state.modalCurveLens, modalCurveZoom: state.modalCurveZoom, revealed: state.sessionRevealed }) : ''}
+    ${state.cmdkOpen ? renderCommandPaletteModal(data, state.cmdkQuery, state.cmdkIdx, { fmtNum, escapeHtml, revealed: state.cmdkRevealed }) : ''}
+    ${renderConvTagModal(data, state.editingConvId, { escapeHtml, revealed: state.sessionRevealed })}
     ${renderUpdateModal(state, { appVersion: APP_VERSION, defaultRepoUrl: DEFAULT_REPO_URL, escapeHtml })}
   `;
 
@@ -476,8 +492,9 @@ function renderModals() {
   hideSmartTooltip(true);
 }
 
-async function openConvDetail(data, cid) {
+async function openConvDetail(data, cid, { revealed = false } = {}) {
   if (!cid) return;
+  state.sessionRevealed = Boolean(revealed);
   state.modalCurveZoom = [0, 1];
   const isLiveRunning = Boolean(
     (data.liveSessions?.sessions || []).some((s) => s.id === cid && s.runState !== 'idle')
@@ -514,7 +531,9 @@ function bindConvClicks(scope, data) {
   scope.querySelectorAll('[data-conv-id]').forEach((el) => {
     const open = () => {
       const cid = el.getAttribute('data-conv-id');
-      if (cid) openConvDetail(data, cid);
+      if (!cid) return;
+      const modId = el.closest('[data-mod-id]')?.getAttribute('data-mod-id') || '';
+      openConvDetail(data, cid, { revealed: isModuleRevealed(state, modId) });
     };
     el.addEventListener('click', open);
     el.addEventListener('keydown', (e) => {
@@ -526,33 +545,166 @@ function bindConvClicks(scope, data) {
   });
 }
 
-function rerenderInsights(data) {
-  const wrap = document.getElementById('sec-insights-wrap');
+const _MOD_RENDERERS = {
+  'sec-heatmap': (d) => rerenderSection('sec-heatmap-wrap', renderHeatmapSection(d, { state }), d, bindHeatmapEvents),
+  'sec-insights-finops': (d) => rerenderSection('sec-insights-wrap', renderInsightsFinopsSection(d, state, { fmtNum, escapeHtml }), d, bindConvClicks),
+  'sec-arsenal-proj': (d) => rerenderSection('sec-arsenal-wrap', renderArsenalSection(d, state, { fmtNum, escapeHtml }), d),
+  'sec-autonomy': (d) => rerenderSection('sec-autonomy-wrap', renderAutonomySection(d, state, { fmtNum, escapeHtml }), d),
+  'sec-eng-convs': (d) => rerenderSection('sec-engineering', renderEngineeringInner(d, { state }), d, bindConvClicks),
+  'sec-live': (d) => d && rerenderSection('sec-live', renderLiveInner(d, state), d, bindLiveEvents),
+};
+
+function rerenderSection(id, html, data, bindExtra) {
+  const wrap = document.getElementById(id);
   if (!wrap) return;
-  wrap.innerHTML = renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml });
-  bindConvClicks(wrap, data);
+  wrap.innerHTML = html;
+  if (bindExtra) bindExtra(wrap, data);
+  bindEyeEvents(wrap, data);
   initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
   hideSmartTooltip(true);
 }
 
-function rerenderArsenal(data) {
-  const wrap = document.getElementById('sec-arsenal-wrap');
-  if (!wrap) return;
-  wrap.innerHTML = renderArsenalSection(data, state, { fmtNum, escapeHtml });
-  initCollapsibleModules(wrap);
-  upgradeNativeTooltips(wrap);
-  hideSmartTooltip(true);
+function bindEyeEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelectorAll('[data-eye-mod]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const modId = btn.getAttribute('data-eye-mod');
+      if (!modId) return;
+      if (state.unmaskedModules.has(modId)) state.unmaskedModules.delete(modId);
+      else state.unmaskedModules.add(modId);
+      _MOD_RENDERERS[modId]?.(data);
+    });
+  });
 }
 
-function rerenderEngineering(data) {
-  const wrap = document.getElementById('sec-engineering');
-  if (!wrap) return;
-  wrap.innerHTML = renderEngineeringInner(data, { state });
-  bindConvClicks(wrap, data);
-  initCollapsibleModules(wrap);
-  upgradeNativeTooltips(wrap);
-  hideSmartTooltip(true);
+function selectDayPartial(data, dayKey) {
+  if (!dayKey) return;
+  state.selectedDate = dayKey;
+  document.querySelectorAll('.sq[data-day]').forEach((sq) => {
+    sq.classList.toggle('selected', sq.getAttribute('data-day') === dayKey);
+  });
+  const dayStrip = document.querySelector('.day-strip');
+  if (dayStrip) {
+    dayStrip.innerHTML = buildDayStripInnerHtml(data, dayKey, isModuleRevealed(state, 'sec-heatmap'));
+    dayStrip.querySelectorAll('.day-jump-btns [data-day]').forEach((btn) => {
+      btn.addEventListener('click', () => selectDayPartial(data, btn.getAttribute('data-day')));
+    });
+    bindConvClicks(dayStrip, data);
+    upgradeNativeTooltips(dayStrip);
+    hideSmartTooltip(true);
+  }
+}
+
+function bindHeatmapEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelectorAll('[data-day]').forEach((el) => {
+    el.addEventListener('click', () => selectDayPartial(data, el.getAttribute('data-day')));
+  });
+  scope.querySelectorAll('[data-range]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.rangeMode = el.getAttribute('data-range') || 'auto';
+      render();
+    });
+  });
+  const granSlider = scope.querySelector('#heatmap-granularity');
+  granSlider?.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    state.granularity = val;
+    applyLiveGranularityDom(data, 'fresh', val);
+  });
+  granSlider?.addEventListener('change', (e) => persistGranularity(Number(e.target.value)));
+  scope.querySelector('#btn-gran-reset')?.addEventListener('click', () => {
+    const s = scope.querySelector('#heatmap-granularity');
+    if (s) s.value = '50';
+    applyLiveGranularityDom(data, 'fresh', 50);
+    persistGranularity(50);
+  });
+  bindConvClicks(scope.querySelector('.day-strip'), data);
+}
+
+const rerenderHeatmap = (d) => _MOD_RENDERERS['sec-heatmap'](d);
+const rerenderInsights = (d) => _MOD_RENDERERS['sec-insights-finops'](d);
+const rerenderArsenal = (d) => _MOD_RENDERERS['sec-arsenal-proj'](d);
+const rerenderAutonomy = (d) => _MOD_RENDERERS['sec-autonomy'](d);
+const rerenderEngineering = (d) => _MOD_RENDERERS['sec-eng-convs'](d);
+
+async function applyConvDomainTag(data, convId, nextTag) {
+  const idxPool = Array.isArray(data?.convIndex) && data.convIndex.length
+    ? data.convIndex
+    : Object.values(data?.convDetails || {});
+  const rawTxt = String(nextTag || '').trim();
+  const patchMap = {};
+  if (rawTxt.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(rawTxt);
+      for (const [k, v] of Object.entries(parsed || {})) {
+        const ks = String(k).trim();
+        const m = /^保密对话\s*#?(\d+)$/.exec(ks);
+        let realId = m ? idxPool[Number(m[1]) - 1]?.id : '';
+        if (!realId) {
+          const hit = idxPool.find((c) => c.id === ks || c.id?.startsWith(ks) || c.title === ks);
+          realId = hit?.id || (ks.length >= 12 ? ks : '');
+        }
+        if (realId) patchMap[realId] = String(v || '').trim().slice(0, 20);
+      }
+    } catch {
+      showToast('JSON 格式有误，请检查括号与引号');
+      return;
+    }
+  } else if (convId) {
+    patchMap[convId] = rawTxt.slice(0, 20);
+  }
+  if (!Object.keys(patchMap).length) return;
+  state.editingConvId = null;
+  renderModals();
+
+  try {
+    const oldDetails = state.data?.convDetails || {};
+    await app.callServerTool({ name: 'save_ui_prefs', arguments: { conv_tags: patchMap } });
+    const freshRes = await app.callServerTool({
+      name: 'get_heatmap_data',
+      arguments: { window_days: Number(state.windowDays || 0) },
+    });
+    if (freshRes?.structuredContent?.days) {
+      state.data = freshRes.structuredContent;
+      const sid = state.selectedConvId;
+      if (sid && oldDetails[sid]?.curve) {
+        const meta = state.data.convDetails?.[sid] || state.data.convIndex?.find((x) => x.id === sid);
+        if (!state.data.convDetails?.[sid]?.curve) {
+          state.data.convDetails = state.data.convDetails || {};
+          state.data.convDetails[sid] = { ...oldDetails[sid], ...(meta || {}) };
+        }
+      }
+      hydratePrefsFromData(state.data);
+      rerenderArsenal(state.data);
+      rerenderEngineering(state.data);
+      renderModals();
+      showToast(rawTxt ? '已更新本场对话领域，实作版图与海报已同步' : '已恢复本场对话自动归类');
+      return;
+    }
+  } catch {}
+
+  const applyLocal = (obj) => {
+    if (!obj || !Object.prototype.hasOwnProperty.call(patchMap, obj.id)) return;
+    const val = patchMap[obj.id];
+    const cat = (data.domainCatalog || []).find((c) => c.key === val);
+    if (cat) {
+      obj.workDomainKey = cat.key; obj.workDomainLabel = cat.label; obj.workDomainColor = cat.color;
+      obj.workConfidence = 'high'; obj.workConfidenceNote = '人工核准归类'; obj.isManualDomain = true;
+    } else if (val) {
+      obj.workDomainKey = `custom:${val}`; obj.workDomainLabel = val; obj.workDomainColor = '#38bdf8';
+      obj.workConfidence = 'high'; obj.workConfidenceNote = '自定义归类'; obj.isManualDomain = true;
+    }
+  };
+  Object.values(data?.convDetails || {}).forEach(applyLocal);
+  (data?.convIndex || []).forEach(applyLocal);
+  (data?.topConvs || []).forEach(applyLocal);
+  rerenderArsenal(data);
+  rerenderEngineering(data);
+  renderModals();
+  showToast(rawTxt ? '已更新对话领域标签' : '已恢复自动识别');
 }
 
 let _replayTimer = null;
@@ -688,15 +840,7 @@ async function syncLiveSessions({ silent = false } = {}) {
   }
 }
 
-function rerenderLive(data) {
-  const wrap = document.getElementById('sec-live');
-  if (!wrap || !data) return;
-  wrap.innerHTML = renderLiveInner(data, state);
-  bindLiveEvents(wrap, data);
-  initCollapsibleModules(wrap);
-  upgradeNativeTooltips(wrap);
-  hideSmartTooltip(true);
-}
+const rerenderLive = (d) => _MOD_RENDERERS['sec-live'](d);
 
 function bindLiveEvents(scope, data) {
   if (!scope) return;
@@ -866,6 +1010,7 @@ function bindMedalEvents(scope, data) {
   scope.querySelectorAll('[data-badge-id]').forEach((el) => {
     el.addEventListener('click', () => {
       state.selectedBadgeId = el.getAttribute('data-badge-id');
+      state.badgeRevealed = false;
       renderModals();
     });
   });
@@ -882,15 +1027,8 @@ function stepBadgeModal(data, delta) {
 }
 
 function bindEvents(data) {
-  document.querySelectorAll('[data-day]').forEach((el) => {
-    el.addEventListener('click', () => selectDayPartial(data, el.getAttribute('data-day')));
-  });
-  document.querySelectorAll('[data-range]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.rangeMode = el.getAttribute('data-range') || 'auto';
-      render();
-    });
-  });
+  bindHeatmapEvents(document.getElementById('sec-heatmap-wrap'), data);
+  bindEyeEvents(document.getElementById('app'), data);
   document.querySelectorAll('[data-hour]').forEach((el) => {
     el.addEventListener('click', () => selectHourPartial(data, Number(el.getAttribute('data-hour'))));
   });
@@ -917,20 +1055,6 @@ function bindEvents(data) {
     }
   });
 
-  const granSlider = document.getElementById('heatmap-granularity');
-  granSlider?.addEventListener('input', (e) => {
-    const val = Number(e.target.value);
-    state.granularity = val;
-    applyLiveGranularityDom(data, 'fresh', val);
-  });
-  granSlider?.addEventListener('change', (e) => persistGranularity(Number(e.target.value)));
-  document.getElementById('btn-gran-reset')?.addEventListener('click', () => {
-    const s = document.getElementById('heatmap-granularity');
-    if (s) s.value = '50';
-    applyLiveGranularityDom(data, 'fresh', 50);
-    persistGranularity(50);
-  });
-
   document.querySelectorAll('[data-theme-set]').forEach((el) => {
     el.addEventListener('click', () => {
       const m = el.getAttribute('data-theme-set');
@@ -941,7 +1065,31 @@ function bindEvents(data) {
   bindConvClicks(document.getElementById('sec-insights-wrap'), data);
   bindConvClicks(document.getElementById('sec-engineering'), data);
   bindLiveEvents(document.getElementById('sec-live'), data);
-  bindConvClicks(document.querySelector('.day-strip'), data);
+
+  const bindLangRibbonToggle = (scope) => {
+    (scope || document).querySelectorAll('[data-toggle-all-langs]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.langRibbonExpanded = !state.langRibbonExpanded;
+        hideSmartTooltip(true);
+        const oldSec = document.querySelector('[data-mod-id="sec-lang-dna"]');
+        if (oldSec && state.data) {
+          const tpl = document.createElement('template');
+          tpl.innerHTML = renderLangDnaRibbon(state.data, { state }).trim();
+          const nextSec = tpl.content.firstElementChild;
+          if (nextSec) {
+            oldSec.replaceWith(nextSec);
+            upgradeNativeTooltips(nextSec);
+            initCollapsibleModules(nextSec);
+            bindLangRibbonToggle(nextSec);
+            return;
+          }
+        }
+        render();
+      });
+    });
+  };
+  bindLangRibbonToggle(document);
 
   document.querySelectorAll('[data-win-days]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -970,6 +1118,7 @@ function bindEvents(data) {
     state.cmdkOpen = true;
     state.cmdkQuery = '';
     state.cmdkIdx = 0;
+    state.cmdkRevealed = false;
     renderModals();
     setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
   });
@@ -1023,7 +1172,7 @@ function bindEvents(data) {
 
   document.getElementById('btn-open-stories')?.addEventListener('click', () => {
     state.storiesOpen = true;
-    state.storySlide = 0;
+    state.flipError = '';
     renderModals();
   });
 }
@@ -1067,8 +1216,61 @@ function bindModalEvents(data) {
       const cid = el.getAttribute('data-badge-conv');
       if (!cid) return;
       state.selectedBadgeId = null;
-      openConvDetail(data, cid);
+      openConvDetail(data, cid, { revealed: Boolean(state.badgeRevealed) });
     });
+  });
+  document.querySelectorAll('#modal-root [data-eye-mod]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const modId = btn.getAttribute('data-eye-mod');
+      if (modId === 'modal-session') state.sessionRevealed = !state.sessionRevealed;
+      else if (modId === 'modal-badge') state.badgeRevealed = !state.badgeRevealed;
+      else if (modId === 'modal-cmdk') state.cmdkRevealed = !state.cmdkRevealed;
+      renderModals();
+    });
+  });
+  document.querySelectorAll('#modal-root [data-edit-conv-dom]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cid = btn.getAttribute('data-edit-conv-dom');
+      if (!cid) return;
+      state.editingConvId = cid;
+      renderModals();
+    });
+  });
+  document.getElementById('btn-conv-tag-close')?.addEventListener('click', () => {
+    state.editingConvId = null;
+    renderModals();
+  });
+  document.getElementById('conv-tag-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'conv-tag-backdrop') {
+      state.editingConvId = null;
+      renderModals();
+    }
+  });
+  document.querySelectorAll('[data-set-conv-dom]').forEach((el) => {
+    el.addEventListener('click', () => applyConvDomainTag(data, state.editingConvId, el.getAttribute('data-set-conv-dom') || ''));
+  });
+  document.getElementById('btn-conv-tag-save')?.addEventListener('click', () => {
+    const val = document.getElementById('conv-tag-custom')?.value || '';
+    applyConvDomainTag(data, state.editingConvId, val);
+  });
+  document.getElementById('btn-conv-tag-reset')?.addEventListener('click', () => applyConvDomainTag(data, state.editingConvId, ''));
+  document.getElementById('btn-conv-batch-copy')?.addEventListener('click', async () => {
+    const idxPool = (Array.isArray(data.convIndex) && data.convIndex.length ? data.convIndex : Object.values(data.convDetails || {})).slice(0, 15);
+    const rev = Boolean(state.sessionRevealed);
+    const summary = idxPool.map((c, i) => ({
+      name: rev ? c.title : `保密对话 #${i + 1}`,
+      tech: c.workTechTags || [],
+      cur: c.workDomainLabel || '通用代码研发与调试',
+    }));
+    const text = `请根据以下单场对话技术与工具指纹，用简短中文实作领域名归类，只输出一行 JSON（键为原 name，值为领域名）：\n${JSON.stringify(summary)}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('已复制脱敏对话指纹，发给 AI 后将返回 JSON 粘贴到输入框即可批量生效');
+    } catch {
+      showToast('复制失败，请检查剪贴板权限');
+    }
   });
   document.querySelectorAll('[data-badge-date]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1098,6 +1300,22 @@ function bindModalEvents(data) {
       state.posterUrl = generatePosterDataUrl(data, { state });
       renderModals();
     });
+  });
+  document.querySelectorAll('[data-poster-privacy]').forEach((el) => {
+    el.addEventListener('click', () => {
+      state.posterPrivacy = el.getAttribute('data-poster-privacy') !== 'show';
+      state.posterStatus = '';
+      state.posterError = '';
+      state.posterUrl = generatePosterDataUrl(data, { state });
+      renderModals();
+    });
+  });
+  document.getElementById('btn-poster-annual')?.addEventListener('click', () => {
+    state.posterAnnual = !state.posterAnnual;
+    state.posterStatus = '';
+    state.posterError = '';
+    state.posterUrl = generatePosterDataUrl(data, { state });
+    renderModals();
   });
   document.getElementById('btn-modal-close')?.addEventListener('click', () => {
     state.posterUrl = '';
@@ -1160,6 +1378,34 @@ function bindModalEvents(data) {
     renderModals();
   });
 
+  const launchFlipbook = async (sharePublic) => {
+    if (state.flipBusy) return;
+    state.flipBusy = true;
+    state.flipError = '';
+    renderModals();
+    try {
+      const res = await app.callServerTool({
+        name: 'export_annual_html',
+        arguments: {
+          window_days: Number(state.windowDays || 0),
+          share_public: Boolean(sharePublic),
+          annual_mode: Boolean(state.flipAnnual),
+          open_browser: true,
+        },
+      });
+      if (res?.isError || !res?.structuredContent?.filePath) {
+        state.flipError = res?.content?.[0]?.text || '生成翻页 HTML 失败';
+      } else {
+        state.flipResult = res.structuredContent;
+        showToast(sharePublic ? '已生成物理脱敏分享版 HTML 并在浏览器打开' : '已生成 3D 互动翻页战报并在浏览器打开');
+      }
+    } catch (e) {
+      state.flipError = String(e?.message || e);
+    } finally {
+      state.flipBusy = false;
+      renderModals();
+    }
+  };
   document.getElementById('btn-story-close')?.addEventListener('click', () => {
     state.storiesOpen = false;
     renderModals();
@@ -1170,20 +1416,14 @@ function bindModalEvents(data) {
       renderModals();
     }
   });
-  document.getElementById('btn-story-prev')?.addEventListener('click', () => {
-    state.storySlide = Math.max(0, state.storySlide - 1);
-    renderModals();
-  });
-  document.getElementById('btn-story-next')?.addEventListener('click', () => {
-    state.storySlide = Math.min(5, state.storySlide + 1);
-    renderModals();
-  });
-  document.querySelectorAll('[data-story-jump]').forEach((el) => {
+  document.querySelectorAll('[data-flip-annual]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.storySlide = Number(el.getAttribute('data-story-jump') || 0);
+      state.flipAnnual = el.getAttribute('data-flip-annual') === '1';
       renderModals();
     });
   });
+  document.getElementById('btn-flip-open')?.addEventListener('click', () => launchFlipbook(false));
+  document.getElementById('btn-flip-share')?.addEventListener('click', () => launchFlipbook(true));
   document.getElementById('btn-story-to-poster')?.addEventListener('click', () => {
     state.storiesOpen = false;
     state.posterStatus = '';
@@ -1280,7 +1520,7 @@ function bindModalEvents(data) {
         const cid = el.getAttribute('data-cmdk-conv');
         if (cid) {
           state.cmdkOpen = false;
-          openConvDetail(data, cid);
+          openConvDetail(data, cid, { revealed: Boolean(state.cmdkRevealed) });
         }
       });
     });
@@ -1304,27 +1544,11 @@ function bindModalEvents(data) {
     const items = getFilteredCmdkConvs(data, state.cmdkQuery);
     const resBox = document.getElementById('cmdk-results');
     if (resBox) {
-      resBox.innerHTML = items.length
-        ? items
-            .map(
-              (c, idx) => `<button type="button" class="cmdk-item ${idx === 0 ? 'is-active' : ''}" data-cmdk-conv="${escapeHtml(c.id)}">
-                ${renderModelLogo(c.topModel, 24, true)}
-                <div class="cmdk-item-main">
-                  <div class="cmdk-item-title">${escapeHtml(c.title)}</div>
-                  <div class="cmdk-item-meta">
-                    <span>${escapeHtml(c.workspace || '默认工作区')}</span>
-                    <span>· ${escapeHtml(c.lastDate || c.firstDate || '')}</span>
-                    <span>· 峰值窗 ${fmtNum(c.maxCtx || 0)}</span>
-                  </div>
-                </div>
-                <div class="cmdk-item-right">
-                  <strong>${fmtNum(c.fresh)}</strong>
-                  <span>${Number(c.calls || 0).toLocaleString()} 轮</span>
-                </div>
-              </button>`
-            )
-            .join('')
-        : `<div class="empty-mini">未找到匹配「${escapeHtml(state.cmdkQuery)}」的历史战局</div>`;
+      resBox.innerHTML = renderCmdkResultRows(items, 0, state.cmdkQuery, {
+        fmtNum,
+        escapeHtml,
+        revealed: Boolean(state.cmdkRevealed),
+      });
       bindCmdkResultClicks();
     }
   });
@@ -1411,7 +1635,7 @@ function startLivePoller() {
     if (!state.data || state.livePollEnabled === false || state.liveBusy || state.liveReplayActive || document.hidden) return;
     if (state.posterUrl || state.selectedBadgeId || state.storiesOpen || state.cmdkOpen || state.updateModalOpen) return;
     syncLiveSessions({ silent: true });
-  }, 3000);
+  }, 8000);
 }
 
 let _copyResetTimer = null;
@@ -1535,6 +1759,7 @@ async function boot() {
         state.cmdkOpen = !state.cmdkOpen;
         state.cmdkQuery = '';
         state.cmdkIdx = 0;
+        if (state.cmdkOpen) state.cmdkRevealed = false;
         renderModals();
         if (state.cmdkOpen) setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
       }
@@ -1554,9 +1779,15 @@ async function boot() {
       state.selectedBadgeId ||
       state.posterUrl ||
       state.storiesOpen ||
-      state.updateModalOpen
+      state.updateModalOpen ||
+      state.editingConvId !== null
   );
   if (e.key === 'Escape' && modalOpen) {
+      if (state.editingConvId !== null) {
+        state.editingConvId = null;
+        renderModals();
+        return;
+      }
       state.selectedConvId = null;
       state.cmdkOpen = false;
       state.selectedBadgeId = null;
@@ -1580,15 +1811,9 @@ async function boot() {
         if (picked) {
           e.preventDefault();
           state.cmdkOpen = false;
-          openConvDetail(state.data, picked.id);
+          openConvDetail(state.data, picked.id, { revealed: Boolean(state.cmdkRevealed) });
         }
       }
-    } else if (state.storiesOpen && e.key === 'ArrowRight') {
-      state.storySlide = Math.min(5, state.storySlide + 1);
-      renderModals();
-    } else if (state.storiesOpen && e.key === 'ArrowLeft') {
-      state.storySlide = Math.max(0, state.storySlide - 1);
-      renderModals();
     } else if (state.selectedBadgeId && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       e.preventDefault();
       stepBadgeModal(state.data, e.key === 'ArrowRight' ? 1 : -1);

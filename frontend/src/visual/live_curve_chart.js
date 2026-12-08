@@ -94,7 +94,10 @@ export function renderSessionCurveSvg(curve, opts = {}) {
   const cm = ['co', 'ct'].includes(opts.cumMetric) ? opts.cumMetric : 'cf';
   const sub = opts.includeSubagents !== false;
   const live = opts.isRunning === true || curve.runState === 'running';
-  const pmap = curve.promptsMap || {};
+  const rawPmap = curve.promptsMap || {};
+  const pmap = opts.maskPrivate
+    ? Object.fromEntries(Object.entries(rawPmap).map(([k, v]) => [k, { ...v, p: `保密指令 #${k}` }]))
+    : rawPmap;
 
   const zr = Array.isArray(opts.zoomRange) && opts.zoomRange.length === 2 ? opts.zoomRange : [0, 1];
   const zLo = Math.max(0, Math.min(0.96, Number(zr[0] || 0)));

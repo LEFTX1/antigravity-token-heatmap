@@ -71,8 +71,21 @@ export function uiIcon(name, size = 15, cls = 'ui-ico') {
     shieldAlert: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>`,
     update: `<circle cx="12" cy="12" r="9"/><polyline points="16 12 12 8 8 12"/><line x1="12" y1="16" x2="12" y2="8"/>`,
     external: `<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>`,
+    eye: `<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>`,
+    eyeOff: `<path d="M17.9 17.9A10.1 10.1 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 4.2A9.1 9.1 0 0 1 12 4c6.4 0 10 7 10 7a18.5 18.5 0 0 1-2.2 3.2"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><line x1="2" y1="2" x2="22" y2="22"/>`,
+    tag: `<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7.5" cy="7.5" r="1.2"/>`,
   };
   return svgWrap(paths[name] || paths.bolt, size, cls);
+}
+
+/** 渲染模块标题旁的隐私脱敏切换小眼睛按钮。 */
+export function renderEyeBtn(modId, revealed, desc = '真实名称') {
+  const safeId = String(modId || '').replace(/"/g, '&quot;');
+  const safeDesc = String(desc || '真实名称').replace(/[<>&"]/g, '');
+  const tip = revealed
+    ? `当前已解除脱敏 · 点击隐藏${safeDesc}`
+    : `默认已隐私脱敏 · 点击显示${safeDesc}`;
+  return `<button type="button" class="eye-toggle-btn ${revealed ? 'is-revealed' : ''}" data-eye-mod="${safeId}" aria-pressed="${revealed ? 'true' : 'false'}" aria-label="${tip}" data-tip="${tip}">${uiIcon(revealed ? 'eye' : 'eyeOff', 13)}</button>`;
 }
 
 export function renderChronoEmblem(kind = 'owl', size = 28) {

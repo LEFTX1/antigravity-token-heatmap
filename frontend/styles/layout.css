@@ -103,7 +103,7 @@
   flex-wrap: wrap;
 }
 .section-head > :nth-child(2) { margin-left: auto; }
-.mod-toggle-btn {
+.mod-toggle-btn, .eye-toggle-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -118,7 +118,12 @@
   padding: 0;
   transition: transform .18s ease, color .15s, border-color .15s, background .15s;
 }
-.mod-toggle-btn:hover { color: var(--fg); border-color: var(--accent); background: var(--surface); }
+.mod-toggle-btn:hover, .eye-toggle-btn:hover { color: var(--fg); border-color: var(--accent); background: var(--surface); }
+.eye-toggle-btn.is-revealed {
+  color: var(--accent);
+  background: var(--accent-bg);
+  border-color: rgba(61, 224, 102, 0.42);
+}
 .mod-toggle-btn svg { transition: transform .18s ease; }
 .is-collapsed .mod-toggle-btn svg { transform: rotate(-90deg); }
 [data-mod-id].surface.is-collapsed {
@@ -137,6 +142,7 @@
 .surface.is-collapsed:hover .section-title { color: var(--fg); }
 [data-mod-id].surface.is-collapsed > :not(.section-head):not(.lang-ribbon-top) { display: none !important; }
 .surface.is-collapsed > .section-head > :not(:first-child):not(.mod-toggle-btn) { display: none !important; }
+.surface.is-collapsed .eye-toggle-btn { display: none; }
 .surface.is-collapsed > .section-head > .mod-toggle-btn { margin-left: auto; }
 :is(.pulse-grid, .split-2, .insights-grid, .arsenal-grid, .eng-split):has(> .is-collapsed):has(> :not(.is-collapsed)) {
   grid-template-columns: minmax(0, 1fr);

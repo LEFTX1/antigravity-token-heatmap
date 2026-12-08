@@ -12,29 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "20"
 
-      - name: Install Python test dependencies
-        run: python -m pip install --upgrade pip && pip install pytest "mcp>=1.2.0"
-
-      - name: Install and build frontend bundle
+      - name: Install frontend dependencies & verify ui/app.html bundle
         run: |
           npm ci --prefix frontend
-          npm run build --prefix frontend
+          node tests/test_frontend_build.js
+          git diff --exit-code ui/app.html
 
-      - name: Verify prebuilt ui/app.html is up to date
-        run: git diff --exit-code ui/app.html
+      - name: Run Rust unit & integration tests
+        run: cargo test --verbose
 
-      - name: Syntax check Python sources
-        run: python -m py_compile scripts/mcp_server.py scripts/heatmap/*.py
-
-      - name: Run pytest suite
-        run: pytest -v
+      - name: Verify release build compiles
+        run: cargo check --release

@@ -3,6 +3,11 @@ const PREF_THEME_LS_KEY = 'agy_token_heatmap_theme_v1';
 const PREF_PINNED_BADGES_KEY = 'agy_token_heatmap_pinned_badges_v1';
 const PREF_COLLAPSED_KEY = 'agy_token_heatmap_collapsed_v1';
 
+/** 判断模块当前是否已解除隐私脱敏（每次打开页面默认返回 false）。 */
+export function isModuleRevealed(state, modId) {
+  return Boolean(state?.unmaskedModules?.has?.(modId));
+}
+
 export function readLocalCollapsedSections() {
   try {
     const raw = window.localStorage?.getItem(PREF_COLLAPSED_KEY);
@@ -39,10 +44,34 @@ export function writePinnedBadges(ids) {
   } catch {}
 }
 
-export function getShowcaseMedals(badges, pinnedIds = [], count = 3) {
+const HALL_RANKS = [
+  [0, '初出茅庐 · 启航学徒', '#94a3b8'],
+  [12, '星火初燃 · 编码骑士', '#60a5fa'],
+  [25, '全栈领航 · 工程统帅', '#34d399'],
+  [42, '星穹铸造 · 苍穹架构师', '#f59e0b'],
+  [58, '传说破壁 · 算力宗师', '#22d3ee'],
+  [74, '神话降临 · 矩阵主宰', '#c084fc'],
+  [90, '永恒殿堂 · 奇点之主', '#f472b6'],
+];
+
+export function resolveHallRank(totalStars, maxStars) {
+  const safeMax = Math.max(1, Number(maxStars || 1));
+  const pct = Math.min(100, Math.round((Number(totalStars || 0) / safeMax) * 1000) / 10);
+  let idx = 0;
+  for (let i = 0; i < HALL_RANKS.length; i++) {
+    if (pct >= HALL_RANKS[i][0]) idx = i;
+  }
+  const cur = HALL_RANKS[idx];
+  const nxt = HALL_RANKS[idx + 1] || null;
+  const needStars = nxt ? Math.max(1, Math.ceil((nxt[0] / 100) * safeMax) - Number(totalStars || 0)) : 0;
+  return { title: cur[1], color: cur[2], pct, nextTitle: nxt ? nxt[1] : '', needStars };
+}
+
+export function getShowcaseMedals(badges, pinnedIds = [], count = 3, excludeIds = null) {
   const list = Array.isArray(badges) ? badges : [];
   if (!list.length) return [];
   const byId = new Map(list.map((b) => [b.id, b]));
+  const excluded = excludeIds ? new Set(excludeIds) : null;
   const picked = [];
   const used = new Set();
   for (const id of pinnedIds || []) {
@@ -56,6 +85,13 @@ export function getShowcaseMedals(badges, pinnedIds = [], count = 3) {
   const sorted = [...list].sort(
     (a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0)
   );
+  for (const m of sorted) {
+    if (!used.has(m.id) && (!excluded || !excluded.has(m.id))) {
+      picked.push(m);
+      used.add(m.id);
+      if (picked.length >= count) return picked;
+    }
+  }
   for (const m of sorted) {
     if (!used.has(m.id)) {
       picked.push(m);

@@ -266,6 +266,22 @@ export function renderRichLangIcon(name = '', color = '#64748b', size = 20) {
       <text x="10" y="13" text-anchor="middle" fill="#22c55e" font-size="8" font-weight="900" font-family="system-ui">C#</text>
     </svg>`;
   }
+  if (n === 'rust') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 20 20" class="lang-badge-svg" aria-hidden="true">
+      <rect x="1" y="1" width="18" height="18" rx="5.5" fill="#f97316" fill-opacity="0.18" stroke="#f97316" stroke-width="1.2"/>
+      <circle cx="10" cy="10" r="5.9" fill="none" stroke="#f97316" stroke-width="1.45" stroke-dasharray="2.1 1.45"/>
+      <circle cx="10" cy="10" r="4.3" fill="#ea580c" fill-opacity="0.22" stroke="#fdba74" stroke-width="0.65"/>
+      <text x="10" y="13.0" text-anchor="middle" fill="#fb923c" font-size="8.6" font-weight="900" font-family="Georgia,serif">R</text>
+    </svg>`;
+  }
+  if (n === 'kotlin') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 20 20" class="lang-badge-svg" aria-hidden="true">
+      <rect x="1" y="1" width="18" height="18" rx="5.5" fill="#a855f7" fill-opacity="0.18" stroke="#a855f7" stroke-width="1.2"/>
+      <polygon points="4.8,4.8 15.2,4.8 10,10 15.2,15.2 4.8,15.2" fill="#a855f7" fill-opacity="0.88"/>
+      <polygon points="4.8,4.8 10.6,4.8 4.8,10.6" fill="#38bdf8"/>
+      <polygon points="10,10 15.2,4.8 15.2,5.2 10.2,10.2 15.2,15.2 4.8,15.2" fill="#fb923c" fill-opacity="0.45"/>
+    </svg>`;
+  }
   if (n === '其他' || n === 'other') {
     return `<svg width="${size}" height="${size}" viewBox="0 0 20 20" class="lang-badge-svg" aria-hidden="true">
       <rect x="1" y="1" width="18" height="18" rx="5.5" fill="#64748b" fill-opacity="0.18" stroke="#64748b" stroke-width="1.2"/>
@@ -282,6 +298,14 @@ export function renderRichLangIcon(name = '', color = '#64748b', size = 20) {
     powershell: 'PS',
     sql: 'DB',
     yaml: 'YM',
+    toml: 'TM',
+    lua: 'Lu',
+    vue: 'V',
+    svelte: 'Sv',
+    svg: 'SV',
+    dart: 'Da',
+    swift: 'Sw',
+    'react jsx': 'JX',
     c: 'C',
     'c++': 'C+',
     java: 'Jv',

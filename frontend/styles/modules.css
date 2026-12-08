@@ -860,6 +860,29 @@
 }
 .lang-ribbon-chips::-webkit-scrollbar { display: none; }
 .lang-ribbon .lang-badge-chip { flex-shrink: 0; }
+.lang-badge-chip.is-more {
+  background: transparent; border: 1px dashed var(--border);
+  border-radius: 999px; padding: 1px 7px 1px 3px; cursor: pointer;
+  transition: border-color .16s ease, background .16s ease;
+}
+.lang-badge-chip.is-more:hover,
+.lang-badge-chip.is-more.is-active {
+  border-color: var(--accent); background: rgba(61, 224, 102, .08);
+}
+.lang-all-drawer {
+  display: flex; flex-wrap: wrap; gap: 6px 8px;
+  padding-top: 6px; margin-top: 2px;
+  border-top: 1px dashed var(--border);
+}
+.lang-all-item {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px 3px 5px; border-radius: 8px;
+  background: var(--surface-sub); border: 1px solid var(--border);
+  font-size: 11px; color: var(--fg);
+}
+.lang-all-name { font-weight: 700; color: var(--fg); }
+.lang-all-pct { font-weight: 800; color: var(--fg); }
+.lang-all-cnt { font-size: 10px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .lang-dna-bar.ribbon-bar { height: 7px; margin-bottom: 0; }
 .eng-metrics-pair { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .lang-dna-bar {
@@ -1257,20 +1280,31 @@
   border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
 }
 .finops-stat.is-saved .finops-v { font-size: 19px; }
-.ars-eco-chips, .proj-hero-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ars-eco-chips, .proj-hero-chips, .proj-domains-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.dom-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px; border-radius: 7px; font-size: 11px;
+  background: color-mix(in srgb, var(--surface-sub) 75%, transparent);
+  border: 1px solid var(--border); color: var(--fg-muted);
+}
+.dom-pill i, .dom-pick-pill i { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.dom-pill b { color: var(--fg); font-weight: 800; }
 .proj-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 4px 8px 4px 10px;
   border-radius: 999px;
   background: var(--surface-sub);
   border: 1px solid var(--border);
   font-size: 11.5px;
 }
 .proj-chip em { font-style: normal; font-size: 10px; font-weight: 800; color: var(--fg-muted); }
-.proj-chip strong { color: var(--fg); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj-chip strong { color: var(--fg); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-chip small { color: var(--accent); font-weight: 800; font-size: 11px; }
+.conv-dom-pill { cursor: pointer; border-color: color-mix(in srgb, var(--dc, var(--accent)) 38%, var(--border)); color: var(--fg); }
+.conv-dom-pill:hover { border-color: var(--dc, var(--accent)); background: color-mix(in srgb, var(--dc, var(--accent)) 14%, var(--surface-sub)); }
+.conv-dom-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--dc, var(--accent)); flex-shrink: 0; }
 .finops-k { font-size: 10px; font-weight: 600; color: var(--fg-muted); }
 .finops-v { font-size: 15px; font-weight: 900; color: var(--fg); margin-top: 2px; }
 .finops-v.accent { color: var(--accent); }

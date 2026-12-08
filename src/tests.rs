@@ -1,0 +1,911 @@
+use crate::aggregator::{collect_heatmap_data_with_roots, get_single_session_detail_with_roots};
+use crate::curve_analytics::{downsample_curve_points, extract_sparkline, CurveEvent};
+use crate::domains::classify_conversation_domain;
+use crate::flipbook_html::{build_flipbook_html, sanitize_report_payload, save_and_open_flipbook};
+use crate::live_sessions::collect_live_sessions_with_roots;
+use crate::metadata::{
+    clean_ai_reply_text, clean_user_prompt_body, compile_user_wildcard, normalize_cmd_bin,
+    strip_prefixes,
+};
+use crate::parser::parse_transcript;
+use crate::session_curve::{build_session_curve_with_roots, find_transcript_path_with_roots};
+use crate::storage::{clear_mem_cache, load_ui_prefs, save_ui_prefs};
+use crate::updater::{
+    apply_plugin_update_with, check_plugin_update_with, extract_changelog_section,
+    extract_github_slug, is_newer_version, parse_semver, safe_extract_zip, UPDATE_CACHE_FILENAME,
+};
+use chrono::{Duration, Utc};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use zip::write::SimpleFileOptions;
+
+fn make_temp_dir(tag: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("hm_rs_test_{tag}_{}_{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write_jsonl(path: &Path, rows: &[Value]) {
+    if let Some(p) = path.parent() {
+        fs::create_dir_all(p).unwrap();
+    }
+    let mut f = File::create(path).unwrap();
+    for r in rows {
+        writeln!(f, "{}", serde_json::to_string(r).unwrap()).unwrap();
+    }
+}
+
+fn write_jsonl_mtime(path: &Path, rows: &[Value], mtime_secs: Option<i64>) {
+    write_jsonl(path, rows);
+    if let Some(secs) = mtime_secs {
+        if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
+            let st = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs.max(0) as u64);
+            let _ = f.set_modified(st);
+        }
+    }
+}
+
+fn iso_at(base: chrono::DateTime<Utc>, offset_sec: i64) -> String {
+    (base + Duration::seconds(offset_sec)).to_rfc3339()
+}
+
+// ---------- 1. Parser, metadata & phrases tests ----------
+
+#[test]
+fn test_prompt_and_ai_reply_cleaning() {
+    let wrapped = "<ADDITIONAL_METADATA>secret</ADDITIONAL_METADATA>\n<USER_REQUEST>\n  帮我修复 [Attachment: a.png] 登录问题  \n</USER_REQUEST>";
+    assert_eq!(clean_user_prompt_body(wrapped), "帮我修复 登录问题");
+
+    let ai_reply = "好的，我先排查核心逻辑。\n```python\nprint('直接修复')\n```\n请查看 [代码文档](file:///C:/repo/app.py) 和 https://example.com 。";
+    let cleaned = clean_ai_reply_text(ai_reply);
+    assert!(cleaned.contains("核心逻辑"));
+    assert!(cleaned.contains("代码文档"));
+    assert!(!cleaned.contains("print"));
+    assert!(!cleaned.contains("https://"));
+    assert!(!cleaned.contains("C:\\repo"));
+
+    assert_eq!(strip_prefixes("🟢 [🟠 120k] 核心功能优化"), "核心功能优化");
+    assert_eq!(normalize_cmd_bin("cd /d C:\\proj; $env:FOO='1'; python3 -m pytest"), "python");
+    assert_eq!(normalize_cmd_bin("Get-ChildItem -Recurse"), "powershell");
+    assert_eq!(
+        normalize_cmd_bin(r#""$env:PATH = \"$env:USERPROFILE\\.cargo\\bin;$env:PATH\"; Set-Location \"C:\\proj\"; cargo build --release""#),
+        "cargo"
+    );
+    assert_eq!(
+        normalize_cmd_bin(r#"$env:RUSTFLAGS = "-C target-cpu=native"; cargo test --quiet"#),
+        "cargo"
+    );
+    assert_eq!(normalize_cmd_bin("rustc --version"), "rustc");
+
+    let rx = compile_user_wildcard("帮我*修复?").unwrap();
+    assert!(rx.is_match("帮我把这个问题修复了"));
+    assert!(!rx.is_match("直接重启"));
+}
+
+#[test]
+fn test_parse_transcript_autonomy_tools_and_ai_stats() {
+    let tmp = make_temp_dir("parse");
+    let tr = tmp.join("transcript.jsonl");
+    write_jsonl(
+        &tr,
+        &[
+            json!({
+                "source": "USER_EXPLICIT",
+                "content": "<USER_REQUEST>继续完成核心模块重构并验证</USER_REQUEST>",
+                "created_at": "2026-12-01T10:00:00+08:00"
+            }),
+            json!({
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-12-01T10:01:00+08:00",
+                "input_tokens": 1200,
+                "cache_read_tokens": 4800,
+                "output_tokens": 350,
+                "thinking": "思考链路内容",
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "C:/proj/src/main.py"}},
+                    {"name": "edit_file", "args": {"Path": "C:/proj/src/main.py"}}
+                ]
+            }),
+            json!({
+                "source": "MODEL",
+                "type": "PLANNER_RESPONSE",
+                "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-12-01T10:02:00+08:00",
+                "input_tokens": 800,
+                "cache_read_tokens": 5200,
+                "output_tokens": 450,
+                "content": "**已完成**重构并验证通过：\n| 项 | 状态 |\n| --- | --- |\n| 单测 | 直接通过 |\n```bash\npytest\n```",
+                "tool_calls": [{"name": "run_command", "args": {"CommandLine": "pytest -q"}}]
+            }),
+        ],
+    );
+
+    let parsed = parse_transcript(&tr, "").unwrap();
+    assert!(parsed.get("top_runs").is_none());
+    assert_eq!(parsed["run_durations"], json!([2.0]));
+    assert_eq!(parsed["max_parallel_tools"], json!(2));
+    assert_eq!(parsed["multi_tool_steps"], json!(1));
+    assert_eq!(parsed["prompt_events"], json!([["继续完成核心模块重构并验证", 2.0, 3]]));
+    assert_eq!(parsed["ai_stats"][0], json!(1));
+    assert_eq!(parsed["ai_stats"][2], json!(1));
+    assert_eq!(parsed["ai_stats"][3], json!(1));
+    assert_eq!(parsed["ai_stats"][4], json!(1));
+    assert_eq!(parsed["ai_rules"]["ai_direct"], json!([1, 1]));
+    assert_eq!(parsed["ai_rules"]["ai_done"], json!([1, 1]));
+    assert_eq!(parsed["ai_rules"]["ai_verify"], json!([1, 1]));
+    let ufs = parsed["unique_files"].as_array().unwrap();
+    assert_eq!(ufs.len(), 1);
+    assert_eq!(ufs[0].as_str().unwrap().len(), 12);
+    let frw = parsed["file_rw"]["c:/proj/src/main.py"].as_array().unwrap();
+    assert_eq!(frw[0], json!(1));
+    assert_eq!(frw[1], json!(1));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+// ---------- 2. Aggregator & prefs tests ----------
+
+#[test]
+fn test_collect_heatmap_data_and_session_detail_and_prefs() {
+    let tmp = make_temp_dir("agg");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    let cid = "11111111-1111-1111-1111-111111111111";
+    let child_cid = "22222222-2222-2222-2222-222222222222";
+
+    let tr_main = app_root.join("brain").join(cid).join(".system_generated/logs/transcript.jsonl");
+    write_jsonl(
+        &tr_main,
+        &[
+            json!({"source": "USER_EXPLICIT", "content": "帮我分析核心模块并直接修复", "created_at": "2026-12-01T09:00:00+08:00"}),
+            json!({
+                "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-high",
+                "created_at": "2026-12-01T09:03:00+08:00",
+                "input_tokens": 2000, "cache_read_tokens": 8000, "output_tokens": 1000,
+                "content": "已完成排查，采用特制火星协议验证。",
+                "tool_calls": [{"name": "edit_file", "args": {"Path": "C:/repo/demo/core.py"}}]
+            }),
+        ],
+    );
+
+    let tr_child = app_root.join("brain").join(child_cid).join(".system_generated/logs/transcript.jsonl");
+    write_jsonl(
+        &tr_child,
+        &[json!({
+            "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-3.8-flash",
+            "created_at": "2026-12-01T09:04:00+08:00",
+            "input_tokens": 500, "cache_read_tokens": 1500, "output_tokens": 300
+        })],
+    );
+
+    let conn = Connection::open(app_root.join("conversation_summaries.db")).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, parent_conversation_id TEXT, workspace_uris TEXT, nesting_depth INTEGER)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)",
+        (cid, "🟢 主对话测试", "", r#"["file:///C:/repo/demo"]"#, 0i64),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)",
+        (child_cid, "子代理", cid, r#"["file:///C:/repo/demo"]"#, 1i64),
+    )
+    .unwrap();
+    drop(conn);
+
+    clear_mem_cache();
+    let saved = save_ui_prefs(
+        Some(&data_dir),
+        Some(65),
+        Some("dark"),
+        Some(&["分析*修复".to_string()]),
+        Some(&["火星协议".to_string()]),
+        Some(&["sec_finops".to_string()]),
+        Some(&["out_total".to_string(), "bad id!".to_string()]),
+        None,
+        None,
+    );
+    assert_eq!(saved["granularity"], json!(65));
+    assert_eq!(saved["themeMode"], json!("dark"));
+    assert_eq!(saved["pinnedBadges"], json!(["out_total"]));
+    let loaded = load_ui_prefs(Some(&data_dir));
+    assert_eq!(loaded["customAiPhrases"], json!(["火星协议"]));
+
+    let roots = vec![app_root.clone()];
+    let payload = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    assert_eq!(payload["summary"]["mainConvs"], json!(1));
+    assert_eq!(payload["summary"]["subConvs"], json!(1));
+    assert_eq!(payload["summary"]["totalFresh"], json!(3800));
+    assert_eq!(payload["achievements"].as_array().unwrap().len(), 63);
+    assert!(payload["autonomy"].get("topRuns").is_none());
+    assert!(payload["promptPhrases"].get("topExact").is_none());
+
+    let custom_u = payload["promptPhrases"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pattern"] == "分析*修复")
+        .unwrap();
+    assert_eq!(custom_u["count"], json!(1));
+
+    let custom_ai = payload["aiPhrases"]["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pattern"] == "火星协议")
+        .unwrap();
+    assert_eq!(custom_ai["replyCount"], json!(1));
+
+    let det = get_single_session_detail_with_roots(&roots, Some(&data_dir), cid).unwrap();
+    assert_eq!(det["title"], json!("主对话测试"));
+    assert_eq!(det["subConvsCount"], json!(1));
+    assert!(get_single_session_detail_with_roots(&roots, Some(&data_dir), "../escape").is_none());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+// ---------- 3. Domain classification & umbrella isolation tests ----------
+
+#[test]
+fn test_domain_classification_and_umbrella_isolation() {
+    let tmp = make_temp_dir("dom");
+
+    let web_dir = tmp.join("web_app");
+    fs::create_dir_all(&web_dir).unwrap();
+    fs::write(web_dir.join("package.json"), r#"{"dependencies": {"react": "^19.0.0"}}"#).unwrap();
+    let tsx = web_dir.join("App.tsx");
+    fs::write(&tsx, "export default function App(){}").unwrap();
+    let cls_web = classify_conversation_domain(
+        "优化仪表盘前端组件",
+        &json!({
+            "exts": {".tsx": 8, ".css": 4},
+            "write_exts": {".tsx": 5, ".css": 2},
+            "mcps": {}, "cmds": {},
+            "tools": {"edit_file": 7},
+            "file_rw": { tsx.to_string_lossy().to_string(): [2, 5, ".tsx", "App.tsx", "web_app"] },
+            "calls": 20, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_web["workDomainKey"], json!("web_ui"));
+    assert_eq!(cls_web["workConfidence"], json!("high"));
+
+    let mob_dir = tmp.join("android_app");
+    fs::create_dir_all(&mob_dir).unwrap();
+    fs::write(mob_dir.join("build.gradle.kts"), "plugins { id(\"com.android.application\") }").unwrap();
+    let kt = mob_dir.join("MainActivity.kt");
+    fs::write(&kt, "class MainActivity").unwrap();
+    let cls_mob = classify_conversation_domain(
+        "重构 Android 手环同步页面",
+        &json!({
+            "exts": {".kt": 15, ".xml": 4},
+            "write_exts": {".kt": 12},
+            "mcps": {"android-cli": 4}, "cmds": {"adb": 5},
+            "tools": {"edit_file": 12, "run_command": 5},
+            "file_rw": { kt.to_string_lossy().to_string(): [3, 12, ".kt", "MainActivity.kt", "android_app"] },
+            "calls": 60, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_mob["workDomainKey"], json!("app_client"));
+    let mob_tags: Vec<&str> = cls_mob["workTechTags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(mob_tags.contains(&"Android") && mob_tags.contains(&"Kotlin"));
+
+    let cls_res = classify_conversation_domain(
+        "行业财报对比分析",
+        &json!({
+            "exts": {}, "write_exts": {}, "mcps": {}, "cmds": {},
+            "tools": {"search_web": 8, "read_url_content": 5},
+            "file_rw": {}, "calls": 10, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_res["workDomainKey"], json!("research_doc"));
+
+    let cls_ambig = classify_conversation_domain(
+        "杂项文件调整",
+        &json!({
+            "exts": {".json": 3, ".py": 2},
+            "write_exts": {".py": 1},
+            "mcps": {}, "cmds": {},
+            "tools": {"write_to_file": 1},
+            "file_rw": {}, "calls": 3, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_ambig["workDomainKey"], json!("general_dev"));
+    assert_eq!(cls_ambig["workConfidence"], json!("low"));
+
+    // Umbrella folder isolation
+    let umbrella = tmp.join("temp");
+    fs::create_dir_all(&umbrella).unwrap();
+    fs::write(umbrella.join("package.json"), r#"{"dependencies": {"react": "^19.0.0"}}"#).unwrap();
+    let vid_dir = umbrella.join("clip_render");
+    fs::create_dir_all(&vid_dir).unwrap();
+    let py_file = vid_dir.join("render_video.py");
+    fs::write(&py_file, "# ffmpeg wrapper\n").unwrap();
+    let cls_vid = classify_conversation_domain(
+        "短视频混剪自动导出",
+        &json!({
+            "exts": {".py": 12, ".mp4": 4},
+            "write_exts": {".py": 8},
+            "mcps": {"capcut-mcp": 3},
+            "cmds": {"ffmpeg": 6},
+            "tools": {"run_command": 6, "write_to_file": 8},
+            "file_rw": { py_file.to_string_lossy().to_string(): [4, 8] },
+            "calls": 20, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_vid["workDomainKey"], json!("media_create"));
+
+    let cls_fin = classify_conversation_domain(
+        "Sandisk 财报与估值追踪",
+        &json!({
+            "exts": {".md": 2}, "write_exts": {".md": 1},
+            "mcps": {}, "cmds": {},
+            "tools": {"search_web": 10},
+            "file_rw": { umbrella.join("notes.md").to_string_lossy().to_string(): [1, 1] },
+            "calls": 12, "errors": 0
+        }),
+        "",
+    );
+    assert_eq!(cls_fin["workDomainKey"], json!("research_doc"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_manual_conv_tag_override_and_aggregator_rollup() {
+    let tmp = make_temp_dir("dom_rollup");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let cid1 = "33333333-3333-3333-3333-333333333333";
+    let cid2 = "44444444-4444-4444-4444-444444444444";
+
+    write_jsonl(
+        &app_root.join("brain").join(cid1).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"source": "USER_EXPLICIT", "content": "运行脚本处理数据", "created_at": "2026-12-01T10:00:00+08:00"}),
+            json!({
+                "source": "MODEL", "model": "gemini-4-hydrogen", "created_at": "2026-12-01T10:02:00+08:00",
+                "input_tokens": 3000, "cache_read_tokens": 9000, "output_tokens": 1200,
+                "tool_calls": [{"name": "write_to_file", "args": {"TargetFile": "temp-misc/app.py"}}]
+            }),
+        ],
+    );
+    write_jsonl(
+        &app_root.join("brain").join(cid2).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"source": "USER_EXPLICIT", "content": "分析财报与行业趋势", "created_at": "2026-12-01T11:00:00+08:00"}),
+            json!({
+                "source": "MODEL", "model": "gemini-4-hydrogen", "created_at": "2026-12-01T11:02:00+08:00",
+                "input_tokens": 2000, "cache_read_tokens": 6000, "output_tokens": 800,
+                "tool_calls": [
+                    {"name": "search_web", "args": {"query": "semiconductor earnings"}},
+                    {"name": "search_web", "args": {"query": "revenue forecast"}}
+                ]
+            }),
+        ],
+    );
+
+    let conn = Connection::open(app_root.join("conversation_summaries.db")).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, parent_conversation_id TEXT, workspace_uris TEXT, nesting_depth INTEGER)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)",
+        (cid1, "匿名战局一", "", r#"["file:///D:/work/temp-misc"]"#, 0i64),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)",
+        (cid2, "匿名战局二", "", r#"["file:///D:/work/temp-misc"]"#, 0i64),
+    )
+    .unwrap();
+    drop(conn);
+
+    clear_mem_cache();
+    let mut tags = HashMap::new();
+    tags.insert(cid1.to_string(), "能源数字孪生".to_string());
+    save_ui_prefs(Some(&data_dir), None, None, None, None, None, None, None, Some(&tags));
+    let prefs = load_ui_prefs(Some(&data_dir));
+    assert_eq!(prefs["convTags"][cid1], json!("能源数字孪生"));
+
+    let roots = vec![app_root.clone()];
+    let payload = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    assert_eq!(payload["summary"]["mainConvs"], json!(2));
+    assert_eq!(payload["summary"]["domainCount"], json!(2));
+    assert!(payload["projects"][0].get("domainKey").is_none());
+
+    assert_eq!(payload["convDetails"][cid1]["workDomainLabel"], json!("能源数字孪生"));
+    assert_eq!(payload["convDetails"][cid1]["isManualDomain"], json!(true));
+    assert_eq!(payload["convDetails"][cid2]["workDomainKey"], json!("research_doc"));
+
+    let single = get_single_session_detail_with_roots(&roots, Some(&data_dir), cid1).unwrap();
+    assert_eq!(single["workDomainLabel"], json!("能源数字孪生"));
+
+    let mut clear_tags = HashMap::new();
+    clear_tags.insert(cid1.to_string(), "".to_string());
+    save_ui_prefs(Some(&data_dir), None, None, None, None, None, None, None, Some(&clear_tags));
+    let payload2 = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    assert_eq!(payload2["convDetails"][cid1]["isManualDomain"], json!(false));
+    assert_eq!(payload2["convDetails"][cid1]["workDomainKey"], json!("general_dev"));
+    assert_eq!(payload2["convDetails"][cid1]["workConfidence"], json!("low"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+// ---------- 4. Live curves, incremental parse, subagent rollup, sorting, LTTB ----------
+
+#[test]
+fn test_session_curve_checkpoint_and_surge_attribution() {
+    let tmp = make_temp_dir("curve_surge");
+    let app_root = tmp.join("antigravity");
+    let now_dt = Utc::now();
+    let base_dt = now_dt - Duration::minutes(10);
+    let fp = app_root.join("brain/conv_main_001/.system_generated/logs/transcript.jsonl");
+    write_jsonl(
+        &fp,
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_dt, 0), "content": "先检查项目配置"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 1, "created_at": iso_at(base_dt, 20), "input_tokens": 10_000, "cache_read_tokens": 0, "output_tokens": 500}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 2, "created_at": iso_at(base_dt, 50), "input_tokens": 3_000, "cache_read_tokens": 10_000, "output_tokens": 400}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 3, "created_at": iso_at(base_dt, 80), "input_tokens": 4_000, "cache_read_tokens": 13_000, "output_tokens": 500}),
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 4, "created_at": iso_at(base_dt, 110), "content": "全量扫描仓库 500 个文件并生成架构审计报告"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 5, "created_at": iso_at(base_dt, 140), "input_tokens": 85_000, "cache_read_tokens": 17_000, "output_tokens": 4_000}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 6, "created_at": iso_at(base_dt, 175), "input_tokens": 40_000, "cache_read_tokens": 100_000, "output_tokens": 2_000}),
+            json!({"type": "CHECKPOINT", "step_index": 7, "created_at": iso_at(base_dt, 200)}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 8, "created_at": iso_at(base_dt, 220), "input_tokens": 4_000, "cache_read_tokens": 16_000, "output_tokens": 600}),
+        ],
+    );
+
+    let roots = vec![app_root];
+    let curve = build_session_curve_with_roots(
+        &roots,
+        "conv_main_001",
+        &[],
+        true,
+        None,
+        0.0,
+        Some(now_dt.timestamp() as f64),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(curve["ctxBirth"], json!(10_000));
+    assert_eq!(curve["checkpoints"], json!(1));
+    assert_eq!(curve["calls"], json!(6));
+
+    let pts = curve["points"].as_array().unwrap();
+    assert_eq!(pts[0]["k"], json!("B"));
+    assert_eq!(pts[0]["s"], json!(0));
+    assert_eq!(pts[0]["cf"], json!(0));
+
+    let ckpt_pts: Vec<&Value> = pts.iter().filter(|p| p["ckpt"].as_bool().unwrap_or(false)).collect();
+    assert_eq!(ckpt_pts.len(), 1);
+    assert_eq!(ckpt_pts[0]["rec"], json!(120_000));
+
+    let surge_pts: Vec<&Value> = pts.iter().filter(|p| p["surge"].as_bool().unwrap_or(false)).collect();
+    assert!(!surge_pts.is_empty());
+    let pmap = curve["promptsMap"].as_object().unwrap();
+    assert!(surge_pts.iter().any(|p| {
+        let tid = p["tid"].as_i64().unwrap_or(0).to_string();
+        pmap.get(&tid)
+            .and_then(|v| v["p"].as_str())
+            .is_some_and(|s| s.contains("全量扫描仓库 500 个文件"))
+    }));
+    assert!(curve["topPrompts"][0]["prompt"]
+        .as_str()
+        .unwrap()
+        .starts_with("全量扫描仓库 500 个文件"));
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_incremental_tail_parse_zoom_slice_and_validation() {
+    let tmp = make_temp_dir("curve_inc");
+    let app_root = tmp.join("antigravity");
+    let roots = vec![app_root.clone()];
+
+    assert!(find_transcript_path_with_roots("../etc/passwd", &roots).is_none());
+    assert!(build_session_curve_with_roots(&roots, "bad/id", &[], true, None, 0.0, None, None, None).is_none());
+
+    let now_dt = Utc::now();
+    let base_dt = now_dt - Duration::minutes(15);
+    let fp = app_root.join("brain/conv_inc_002/.system_generated/logs/transcript.jsonl");
+    write_jsonl(
+        &fp,
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_dt, 0), "content": "第一步初始化"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 1, "created_at": iso_at(base_dt, 20), "input_tokens": 5_000, "cache_read_tokens": 0, "output_tokens": 400}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 2, "created_at": iso_at(base_dt, 50), "input_tokens": 3_000, "cache_read_tokens": 5_000, "output_tokens": 500}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 3, "created_at": iso_at(base_dt, 80), "input_tokens": 4_000, "cache_read_tokens": 8_000, "output_tokens": 600}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 4, "created_at": iso_at(base_dt, 110), "input_tokens": 3_500, "cache_read_tokens": 11_000, "output_tokens": 450}),
+        ],
+    );
+
+    let c1 = build_session_curve_with_roots(&roots, "conv_inc_002", &[], true, None, 0.0, Some(now_dt.timestamp() as f64), None, None).unwrap();
+    assert_eq!(c1["totalRawPoints"], json!(5));
+    assert_eq!(c1["totalFresh"], json!(5400 + 3500 + 4600 + 3950));
+
+    {
+        let mut f = fs::OpenOptions::new().append(true).open(&fp).unwrap();
+        writeln!(f, "{}", json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 5, "created_at": iso_at(base_dt, 140), "content": "追加性能剖析"})).unwrap();
+        writeln!(f, "{}", json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 6, "created_at": iso_at(base_dt, 170), "input_tokens": 12_000, "cache_read_tokens": 12_000, "output_tokens": 1_200})).unwrap();
+    }
+
+    let c2 = build_session_curve_with_roots(&roots, "conv_inc_002", &[], true, None, 0.0, Some(now_dt.timestamp() as f64), None, None).unwrap();
+    assert_eq!(c2["totalRawPoints"], json!(6));
+    assert_eq!(c2["totalFresh"], json!(c1["totalFresh"].as_i64().unwrap() + 13_200));
+
+    let zoomed = build_session_curve_with_roots(&roots, "conv_inc_002", &[], true, None, 0.0, Some(now_dt.timestamp() as f64), Some(2), Some(4)).unwrap();
+    assert_eq!(zoomed["isZoomSlice"], json!(true));
+    assert!(zoomed["points"].as_array().unwrap().len() < c2["totalRawPoints"].as_u64().unwrap() as usize);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_subagent_rollup_cache_miss_live_tip_and_sorting() {
+    let tmp = make_temp_dir("live_sort");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    let roots = vec![app_root.clone()];
+    let now_dt = Utc::now();
+    let base_dt = now_dt - Duration::minutes(8);
+
+    write_jsonl(
+        &app_root.join("brain/conv_parent_003/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_dt, 0), "content": "启动子代理并发分析"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "claude-opus-4-6-thinking", "step_index": 1, "created_at": iso_at(base_dt, 20), "input_tokens": 8_000, "cache_read_tokens": 0, "output_tokens": 500}),
+            json!({"type": "PLANNER_RESPONSE", "model": "claude-opus-4-6-thinking", "step_index": 2, "created_at": iso_at(base_dt, 60), "input_tokens": 32_000, "cache_read_tokens": 0, "output_tokens": 1_500}),
+        ],
+    );
+    write_jsonl(
+        &app_root.join("brain/conv_child_003/.system_generated/logs/transcript.jsonl"),
+        &[json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 1, "created_at": iso_at(base_dt, 35), "input_tokens": 14_000, "cache_read_tokens": 0, "output_tokens": 1_000})],
+    );
+
+    let live_snap = json!({"ctxUsed": 185_000, "ctxMax": 200_000, "ctxStepIndex": 4});
+    let with_sub = build_session_curve_with_roots(
+        &roots,
+        "conv_parent_003",
+        &["conv_child_003".to_string()],
+        true,
+        Some(&live_snap),
+        0.0,
+        Some(now_dt.timestamp() as f64),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(with_sub["hasSubagents"], json!(true));
+    assert_eq!(with_sub["subFresh"], json!(15_000));
+    assert_eq!(with_sub["ctxCurrent"], json!(185_000));
+    assert!(with_sub["points"].as_array().unwrap().iter().any(|p| p["k"] == "L" && p["ctx"] == 185_000));
+    assert!(with_sub["points"].as_array().unwrap().iter().any(|p| p["miss"].as_bool().unwrap_or(false)));
+
+    let without_sub = build_session_curve_with_roots(
+        &roots,
+        "conv_parent_003",
+        &["conv_child_003".to_string()],
+        false,
+        Some(&live_snap),
+        0.0,
+        Some(now_dt.timestamp() as f64),
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(without_sub["subFresh"], json!(0));
+
+    // Sorting & live sessions
+    let base_a = now_dt - Duration::minutes(10);
+    let base_b = now_dt - Duration::minutes(25);
+    let base_old = now_dt - Duration::days(2);
+    write_jsonl_mtime(
+        &app_root.join("brain/conv_run_a/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_a, 0), "content": "低耗高燃速任务"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 1, "created_at": iso_at(base_a, 540), "input_tokens": 10_000, "cache_read_tokens": 0, "output_tokens": 1_000}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 2, "created_at": iso_at(base_a, 555), "input_tokens": 25_000, "cache_read_tokens": 10_000, "output_tokens": 2_000}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-flash", "step_index": 3, "created_at": iso_at(base_a, 570), "input_tokens": 12_000, "cache_read_tokens": 35_000, "output_tokens": 1_000}),
+        ],
+        Some((base_a + Duration::seconds(570)).timestamp()),
+    );
+    write_jsonl_mtime(
+        &app_root.join("brain/conv_run_b/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_b, 0), "content": "高成本大规模审计任务"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "claude-opus-4-6-thinking", "step_index": 1, "created_at": iso_at(base_b, 10), "input_tokens": 150_000, "cache_read_tokens": 0, "output_tokens": 10_000}),
+            json!({"type": "PLANNER_RESPONSE", "model": "claude-opus-4-6-thinking", "step_index": 2, "created_at": iso_at(base_b, 310), "input_tokens": 140_000, "cache_read_tokens": 150_000, "output_tokens": 8_000}),
+        ],
+        Some((base_b + Duration::seconds(310)).timestamp()),
+    );
+    write_jsonl_mtime(
+        &app_root.join("brain/conv_idle_old/.system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(base_old, 0), "content": "历史归档对话"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3-pro", "step_index": 1, "created_at": iso_at(base_old, 30), "input_tokens": 4_000, "cache_read_tokens": 0, "output_tokens": 200}),
+        ],
+        Some((base_old + Duration::seconds(30)).timestamp()),
+    );
+
+    let fake_rt = json!({
+        "connected": true,
+        "runtimeMap": {
+            "conv_run_a": {"runState": "running", "title": "高燃速任务 A", "workspace": "ws-alpha", "hasBgTask": true, "bgTasks": [{"summary": "npm test"}], "createdTs": base_a.timestamp() as f64, "lastModifiedTs": now_dt.timestamp() as f64},
+            "conv_run_b": {"runState": "running", "title": "高消耗任务 B", "workspace": "ws-beta", "hasBgTask": false, "createdTs": base_b.timestamp() as f64, "lastModifiedTs": (base_b + Duration::seconds(310)).timestamp() as f64},
+        },
+        "liveSnapshots": {
+            "conv_run_a": {"ctxUsed": 180_000, "ctxMax": 200_000, "ctxStepIndex": 4, "tokenGroups": [{"name": "chat", "tokens": 120_000}]},
+            "conv_run_b": {"ctxUsed": 290_000, "ctxMax": 512_000, "ctxStepIndex": 2},
+        },
+    });
+
+    let res_fresh = collect_live_sessions_with_roots(&roots, Some(&data_dir), "running", "fresh", "desc", true, "", "", true, 40, Some(&fake_rt));
+    assert_eq!(res_fresh["connected"], json!(true));
+    assert_eq!(res_fresh["counts"]["running"], json!(2));
+    assert_eq!(res_fresh["sessions"][0]["id"], json!("conv_run_b"));
+
+    for (sort_k, expected) in [
+        ("rate", "conv_run_a"),
+        ("ctx", "conv_run_a"),
+        ("surge", "conv_run_b"),
+        ("usd", "conv_run_b"),
+        ("calls", "conv_run_a"),
+        ("recent", "conv_run_a"),
+    ] {
+        let r = collect_live_sessions_with_roots(&roots, Some(&data_dir), "running", sort_k, "desc", true, "", "", true, 40, Some(&fake_rt));
+        assert_eq!(r["sessions"][0]["id"], json!(expected), "sort_by={sort_k}");
+    }
+
+    let r_q = collect_live_sessions_with_roots(&roots, Some(&data_dir), "all", "fresh", "desc", true, "", "ws-beta", true, 40, Some(&fake_rt));
+    assert_eq!(r_q["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(r_q["sessions"][0]["id"], json!("conv_run_b"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_downsample_and_sparkline_preserve_landmarks() {
+    let mut pts = vec![json!({"s": 0, "t": 1000.0, "k": "B", "in": 0, "out": 0, "ctx": 0, "cf": 0})];
+    let mut cf = 0i64;
+    for s in 1..260i64 {
+        cf += 2000;
+        pts.push(json!({
+            "s": s, "t": 1000.0 + (s as f64) * 5.0, "k": "M",
+            "in": 1800, "out": 200, "ctx": (s * 1000).min(200_000), "cf": cf,
+            "surge": s == 77, "ckpt": s == 140, "msw": s == 190
+        }));
+    }
+    pts.push(json!({"s": 260, "t": 2500.0, "k": "L", "in": 500, "out": 0, "ctx": 150_000, "cf": cf + 500}));
+
+    let sampled = downsample_curve_points(&pts, 60);
+    assert!(sampled.len() <= 64);
+    let kept: HashSet<i64> = sampled.iter().filter_map(|p| p["s"].as_i64()).collect();
+    for landmark in [0, 1, 77, 139, 140, 190, 260] {
+        assert!(kept.contains(&landmark), "missing landmark {landmark}");
+    }
+
+    let evs: Vec<CurveEvent> = (0..40)
+        .map(|i| CurveEvent {
+            s: i,
+            t: 1000.0 + (i as f64) * 5.0,
+            in_t: 1500,
+            ca_t: 0,
+            out_t: 200,
+            ctx: 5000 + i * 2000,
+            usd: 0.0,
+            m: String::new(),
+            tid: 0,
+            ckpt: false,
+            rec: 0,
+            miss: false,
+            msw: false,
+            note: String::new(),
+        })
+        .collect();
+    let (sp_c, sp_x) = extract_sparkline(&evs, &[], 0, 200_000, 24);
+    assert_eq!(sp_c.len(), 24);
+    assert_eq!(sp_x.len(), 24);
+    assert_eq!(sp_c[0], 0);
+    assert_eq!(*sp_c.last().unwrap(), 100);
+}
+
+// ---------- 5. Flipbook HTML & privacy erasure tests ----------
+
+#[test]
+fn test_flipbook_privacy_erasure_and_export() {
+    let tmp = make_temp_dir("flipbook");
+    let raw_data = json!({
+        "windowDays": 0,
+        "firstDate": "2026-01-05",
+        "lastDate": "2026-12-01",
+        "summary": {"activeDays": 45, "currentStreak": 8, "longestStreak": 15, "totalCalls": 9800, "mainConvs": 80, "subConvs": 24, "totalOutput": 12_500_000, "totalFresh": 68_000_000, "totalProcessed": 340_000_000, "cacheHitRate": 86.4, "avgDailyFresh": 1_510_000, "avgDailyCalls": 218, "thinkingCalls": 1200, "thinkingChars": 4_500_000, "threeBodyBooks": 10.6, "devYears": 2.5, "paperHeightMeters": 1.17, "estCodeLines": 1_388_888, "a4Pages": 11_718, "uniqueFilesCount": 520, "newFileWrites": 310, "domainCount": 4, "distinctLangs": 8},
+        "tools": {"total": 4200, "writes": 1100, "reads": 1500, "commands": 1200, "webSearches": 400},
+        "finops": {"totalSavedUsd": 420.5, "savedPct": 72.1, "totalActualUsd": 162.8},
+        "chronotype": {"icon": "owl", "title": "凌晨战神", "desc": "00–05 占比 42%", "peakHr": 2, "hourlyCalls": [400,500,700,600,450,350,100,80,90,120,140,160,200,220,240,210,190,180,170,220,260,300,320,350], "hourlyFresh": vec![0; 24]},
+        "leverage": {"userPrompts": 1200, "outChars": 9_375_000, "charRatio": 92.5, "toolsPerPrompt": 3.5, "editHitRate": 95.2, "longestFlowHours": 6.5, "totalFlowHours": 112.0},
+        "autonomy": {"maxMin": 195.0, "longRunsCount": 32, "p90Min": 22.5, "maxParallelTools": 11},
+        "contextHealth": {"maxCtx": 820_000, "totalCheckpoints": 44},
+        "peakDay": {"date": "2026-10-18", "fresh": 18_500_000, "output": 2_400_000, "calls": 920, "convs": 6, "topConvs": [{"id": "c1", "title": "SECRET_PROJECT_ALPHA 内部重构", "calls": 400, "fresh": 12_000_000}]},
+        "models": [{"model": "gemini-4-hydrogen", "displayName": "Gemini 4 Hydrogen", "calls": 7000, "fresh": 50_000_000, "output": 9_000_000, "sharePct": 73.5, "cacheHitRate": 88.2}],
+        "languages": [{"name": "Rust", "pct": 48.0, "count": 480, "color": "#dea584"}],
+        "workDomains": [{"key": "ai_agent", "label": "AI 与智能体开发", "color": "#3de066", "convs": 35, "calls": 4200, "fresh": 30_000_000, "output": 5_000_000, "pct": 44.1, "techTags": ["Rust", "MCP"]}],
+        "radarStats": [{"key": "code", "label": "代码铸造", "score": 88, "detail": "d", "formula": "f"}],
+        "achievements": [{"id": "out_total", "title": "著作等身", "level": 4, "tier": "白银", "cur": 12.5, "unit": "M", "desc": "desc", "unlocked": true, "pct": 56}],
+        "promptPhrases": {"totalPrompts": 1200, "rules": [
+            {"label": "继续*", "count": 300, "avgTools": 4.2, "avgMin": 3.5, "isCustom": false},
+            {"label": "SECRET_CUSTOM_KEYWORD_999", "count": 120, "avgTools": 3.0, "avgMin": 2.0, "isCustom": true}
+        ]},
+        "aiPhrases": {"totalReplies": 1500, "avgChars": 480, "boldPct": 68.0, "tablePct": 22.0, "codePct": 54.0, "apologyPct": 2.1},
+        "days": {"2026-01-05": {"calls": 120, "fresh": 1_200_000, "output": 200_000}, "2026-10-18": {"calls": 920, "fresh": 18_500_000, "output": 2_400_000}},
+        "convIndex": [{"id": "c0", "title": "SECRET_FIRST_CHAT_NAME", "firstDate": "2026-01-05", "calls": 60, "fresh": 900_000}],
+        "topConvs": [{"id": "c1", "title": "SECRET_PROJECT_ALPHA 内部重构", "calls": 400, "fresh": 12_000_000, "output": 1_800_000}],
+        "swarm": {"parents": 8, "subs": 24, "maxChildren": 9, "topParents": [{"id": "c1", "title": "SECRET_SWARM_LEADER"}]},
+    });
+
+    let pub_payload = sanitize_report_payload(&raw_data, true, true);
+    let pub_html = build_flipbook_html(&raw_data, true, true);
+    assert_eq!(pub_payload["sharePublic"], json!(true));
+    assert!(!pub_html.contains("SECRET_PROJECT_ALPHA"));
+    assert!(!pub_html.contains("SECRET_FIRST_CHAT_NAME"));
+    assert!(!pub_html.contains("SECRET_CUSTOM_KEYWORD_999"));
+    assert!(!pub_html.contains("SECRET_SWARM_LEADER"));
+    assert!(pub_html.contains("物理脱敏安全分享版"));
+    assert!(pub_html.contains("Cinema2D"));
+
+    let priv_html = build_flipbook_html(&raw_data, false, false);
+    assert!(priv_html.contains("SECRET_PROJECT_ALPHA"));
+    assert!(priv_html.contains("id=\"btn-eye\""));
+
+    let res = save_and_open_flipbook(&raw_data, Some(&tmp), true, false, false, Some(&tmp));
+    let out_p = PathBuf::from(res["filePath"].as_str().unwrap());
+    assert!(out_p.is_file());
+    assert!(res["bytes"].as_u64().unwrap() > 100_000);
+    assert_eq!(res["openedBrowser"], json!(false));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+// ---------- 6. Updater tests ----------
+
+#[test]
+fn test_updater_semver_slug_changelog_cache_and_zip_apply() {
+    assert!(is_newer_version(Some("3.6.0"), Some("3.5.1")));
+    assert!(!is_newer_version(Some("3.5.1"), Some("3.5.1")));
+    assert!(parse_semver(Some("3.6.0")) > parse_semver(Some("3.6.0-beta.1")));
+    assert_eq!(
+        extract_github_slug(Some(&json!({"url": "https://github.com/LEFTX1/antigravity-token-heatmap.git"})), "", "fallback/repo"),
+        "LEFTX1/antigravity-token-heatmap"
+    );
+
+    let tmp = make_temp_dir("upd");
+    let plugin_dir = tmp.join("plugin");
+    let data_dir = tmp.join("data");
+    fs::create_dir_all(plugin_dir.join("ui")).unwrap();
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(plugin_dir.join("plugin.json"), r#"{"name": "token-heatmap", "version": "3.5.0"}"#).unwrap();
+    fs::write(plugin_dir.join("ui/stale.js"), "old").unwrap();
+    fs::write(data_dir.join("prefs.json"), r#"{"themeMode":"dark"}"#).unwrap();
+
+    // Build mock zip with v3.6.0
+    let mock_zip = tmp.join("release.zip");
+    {
+        let f = File::create(&mock_zip).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opt = SimpleFileOptions::default();
+        zw.start_file("antigravity-token-heatmap-main/plugin.json", opt).unwrap();
+        zw.write_all(br#"{"name": "token-heatmap", "version": "3.6.0"}"#).unwrap();
+        zw.start_file("antigravity-token-heatmap-main/CHANGELOG.md", opt).unwrap();
+        zw.write_all("## [3.6.0]\n\n### Added\n- Pure Rust binary\n".as_bytes()).unwrap();
+        zw.start_file("antigravity-token-heatmap-main/ui/app.html", opt).unwrap();
+        zw.write_all(b"<html>new</html>").unwrap();
+        zw.finish().unwrap();
+    }
+
+    let mut refreshed = false;
+    let res = apply_plugin_update_with(
+        Some(&data_dir),
+        10.0,
+        &plugin_dir,
+        true,
+        |_url, dst, _t| {
+            fs::copy(&mock_zip, dst).map(|_| ()).map_err(|e| e.to_string())
+        },
+        |_url, _t| Err("no net".to_string()),
+        |_srv, _dd| {
+            refreshed = true;
+            true
+        },
+    );
+    assert_eq!(res["ok"], json!(true));
+    assert_eq!(res["updated_version"], json!("3.6.0"));
+    assert_eq!(res["auto_reloaded"], json!(true));
+    assert!(refreshed);
+    assert!(!plugin_dir.join("ui/stale.js").exists());
+    assert!(plugin_dir.join("ui/app.html").is_file());
+    assert_eq!(fs::read_to_string(data_dir.join("prefs.json")).unwrap(), r#"{"themeMode":"dark"}"#);
+
+    // Simulating restart: change applied_by_pid in cache -> restart_required clears
+    let cache_path = data_dir.join(UPDATE_CACHE_FILENAME);
+    let mut cached: Value = serde_json::from_str(&fs::read_to_string(&cache_path).unwrap()).unwrap();
+    let old_pid = cached["applied_by_pid"].as_u64().unwrap_or(0);
+    cached["applied_by_pid"] = json!(old_pid + 99999);
+    fs::write(&cache_path, serde_json::to_string(&cached).unwrap()).unwrap();
+
+    let restarted = check_plugin_update_with(Some(&data_dir), false, 5.0, &plugin_dir, None, |_, _| Err("no net".into()));
+    assert_eq!(restarted["restart_required"], json!(false));
+
+    // Older boot version vs newer disk manifest flags restart_required
+    let stale = check_plugin_update_with(Some(&data_dir), false, 5.0, &plugin_dir, Some("3.5.0"), |_, _| Err("no net".into()));
+    assert_eq!(stale["restart_required"], json!(true));
+    assert_eq!(stale["current_version"], json!("3.5.0"));
+    assert_eq!(stale["pending_restart_version"], json!("3.6.0"));
+
+    // Zip path traversal guard
+    let bad_zip = tmp.join("bad.zip");
+    {
+        let f = File::create(&bad_zip).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        zw.start_file("../escape.txt", SimpleFileOptions::default()).unwrap();
+        zw.write_all(b"bad").unwrap();
+        zw.finish().unwrap();
+    }
+    assert!(safe_extract_zip(&bad_zip, &tmp.join("ext")).is_err());
+
+    // Changelog full preservation & force refresh
+    let long_cl = format!(
+        "## [3.5.0] - 2026-12-01\n\n### Added\n- **实时会话生命曲线驾驶舱**：\n- **第二条较长特性**：{}\n- **第三条完整特性**：`apply_plugin_update` 自动触发热重载。",
+        "详情内容".repeat(70)
+    );
+    let notes = extract_changelog_section(&long_cl, "3.5.0");
+    assert!(notes.contains("### Added"));
+    assert!(notes.contains("第三条完整特性"));
+    assert!(notes.ends_with("热重载。"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_md5_rfc1321_and_proxy_parser() {
+    use crate::parser::md5_hex12;
+    use crate::proxy::parse_win_proxy_server;
+    assert_eq!(md5_hex12(b""), "d41d8cd98f00");
+    assert_eq!(md5_hex12(b"abc"), "900150983cd2");
+    assert_eq!(
+        md5_hex12(b"message digest"),
+        "f96b697d7cb7"
+    );
+    assert_eq!(
+        parse_win_proxy_server("127.0.0.1:7890").as_deref(),
+        Some("http://127.0.0.1:7890")
+    );
+    assert_eq!(
+        parse_win_proxy_server("http=127.0.0.1:8080;https=127.0.0.1:8443").as_deref(),
+        Some("http://127.0.0.1:8443")
+    );
+}

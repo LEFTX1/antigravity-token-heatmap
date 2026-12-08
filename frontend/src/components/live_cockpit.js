@@ -1,6 +1,6 @@
 // Real-Time Conversation Monitor, Multi-Dimensional Ranking & Interactive Birth-to-Now Curve Cockpit
-import { escapeHtml, fmtNum } from '../utils/format.js';
-import { uiIcon, renderModelLogo, getModelBrandSpec } from '../visual/icons.js';
+import { escapeHtml, fmtNum, isModuleRevealed } from '../utils/format.js';
+import { uiIcon, renderEyeBtn, renderModelLogo, getModelBrandSpec } from '../visual/icons.js';
 import { fmtBirthDateTime, fmtElapsedShort, fmtRelAge, renderSessionCurveSvg, renderSparklineSvg } from '../visual/live_curve_chart.js';
 
 const LENSES = [
@@ -30,17 +30,21 @@ export function renderLiveInner(data, state) {
   const cmpRow = cmpId ? sessions.find((s) => s.id === cmpId) || null : null;
   const runCnt = Number(counts.running || 0);
   const pollOn = state.livePollEnabled !== false;
+  const revealed = isModuleRevealed(state, 'sec-live');
 
-  const listHtml = sessions.length ? sessions.slice(0, 8).map((s) => {
+  const shownSessions = sessions.slice(0, 8);
+  const listHtml = shownSessions.length ? shownSessions.map((s, idx) => {
     const isSel = s.id === selId, isCmp = s.id === cmpId, st = stMeta(s.runState, s.hasBgTask), br = getModelBrandSpec(s.topModel);
     const spCol = s.runState === 'running' ? '#3de066' : br.color;
     const fill = Math.max(2, Math.min(100, Number(s.ctxPct || 0)));
-    const tip = `${s.title} · 净耗 ${fmtNum(s.fresh)} · 水位 ${s.ctxPct}%`;
+    const sTitle = revealed ? s.title : `保密对话 #${idx + 1}`;
+    const sWs = revealed ? (s.workspace || '默认工作区') : '保密工作区';
+    const tip = `${sTitle} · 净耗 ${fmtNum(s.fresh)} · 水位 ${s.ctxPct}%`;
     return `<div class="live-row ${isSel ? 'is-selected' : ''} ${isCmp ? 'is-compare' : ''} ${st.cls}" data-live-select="${escapeHtml(s.id)}" tabindex="0" role="button" data-tip="${escapeHtml(tip)}" data-tip-color="${st.col}">
       <span class="live-dot ${st.cls}" title="${st.lbl}"></span>${renderModelLogo(s.topModel, 24, true)}
       <div class="live-row-main">
-        <div class="live-row-top"><span class="live-row-title">${escapeHtml(s.title)}</span><strong class="live-row-val accent">${escapeHtml(fmtNum(s.fresh || 0))}</strong></div>
-        <div class="live-row-meta"><span class="live-row-ws">${escapeHtml(s.workspace || '默认工作区')}</span><span>· ${fmtRelAge(s.lastTs, now)}</span>${s.subConvsCount > 0 ? `<span class="live-sub-tag">+${s.subConvsCount}</span>` : ''}</div>
+        <div class="live-row-top"><span class="live-row-title">${escapeHtml(sTitle)}</span><strong class="live-row-val accent">${escapeHtml(fmtNum(s.fresh || 0))}</strong></div>
+        <div class="live-row-meta"><span class="live-row-ws">${escapeHtml(sWs)}</span><span>· ${fmtRelAge(s.lastTs, now)}</span>${s.subConvsCount > 0 ? `<span class="live-sub-tag">+${s.subConvsCount}</span>` : ''}</div>
         <div class="live-ctx-mini"><span class="live-ctx-fill ${fill >= 80 ? 'is-hot' : fill >= 60 ? 'is-warm' : ''}" style="width:${fill}%"></span></div>
       </div>
       <div class="live-row-right">${renderSparklineSvg(s.sparkCum, spCol, s.runState === 'running')}</div>
@@ -52,9 +56,12 @@ export function renderLiveInner(data, state) {
     const lens = state.liveLens === 'ctx' ? 'ctx' : 'cum';
     const isRun = curve.runState === 'running' || selRow?.runState === 'running';
     const st = stMeta(curve.runState || selRow?.runState || 'idle', curve.hasBgTask || selRow?.hasBgTask);
-    const cr = renderSessionCurveSvg(curve, { chartId: 'live-main-curve', lens, axisMode: 'seq', cumMetric: 'cf', includeSubagents: true, isRunning: isRun, zoomRange: state.liveZoomRange, focusTurnId: state.liveFocusTurnId || 0, replayFrac: state.liveReplayFrac, compareCurve: cmpCurve });
+    const cr = renderSessionCurveSvg(curve, { chartId: 'live-main-curve', lens, axisMode: 'seq', cumMetric: 'cf', includeSubagents: true, isRunning: isRun, zoomRange: state.liveZoomRange, focusTurnId: state.liveFocusTurnId || 0, replayFrac: state.liveReplayFrac, compareCurve: cmpCurve, maskPrivate: !revealed });
     const zi = cr.zoomInfo || { isZoomed: false, zLo: 0, zHi: 1, pct: 100 };
     const topP = Array.isArray(curve.topPrompts) ? curve.topPrompts.slice(0, 3) : [];
+    const selIdx = Math.max(0, shownSessions.findIndex((x) => x.id === selId));
+    const stageWs = revealed ? (curve.workspace || selRow?.workspace || '默认工作区') : '保密工作区';
+    const stageTitle = revealed ? (curve.title || selRow?.title || curve.id) : `保密对话 #${selIdx + 1}`;
     const kpis = [
       ['累计净消耗', 'accent', fmtNum(curve.totalFresh), `缓存命中 ${curve.cacheHitRate || 0}%`],
       ['活跃燃速', 'amber', `${fmtNum(curve.liveRatePerMin || curve.avgRatePerMin || 0)}<small>/m</small>`, `峰 ${fmtNum(curve.peakRatePerMin || 0)}/m`],
@@ -67,10 +74,10 @@ export function renderLiveInner(data, state) {
         <div class="live-stage-title-wrap">
           <div class="live-stage-badges">
             <span class="live-status-pill ${st.cls}"><i class="live-dot ${st.cls}"></i>${st.lbl}</span>
-            <span class="sec-chip">${uiIcon('folder', 11)} ${escapeHtml(curve.workspace || selRow?.workspace || '默认工作区')}</span>
+            <span class="sec-chip">${uiIcon('folder', 11)} ${escapeHtml(stageWs)}</span>
             <span class="sec-chip">${fmtBirthDateTime(curve.birthTs)} · +${fmtElapsedShort(curve.elapsedSec)}</span>
           </div>
-          <h3 class="live-stage-title">${escapeHtml(curve.title || selRow?.title || curve.id)}</h3>
+          <h3 class="live-stage-title">${escapeHtml(stageTitle)}</h3>
         </div>
         ${curve.id ? `<button type="button" class="mini-jump live-detail-btn" data-conv-id="${escapeHtml(curve.id)}" title="打开单场完整解剖">${uiIcon('activity', 12)} <span>解剖</span></button>` : ''}
       </div>
@@ -86,13 +93,14 @@ export function renderLiveInner(data, state) {
         <div class="curve-hud" data-curve-hud="${cr.chartId}">${cr.hudHtml}</div>
         ${cr.html}
       </div>
-      ${topP.length ? `<div class="surge-prompts-box"><div class="spb-head"><span>🔥 高耗 Prompt 定位</span>${state.liveFocusTurnId ? '<button type="button" class="mini-jump" id="btn-clear-turn-focus">取消</button>' : ''}</div><div class="spb-list">${topP.map((tp, i) => `<button type="button" class="spb-chip ${Number(state.liveFocusTurnId || 0) === Number(tp.id) ? 'active' : ''}" data-focus-turn="${tp.id}" data-turn-s0="${tp.startStep}" data-turn-s1="${tp.endStep}"><span class="spb-rank">#${i + 1}</span><span class="spb-txt">${escapeHtml(tp.prompt)}</span><strong class="spb-val">${fmtNum(tp.fresh)}</strong></button>`).join('')}</div></div>` : ''}`;
+      ${topP.length ? `<div class="surge-prompts-box"><div class="spb-head"><span>🔥 高耗 Prompt 定位</span>${state.liveFocusTurnId ? '<button type="button" class="mini-jump" id="btn-clear-turn-focus">取消</button>' : ''}</div><div class="spb-list">${topP.map((tp, i) => `<button type="button" class="spb-chip ${Number(state.liveFocusTurnId || 0) === Number(tp.id) ? 'active' : ''}" data-focus-turn="${tp.id}" data-turn-s0="${tp.startStep}" data-turn-s1="${tp.endStep}"><span class="spb-rank">#${i + 1}</span><span class="spb-txt">${escapeHtml(revealed ? tp.prompt : `高耗指令 #${i + 1}`)}</span><strong class="spb-val">${fmtNum(tp.fresh)}</strong></button>`).join('')}</div></div>` : ''}`;
   }
 
   return `
     <div class="section-head">
       <div class="sec-title-line">
         <h2 class="section-title">${uiIcon('activity', 16)} <span>实时对话与 Token 曲线</span></h2>
+        ${renderEyeBtn('sec-live', revealed, '实时标题、工作区与指令')}
         <span class="live-count-pill ${runCnt > 0 ? 'is-active' : ''}" title="${live.connected ? '已实时连接 Antigravity Language Server' : '本地日志回退模式'}"><i class="live-dot ${runCnt > 0 ? 'is-running' : 'is-idle'}"></i>${runCnt > 0 ? `${runCnt} 场运行中` : '空闲待命'}</span>
       </div>
       <div class="head-controls">

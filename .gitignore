@@ -19,3 +19,7 @@ venv/
 Thumbs.db
 desktop.ini
 *.log
+
+# Rust build output & local native binaries
+/target/
+/bin/

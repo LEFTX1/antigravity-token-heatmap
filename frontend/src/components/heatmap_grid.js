@@ -1,6 +1,6 @@
 import { buildContinuousScale, getSpectrumCss } from '../utils/color_scale.js';
-import { escapeHtml, fmtNum, parseLocalDate, formatDateKey, getShowcaseMedals } from '../utils/format.js';
-import { uiIcon, renderGammaCurveSvg, renderTierGemSvg } from '../visual/icons.js';
+import { escapeHtml, fmtNum, parseLocalDate, formatDateKey, getShowcaseMedals, resolveHallRank, isModuleRevealed } from '../utils/format.js';
+import { uiIcon, renderEyeBtn, renderGammaCurveSvg, renderTierGemSvg } from '../visual/icons.js';
 import { renderMedalSvg } from '../visual/medal_art.js';
 import { renderMedalCatArt, MEDAL_CAT_META } from '../visual/illustrations.js';
 
@@ -85,7 +85,7 @@ export function computeMonthLabels(weeks) {
   });
 }
 
-export function buildDayStripInnerHtml(data, selectedKey) {
+export function buildDayStripInnerHtml(data, selectedKey, revealed = false) {
   const daysMap = data.days || {};
   const selectedDay = daysMap[selectedKey] || null;
   const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -99,49 +99,7 @@ export function buildDayStripInnerHtml(data, selectedKey) {
   if (!selectedDay) {
     return `<div class="day-strip-top"><span class="muted">${escapeHtml(selectedKey)} ${selWeekday} · 0</span></div>`;
   }
-  return `
-    <div class="day-strip-top">
-      <div class="day-strip-date">
-        <strong>${escapeHtml(selectedDay.date)}</strong>
-        <span class="sec-chip">${selWeekday}</span>
-        <span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${selectedDay.calls.toLocaleString()} 次</span>
-        <span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs} 场</span>
-      </div>
-      <div class="day-jump-btns">
-        ${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}
-        ${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}
-      </div>
-    </div>
-    <div class="day-strip-pills">
-      <span class="stat-pill accent" title="净耗 Token">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">净耗</em></span>
-      <span class="stat-pill" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span>
-      <span class="stat-pill" title="总吞吐">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span>
-      <span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span>
-    </div>
-    ${
-      selectedDay.topConvs && selectedDay.topConvs.length
-        ? `<div class="day-convs">
-            ${selectedDay.topConvs
-              .slice(0, 4)
-              .map((tc, idx) => {
-                const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100));
-                const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]);
-                return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${
-                  canInspect
-                    ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"`
-                    : ''
-                }>
-                  <div class="day-conv-row">
-                    <span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(tc.title)}</span>
-                    <span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span>
-                  </div>
-                  <div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div>
-                </div>`;
-              })
-              .join('')}
-          </div>`
-        : ''
-    }`;
+  return `<div class="day-strip-top"><div class="day-strip-date"><strong>${escapeHtml(selectedDay.date)}</strong><span class="sec-chip">${selWeekday}</span><span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${selectedDay.calls.toLocaleString()} 次</span><span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs} 场</span></div><div class="day-jump-btns">${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}</div></div><div class="day-strip-pills"><span class="stat-pill accent" title="净耗 Token">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">净耗</em></span><span class="stat-pill" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span><span class="stat-pill" title="总吞吐">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span><span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span></div>${selectedDay.topConvs && selectedDay.topConvs.length ? `<div class="day-convs">${selectedDay.topConvs.slice(0, 4).map((tc, idx) => { const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100)); const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]); const dispTitle = revealed ? tc.title : `保密对话 #${idx + 1}`; return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${canInspect ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"` : ''}><div class="day-conv-row"><span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(dispTitle)}</span><span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span></div><div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div></div>`; }).join('')}</div>` : ''}`;
 }
 
 export function renderHeatmapSection(data, { state }) {
@@ -243,9 +201,10 @@ export function renderHeatmapSection(data, { state }) {
     </div>
   `;
 
+  const revealed = isModuleRevealed(state, 'sec-heatmap');
   const dayHtml = `
     <div class="day-strip ${isCompact ? 'is-side' : ''}">
-      ${buildDayStripInnerHtml(data, selectedKey)}
+      ${buildDayStripInnerHtml(data, selectedKey, revealed)}
     </div>
   `;
 
@@ -254,6 +213,7 @@ export function renderHeatmapSection(data, { state }) {
       <div class="section-head">
         <div class="sec-title-line">
           <h2 class="section-title">${uiIcon('calendar', 16)} <span>能量热力图</span></h2>
+          ${renderEyeBtn('sec-heatmap', revealed, '当日对话标题')}
           <div class="sec-badges">
             <span class="sec-chip">${escapeHtml(data.firstDate.slice(5))} → ${escapeHtml(data.lastDate.slice(5))}</span>
             ${
@@ -290,30 +250,7 @@ const KIND_META = {
   craft: ['奇趣技艺', '#f472b6'],
 };
 
-const HALL_RANKS = [
-  [0, '初出茅庐 · 启航学徒', '#94a3b8'],
-  [12, '星火初燃 · 编码骑士', '#60a5fa'],
-  [25, '全栈领航 · 工程统帅', '#34d399'],
-  [42, '星穹铸造 · 苍穹架构师', '#f59e0b'],
-  [58, '传说破壁 · 算力宗师', '#22d3ee'],
-  [74, '神话降临 · 矩阵主宰', '#c084fc'],
-  [90, '永恒殿堂 · 奇点之主', '#f472b6'],
-];
-
-export function resolveHallRank(totalStars, maxStars) {
-  const safeMax = Math.max(1, Number(maxStars || 1));
-  const pct = Math.min(100, Math.round((Number(totalStars || 0) / safeMax) * 1000) / 10);
-  let idx = 0;
-  for (let i = 0; i < HALL_RANKS.length; i++) {
-    if (pct >= HALL_RANKS[i][0]) idx = i;
-  }
-  const cur = HALL_RANKS[idx];
-  const nxt = HALL_RANKS[idx + 1] || null;
-  const needStars = nxt ? Math.max(1, Math.ceil((nxt[0] / 100) * safeMax) - Number(totalStars || 0)) : 0;
-  return { title: cur[1], color: cur[2], pct, nextTitle: nxt ? nxt[1] : '', needStars };
-}
-
-export { getShowcaseMedals };
+export { getShowcaseMedals, resolveHallRank };
 
 export function getFilteredSortedMedals(badges, pinnedIds = []) {
   const pinnedSet = new Set(Array.isArray(pinnedIds) ? pinnedIds : []);
@@ -450,7 +387,7 @@ export function renderAchievementsSection(data, { state }) {
   `;
 }
 
-function renderBadgeProofHtml(b, data) {
+function renderBadgeProofHtml(b, data, revealed = false) {
   const proof = b.proof;
   if (b.id === 'fun_24h_clock') {
     const hrs = Array.isArray(data.chronotype?.hourlyCalls) ? data.chronotype.hourlyCalls : [];
@@ -465,11 +402,15 @@ function renderBadgeProofHtml(b, data) {
   }
   if (!proof) return '';
   if (proof.convId) {
-    return `<button type="button" class="badge-proof-btn" data-badge-conv="${escapeHtml(proof.convId)}" data-tip="点击直接打开该场破纪录对话的深度解剖">
-      <span class="bp-tag">${uiIcon('search', 11)} 破纪录战局</span>
-      <span class="bp-val">${escapeHtml(proof.convTitle || proof.convId)}</span>
-      <span class="bp-go">→</span>
-    </button>`;
+    const convLabel = revealed ? (proof.convTitle || proof.convId) : '破纪录保密战局';
+    return `<div class="badge-proof-wrap">
+      <button type="button" class="badge-proof-btn" data-badge-conv="${escapeHtml(proof.convId)}" data-tip="点击直接打开该场破纪录对话的深度解剖">
+        <span class="bp-tag">${uiIcon('search', 11)} 破纪录战局</span>
+        <span class="bp-val">${escapeHtml(convLabel)}</span>
+        <span class="bp-go">→</span>
+      </button>
+      ${renderEyeBtn('modal-badge', revealed, '破纪录战局标题')}
+    </div>`;
   }
   if (proof.date) {
     return `<button type="button" class="badge-proof-btn" data-badge-date="${escapeHtml(proof.date)}" data-tip="点击定位至热力图该日战绩">
@@ -525,7 +466,7 @@ export function renderBadgeModal(data, { state }) {
                   : `→ ${escapeHtml(tNames[lv] || '')} · 差 ${escapeHtml(fmtDelta(b))} ${escapeHtml(b.unit)} (${b.pct}%)`
             }</div>
             ${b.lore ? `<div class="badge-lore-box">“${escapeHtml(b.lore)}”</div>` : ''}
-            ${renderBadgeProofHtml(b, data)}
+            ${renderBadgeProofHtml(b, data, Boolean(state.badgeRevealed))}
             <button type="button" class="badge-pin-btn ${isPinned ? 'is-pinned' : ''}" data-pin-badge="${escapeHtml(b.id)}">
               ${uiIcon('star', 12)} <span>${isPinned ? '已置顶陈列台 · 点击取消' : '设为荣耀陈列台代表'}</span>
             </button>
