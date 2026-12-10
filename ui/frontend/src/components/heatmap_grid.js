@@ -104,7 +104,8 @@ export function buildDayStripInnerHtml(data, selectedKey, revealed = false) {
 
 export function renderHeatmapSection(data, { state }) {
   const daysMap = data.days || {};
-  const metric = 'fresh';
+  const metric = ['fresh', 'output', 'calls'].includes(state.heatmapMetric) ? state.heatmapMetric : 'fresh';
+  const metricLabel = metric === 'output' ? '输出' : metric === 'calls' ? '轮次' : '净耗';
   const isLight = document.documentElement.dataset.theme === 'light';
   const scale = buildContinuousScale(daysMap, metric, state.granularity);
   const mode = state.rangeMode || 'auto';
@@ -118,8 +119,14 @@ export function renderHeatmapSection(data, { state }) {
     ? `24px repeat(${targetWeeks}, minmax(0, ${targetWeeks <= 11 ? '38px' : '28px'}))`
     : `28px repeat(${targetWeeks}, minmax(0, 1fr))`;
 
+  const metricOptions = [
+    ['fresh', '净耗'],
+    ['output', '输出'],
+    ['calls', '轮次'],
+  ];
   const rangeOptions = [
     ['auto', `${autoWeeks}W`],
+    ...(autoWeeks !== 13 ? [['3m', '3M']] : []),
     ['6m', '半年'],
     ['1y', '全年'],
   ];
@@ -173,7 +180,7 @@ export function renderHeatmapSection(data, { state }) {
 
       <div class="legend-panel">
         <div class="legend-scale-row">
-          <div class="legend-zero" data-tip="无活跃记录 · 净耗 0">
+          <div class="legend-zero" data-tip="无活跃记录 · ${metricLabel} 0">
             <span class="legend-box lv0"></span>
             <span class="legend-label">0</span>
           </div>
@@ -225,11 +232,19 @@ export function renderHeatmapSection(data, { state }) {
           </div>
         </div>
         <div class="head-controls">
-          <div class="range-switch" role="tablist" aria-label="时间跨度">
+          <div class="range-switch" data-seg-id="hm-metric" role="tablist" aria-label="热力图指标维度">
+            ${metricOptions
+              .map(
+                ([id, lbl]) =>
+                  `<button type="button" class="range-btn ${metric === id ? 'active' : ''}" role="tab" aria-selected="${metric === id ? 'true' : 'false'}" data-hm-metric="${id}">${escapeHtml(lbl)}</button>`
+              )
+              .join('')}
+          </div>
+          <div class="range-switch" data-seg-id="hm-range" role="tablist" aria-label="时间跨度">
             ${rangeOptions
               .map(
                 ([id, lbl]) =>
-                  `<button type="button" class="range-btn ${mode === id ? 'active' : ''}" data-range="${id}">${escapeHtml(lbl)}</button>`
+                  `<button type="button" class="range-btn ${mode === id ? 'active' : ''}" role="tab" aria-selected="${mode === id ? 'true' : 'false'}" data-range="${id}">${escapeHtml(lbl)}</button>`
               )
               .join('')}
           </div>

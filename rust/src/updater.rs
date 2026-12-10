@@ -1,7 +1,6 @@
-use crate::constants::home_dir;
 use crate::live_state::now_epoch;
 use crate::proxy::build_external_agent;
-use crate::storage::{atomic_write_json, get_data_dir, mtime_f64, plugin_root};
+use crate::storage::{atomic_write_json, get_data_dir, plugin_root};
 use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -9,7 +8,7 @@ use std::env;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 use zip::ZipArchive;
@@ -29,6 +28,7 @@ const MANAGED_TOP_FILES: &[&str] = &[
 ];
 
 const MANAGED_DIRS: &[&str] = &[
+    "assets",
     "bin",
     "docs",
     "rust",
@@ -38,19 +38,11 @@ const MANAGED_DIRS: &[&str] = &[
 ];
 
 const STALE_PRUNE_EXTS: &[&str] = &[
-    ".py", ".js", ".mjs", ".css", ".html", ".md", ".svg", ".json", ".rs", ".exe",
+    ".py", ".js", ".mjs", ".css", ".html", ".md", ".svg", ".json", ".rs",
 ];
 
 pub fn boot_version() -> &'static str {
-    static VER: OnceLock<String> = OnceLock::new();
-    VER.get_or_init(|| {
-        let m = read_local_manifest(&plugin_root());
-        m.get("version")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    })
+    env!("CARGO_PKG_VERSION")
 }
 
 pub fn parse_semver(ver: Option<&str>) -> ((u64, u64, u64), u8, String) {
@@ -117,171 +109,6 @@ pub fn read_local_manifest(root: &Path) -> Value {
         }
     }
     json!({})
-}
-
-#[cfg(windows)]
-fn pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
-        fn GetExitCodeProcess(hProcess: isize, lpExitCode: *mut u32) -> i32;
-        fn CloseHandle(hObject: isize) -> i32;
-        fn GetLastError() -> u32;
-    }
-    unsafe {
-        let h = OpenProcess(0x1000, 0, pid);
-        if h == 0 {
-            return GetLastError() == 5;
-        }
-        let mut code: u32 = 0;
-        let ok = GetExitCodeProcess(h, &mut code);
-        CloseHandle(h);
-        ok != 0 && code == 259
-    }
-}
-
-#[cfg(not(windows))]
-fn pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    Path::new(&format!("/proc/{pid}")).exists()
-}
-
-fn discover_ls_endpoint(data_dir: Option<&Path>) -> Option<(String, String)> {
-    let mut candidates: Vec<(String, String)> = Vec::new();
-    if let (Ok(addr), Ok(csrf)) = (
-        env::var("ANTIGRAVITY_LS_ADDRESS"),
-        env::var("ANTIGRAVITY_CSRF_TOKEN"),
-    ) {
-        let a = addr.trim().replace("localhost:", "127.0.0.1:");
-        let c = csrf.trim().to_string();
-        if !a.is_empty() && !c.is_empty() {
-            candidates.push((a, c));
-        }
-    }
-    if let Some(dd) = data_dir {
-        let hint_p = dd.join("ls_endpoint.json");
-        if let Ok(raw) = fs::read_to_string(&hint_p) {
-            if let Ok(hint) = serde_json::from_str::<Value>(&raw) {
-                let a = hint
-                    .get("addr")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .replace("localhost:", "127.0.0.1:");
-                let c = hint
-                    .get("csrf")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                if !a.is_empty() && !c.is_empty() {
-                    candidates.push((a, c));
-                }
-            }
-        }
-    }
-
-    let mut daemon_files: Vec<(f64, PathBuf)> = Vec::new();
-    let home = home_dir();
-    for sub in ["antigravity", "antigravity-ide"] {
-        let ddir = home.join(".gemini").join(sub).join("daemon");
-        if let Ok(rd) = fs::read_dir(&ddir) {
-            for entry in rd.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.ends_with(".json") {
-                    let p = entry.path();
-                    if let Ok(st) = fs::metadata(&p) {
-                        daemon_files.push((mtime_f64(&st), p));
-                    }
-                }
-            }
-        }
-    }
-    daemon_files.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    for (_, fp) in daemon_files.into_iter().take(12) {
-        let Ok(raw) = fs::read_to_string(&fp) else {
-            continue;
-        };
-        let Ok(info) = serde_json::from_str::<Value>(&raw) else {
-            continue;
-        };
-        let port = info
-            .get("httpPort")
-            .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
-        let csrf = info.get("csrfToken").and_then(|v| v.as_str()).unwrap_or("");
-        let pid = info.get("pid").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-        if let (Some(port), false) = (port, csrf.is_empty()) {
-            if pid_alive(pid) {
-                candidates.push((format!("127.0.0.1:{port}"), csrf.to_string()));
-            }
-        }
-    }
-
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_millis(600))
-        .build();
-    let mut seen = HashSet::new();
-    for (addr, csrf) in candidates {
-        if !seen.insert((addr.clone(), csrf.clone())) {
-            continue;
-        }
-        if matches!(agent.get(&format!("http://{addr}/healthz")).call(), Ok(r) if r.status() == 200) {
-            return Some((addr, csrf));
-        }
-    }
-    None
-}
-
-pub fn run_refresh_mcp_helper(delay_sec: f64, addr: &str, csrf: &str, server_name: &str) {
-    let wait = Duration::from_secs_f64(delay_sec.max(0.1));
-    std::thread::sleep(wait);
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(5))
-        .build();
-    let url = format!("http://{addr}/exa.language_server_pb.LanguageServerService/RefreshMcpServers");
-    let body_str = json!({"serverName": server_name}).to_string();
-    let _ = agent
-        .post(&url)
-        .set("Content-Type", "application/json")
-        .set("x-codeium-csrf-token", csrf)
-        .send_string(&body_str);
-}
-
-pub fn schedule_mcp_server_refresh(
-    server_name: &str,
-    data_dir: Option<&Path>,
-    delay_sec: f64,
-) -> bool {
-    let Some((addr, csrf)) = discover_ls_endpoint(data_dir) else {
-        return false;
-    };
-    let Ok(exe) = env::current_exe() else {
-        return false;
-    };
-    let mut cmd = Command::new(exe);
-    cmd.args([
-        "--refresh-mcp",
-        &format!("{delay_sec:.2}"),
-        &addr,
-        &csrf,
-        server_name,
-    ])
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
-    }
-    cmd.spawn().is_ok()
 }
 
 pub fn extract_changelog_section(changelog_text: &str, target_version: &str) -> String {
@@ -799,16 +626,60 @@ fn sync_managed_tree(src_root: &Path, dst_root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn rebuild_native_binary_if_possible(root: &Path) -> Result<bool, String> {
+    let manifest_path = root.join("rust").join("Cargo.toml");
+    if !manifest_path.is_file() {
+        return Ok(false);
+    }
+    let mut check_cargo = Command::new("cargo");
+    check_cargo.arg("--version");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        check_cargo.creation_flags(0x0800_0000);
+    }
+    if !check_cargo.output().map(|o| o.status.success()).unwrap_or(false) {
+        return Ok(false);
+    }
+    let mut build_cmd = Command::new("cargo");
+    build_cmd
+        .args(["build", "--release", "--manifest-path"])
+        .arg(&manifest_path)
+        .current_dir(root);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        build_cmd.creation_flags(0x0800_0000);
+    }
+    let out = build_cmd.output().map_err(|e| format!("cargo build 执行失败: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("cargo build 失败: {}", stderr.trim()));
+    }
+    let exe_name = if cfg!(windows) {
+        "token-heatmap.exe"
+    } else {
+        "token-heatmap"
+    };
+    let built = root.join("rust").join("target").join("release").join(exe_name);
+    if !built.is_file() {
+        return Err(format!("未找到编译产物: {}", built.display()));
+    }
+    let dst = root.join("bin").join(exe_name);
+    atomic_copy_file(&built, &dst)?;
+    Ok(true)
+}
+
 pub fn apply_plugin_update(data_dir: Option<&Path>) -> Value {
     let root = plugin_root();
     apply_plugin_update_with(
         data_dir,
         25.0,
         &root,
-        true,
+        false,
         default_download_file,
         default_fetch_text,
-        |srv, dd| schedule_mcp_server_refresh(srv, Some(dd), 0.6),
+        |_, _| false,
     )
 }
 
@@ -844,7 +715,17 @@ where
     let cmds = commands_for_slug(&slug);
 
     let is_git = root.join(".git").is_dir();
-    if is_git {
+    let git_available = is_git && {
+        let mut ver_cmd = Command::new("git");
+        ver_cmd.arg("--version");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            ver_cmd.creation_flags(0x0800_0000);
+        }
+        ver_cmd.output().map(|o| o.status.success()).unwrap_or(false)
+    };
+    if git_available {
         let mut st_cmd = Command::new("git");
         st_cmd.args([
             "-C",
@@ -858,64 +739,76 @@ where
             use std::os::windows::process::CommandExt;
             st_cmd.creation_flags(0x0800_0000);
         }
-        if let Ok(st_out) = st_cmd.output() {
-            if st_out.status.success()
-                && !String::from_utf8_lossy(&st_out.stdout).trim().is_empty()
-            {
+        match st_cmd.output() {
+            Ok(st_out) => {
+                if st_out.status.success()
+                    && !String::from_utf8_lossy(&st_out.stdout).trim().is_empty()
+                {
+                    return json!({
+                        "ok": false,
+                        "needs_manual": true,
+                        "current_version": prev_ver,
+                        "repo_url": repo_url,
+                        "commands": cmds,
+                        "error": "检测到本地 Git 仓库存在未提交改动，请先提交或使用 git pull 手动同步。",
+                    });
+                }
+            }
+            Err(e) => {
                 return json!({
                     "ok": false,
                     "needs_manual": true,
                     "current_version": prev_ver,
                     "repo_url": repo_url,
                     "commands": cmds,
-                    "error": "检测到本地 Git 仓库存在未提交改动，请先提交或使用 git pull 手动同步。",
+                    "error": format!("Git 状态检测失败：{e}"),
                 });
             }
-            let mut pull_cmd = Command::new("git");
-            pull_cmd.args([
-                "-C",
-                &root.to_string_lossy(),
-                "pull",
-                "--ff-only",
-                "origin",
-                DEFAULT_BRANCH,
-            ]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                pull_cmd.creation_flags(0x0800_0000);
+        }
+        let mut pull_cmd = Command::new("git");
+        pull_cmd.args([
+            "-C",
+            &root.to_string_lossy(),
+            "pull",
+            "--ff-only",
+            "origin",
+            DEFAULT_BRANCH,
+        ]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            pull_cmd.creation_flags(0x0800_0000);
+        }
+        match pull_cmd.output() {
+            Ok(p_out) if p_out.status.success() => {}
+            Ok(p_out) => {
+                let err_s = String::from_utf8_lossy(&p_out.stderr);
+                let out_s = String::from_utf8_lossy(&p_out.stdout);
+                let err = if !err_s.trim().is_empty() {
+                    err_s.trim()
+                } else if !out_s.trim().is_empty() {
+                    out_s.trim()
+                } else {
+                    "git pull 失败"
+                };
+                return json!({
+                    "ok": false,
+                    "needs_manual": true,
+                    "current_version": prev_ver,
+                    "repo_url": repo_url,
+                    "commands": cmds,
+                    "error": format!("Git 拉取更新失败：{err}"),
+                });
             }
-            match pull_cmd.output() {
-                Ok(p_out) if p_out.status.success() => {}
-                Ok(p_out) => {
-                    let err_s = String::from_utf8_lossy(&p_out.stderr);
-                    let out_s = String::from_utf8_lossy(&p_out.stdout);
-                    let err = if !err_s.trim().is_empty() {
-                        err_s.trim()
-                    } else if !out_s.trim().is_empty() {
-                        out_s.trim()
-                    } else {
-                        "git pull 失败"
-                    };
-                    return json!({
-                        "ok": false,
-                        "needs_manual": true,
-                        "current_version": prev_ver,
-                        "repo_url": repo_url,
-                        "commands": cmds,
-                        "error": format!("Git 拉取更新失败：{err}"),
-                    });
-                }
-                Err(e) => {
-                    return json!({
-                        "ok": false,
-                        "needs_manual": true,
-                        "current_version": prev_ver,
-                        "repo_url": repo_url,
-                        "commands": cmds,
-                        "error": format!("Git 拉取更新失败：{e}"),
-                    });
-                }
+            Err(e) => {
+                return json!({
+                    "ok": false,
+                    "needs_manual": true,
+                    "current_version": prev_ver,
+                    "repo_url": repo_url,
+                    "commands": cmds,
+                    "error": format!("Git 拉取更新失败：{e}"),
+                });
             }
         }
     } else {
@@ -945,6 +838,17 @@ where
                 "error": format!("写入更新失败：{exc}"),
             });
         }
+    }
+
+    if let Err(build_err) = rebuild_native_binary_if_possible(root) {
+        return json!({
+            "ok": false,
+            "needs_manual": true,
+            "current_version": prev_ver,
+            "repo_url": repo_url,
+            "commands": cmds,
+            "error": format!("更新文件已同步，但本地编译二进制失败：{build_err}"),
+        });
     }
 
     let new_manifest = read_local_manifest(root);

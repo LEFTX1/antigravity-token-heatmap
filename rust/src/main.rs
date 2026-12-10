@@ -26,23 +26,6 @@ use std::path::PathBuf;
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
-    if let Some(pos) = args.iter().position(|a| a == "--refresh-mcp") {
-        let delay: f64 = args
-            .get(pos + 1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0.6);
-        let addr = args.get(pos + 2).map(|s| s.as_str()).unwrap_or("");
-        let csrf = args.get(pos + 3).map(|s| s.as_str()).unwrap_or("");
-        let server_name = args
-            .get(pos + 4)
-            .map(|s| s.as_str())
-            .unwrap_or(updater::MCP_SERVER_NAME);
-        if !addr.is_empty() && !csrf.is_empty() {
-            updater::run_refresh_mcp_helper(delay, addr, csrf, server_name);
-        }
-        return;
-    }
-
     let mut data_dir: Option<PathBuf> = None;
     let mut brief = false;
     let mut dump_json = false;
@@ -52,16 +35,18 @@ fn main() {
     while i < args.len() {
         let a = &args[i];
         if let Some(rest) = a.strip_prefix("--data_dir=") {
-            if !rest.is_empty() {
+            if !storage::is_unexpanded_data_dir(rest) {
                 data_dir = Some(PathBuf::from(rest));
             }
         } else if a == "--data_dir" || a == "--data-dir" {
             if let Some(next) = args.get(i + 1) {
-                data_dir = Some(PathBuf::from(next));
+                if !storage::is_unexpanded_data_dir(next) {
+                    data_dir = Some(PathBuf::from(next));
+                }
                 i += 1;
             }
         } else if let Some(rest) = a.strip_prefix("--data-dir=") {
-            if !rest.is_empty() {
+            if !storage::is_unexpanded_data_dir(rest) {
                 data_dir = Some(PathBuf::from(rest));
             }
         } else if a == "--brief" {

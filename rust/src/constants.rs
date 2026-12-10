@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const CACHE_VERSION: i64 = 10;
-pub const CACHE_FILENAME: &str = "transcript_cache_v10.json";
+pub const CACHE_VERSION: i64 = 11;
+pub const CACHE_FILENAME: &str = "transcript_cache_v11.json";
 
 pub fn home_dir() -> PathBuf {
     if let Ok(h) = std::env::var("USERPROFILE") {
@@ -118,7 +118,10 @@ pub fn skip_shell_noise() -> &'static HashSet<&'static str> {
         HashSet::from([
             "cd", "set-location", "pushd", "popd", "ls", "dir", "pwd", "echo",
             "write-host", "write-output", "clear", "cls", "start-sleep", "foreach",
-            "function",
+            "function", "if", "else", "elif", "fi", "then", "try", "catch", "finally",
+            "for", "while", "do", "done", "until", "switch", "case", "esac", "param",
+            "return", "exit", "break", "continue", "local", "export", "set", "unset",
+            "source", "true", "false", "null", "program",
         ])
     })
 }

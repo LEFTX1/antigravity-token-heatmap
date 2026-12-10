@@ -6,7 +6,7 @@ use crate::flipbook_html::save_and_open_flipbook;
 use crate::live_sessions::{
     collect_live_sessions_with_roots, get_single_session_curve_with_roots,
 };
-use crate::storage::{get_data_dir, mtime_f64, plugin_root, save_ui_prefs};
+use crate::storage::{get_data_dir, mtime_f64, plugin_root, save_ui_prefs, val_to_i64};
 use crate::updater::{apply_plugin_update, boot_version, check_plugin_update};
 use base64::Engine;
 use chrono::Local;
@@ -468,7 +468,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
         "get_heatmap_data" => {
             let wdays = args
                 .get("window_days")
-                .and_then(|v| v.as_i64())
+                .and_then(val_to_i64)
                 .unwrap_or(0);
             let data = ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), wdays, true));
             tool_ok(fmt_summary(&data), data)
@@ -524,8 +524,8 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 .get("include_subagents")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            let start_step = args.get("start_step").and_then(|v| v.as_i64());
-            let end_step = args.get("end_step").and_then(|v| v.as_i64());
+            let start_step = args.get("start_step").and_then(val_to_i64);
+            let end_step = args.get("end_step").and_then(val_to_i64);
             let roots = default_app_data_roots();
             match get_single_session_curve_with_roots(
                 &roots,
@@ -542,7 +542,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
             }
         }
         "save_ui_prefs" => {
-            let granularity = args.get("granularity").and_then(|v| v.as_i64());
+            let granularity = args.get("granularity").and_then(val_to_i64);
             let theme_mode = args.get("theme_mode").and_then(|v| v.as_str());
             let custom_phrases = opt_str_vec(args, "custom_phrases");
             let custom_ai_phrases = opt_str_vec(args, "custom_ai_phrases");
@@ -579,7 +579,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
         "export_annual_html" => {
             let wdays = args
                 .get("window_days")
-                .and_then(|v| v.as_i64())
+                .and_then(val_to_i64)
                 .unwrap_or(0);
             let share_public = args
                 .get("share_public")
@@ -637,8 +637,9 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
             let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
             let txt = res
                 .get("message")
-                .or_else(|| res.get("error"))
                 .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| res.get("error").and_then(|v| v.as_str()).filter(|s| !s.is_empty()))
                 .unwrap_or("")
                 .to_string();
             if ok {

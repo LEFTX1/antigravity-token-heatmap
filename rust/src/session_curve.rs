@@ -7,7 +7,7 @@ use crate::metadata::{
     calc_model_usd, canonical_model, clean_user_prompt_body, clean_user_prompt_snippet,
     parse_iso_epoch, round_dp,
 };
-use crate::storage::{mem_cache, mtime_f64};
+use crate::storage::{mem_cache, mtime_f64, val_to_i64};
 use memchr::{memchr_iter, memmem};
 use regex::Regex;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -30,6 +30,7 @@ struct CurveFinders {
     checkpoint: memmem::Finder<'static>,
     model: memmem::Finder<'static>,
     created_at: memmem::Finder<'static>,
+    step_index: memmem::Finder<'static>,
 }
 
 fn curve_finders() -> &'static CurveFinders {
@@ -43,6 +44,7 @@ fn curve_finders() -> &'static CurveFinders {
         checkpoint: memmem::Finder::new(b"\"CHECKPOINT\""),
         model: memmem::Finder::new(b"\"model\""),
         created_at: memmem::Finder::new(b"\"created_at\""),
+        step_index: memmem::Finder::new(b"\"step_index\""),
     })
 }
 
@@ -315,6 +317,7 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                     && cf.checkpoint.find(slice).is_none()
                     && cf.model.find(slice).is_none()
                     && cf.created_at.find(slice).is_none()
+                    && cf.step_index.find(slice).is_none()
                 {
                     return;
                 }
@@ -731,11 +734,15 @@ pub fn build_session_curve_with_roots(
     let live_ctx = live_ctx_snap;
     let live_max = live_snapshot
         .and_then(|s| s.get("ctxMax"))
-        .and_then(|v| v.as_i64())
+        .and_then(val_to_i64)
         .unwrap_or(0);
     let live_step = live_snapshot
-        .and_then(|s| s.get("ctxStepIndex").or_else(|| s.get("stepCount")))
-        .and_then(|v| v.as_i64())
+        .and_then(|s| {
+            s.get("ctxStepIndex")
+                .and_then(val_to_i64)
+                .filter(|&n| n > 0)
+                .or_else(|| s.get("stepCount").and_then(val_to_i64))
+        })
         .unwrap_or(0);
     let last_disk_step = raw_main.as_ref().map(|r| r.last_step_idx).unwrap_or(-1);
 

@@ -1,13 +1,13 @@
 use crate::aggregator::{collect_heatmap_data_with_roots, get_single_session_detail_with_roots};
 use crate::curve_analytics::{downsample_curve_points, extract_sparkline, CurveEvent};
-use crate::domains::classify_conversation_domain;
+use crate::domains::{classify_conversation_domain_typed, ConvEvidenceTyped};
 use crate::flipbook_html::{build_flipbook_html, sanitize_report_payload, save_and_open_flipbook};
 use crate::live_sessions::collect_live_sessions_with_roots;
 use crate::metadata::{
     clean_ai_reply_text, clean_user_prompt_body, compile_user_wildcard, normalize_cmd_bin,
     strip_prefixes,
 };
-use crate::parser::parse_transcript;
+use crate::parser::{parse_transcript_typed, FileRwRow};
 use crate::session_curve::{build_session_curve_with_roots, find_transcript_path_with_roots};
 use crate::storage::{load_ui_prefs, save_ui_prefs};
 use crate::updater::{
@@ -130,7 +130,7 @@ fn test_parse_transcript_autonomy_tools_and_ai_stats() {
         ],
     );
 
-    let parsed = parse_transcript(&tr, "").unwrap();
+    let parsed = serde_json::to_value(parse_transcript_typed(&tr, "").unwrap()).unwrap();
     assert!(parsed.get("top_runs").is_none());
     assert_eq!(parsed["run_durations"], json!([2.0]));
     assert_eq!(parsed["max_parallel_tools"], json!(2));
@@ -259,6 +259,29 @@ fn test_collect_heatmap_data_and_session_detail_and_prefs() {
 
 #[test]
 fn test_domain_classification_and_umbrella_isolation() {
+    use ahash::AHashMap;
+
+    fn mk_map(pairs: &[(&str, i64)]) -> AHashMap<String, i64> {
+        pairs.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()
+    }
+    fn mk_frw(rows: &[(String, i64, i64, &str, &str, &str)]) -> AHashMap<String, FileRwRow> {
+        rows.iter()
+            .map(|(k, r, w, ext, bn, dir)| {
+                (
+                    k.clone(),
+                    FileRwRow {
+                        reads: *r,
+                        writes: *w,
+                        ext: (*ext).into(),
+                        basename: (*bn).into(),
+                        folder_ctx: (*dir).into(),
+                        sample_path: k.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     let tmp = make_temp_dir("dom");
 
     let web_dir = tmp.join("web_app");
@@ -266,16 +289,17 @@ fn test_domain_classification_and_umbrella_isolation() {
     fs::write(web_dir.join("package.json"), r#"{"dependencies": {"react": "^19.0.0"}}"#).unwrap();
     let tsx = web_dir.join("App.tsx");
     fs::write(&tsx, "export default function App(){}").unwrap();
-    let cls_web = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[(".tsx", 8), (".css", 4)]),
+        mk_map(&[(".tsx", 5), (".css", 2)]),
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[("edit_file", 7)]),
+        mk_frw(&[(tsx.to_string_lossy().to_string(), 2, 5, ".tsx", "App.tsx", "web_app")]),
+    );
+    let cls_web = classify_conversation_domain_typed(
         "优化仪表盘前端组件",
-        &json!({
-            "exts": {".tsx": 8, ".css": 4},
-            "write_exts": {".tsx": 5, ".css": 2},
-            "mcps": {}, "cmds": {},
-            "tools": {"edit_file": 7},
-            "file_rw": { tsx.to_string_lossy().to_string(): [2, 5, ".tsx", "App.tsx", "web_app"] },
-            "calls": 20, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 20 },
         "",
     );
     assert_eq!(cls_web["workDomainKey"], json!("web_ui"));
@@ -286,16 +310,17 @@ fn test_domain_classification_and_umbrella_isolation() {
     fs::write(mob_dir.join("build.gradle.kts"), "plugins { id(\"com.android.application\") }").unwrap();
     let kt = mob_dir.join("MainActivity.kt");
     fs::write(&kt, "class MainActivity").unwrap();
-    let cls_mob = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[(".kt", 15), (".xml", 4)]),
+        mk_map(&[(".kt", 12)]),
+        mk_map(&[("android-cli", 4)]),
+        mk_map(&[("adb", 5)]),
+        mk_map(&[("edit_file", 12), ("run_command", 5)]),
+        mk_frw(&[(kt.to_string_lossy().to_string(), 3, 12, ".kt", "MainActivity.kt", "android_app")]),
+    );
+    let cls_mob = classify_conversation_domain_typed(
         "重构 Android 手环同步页面",
-        &json!({
-            "exts": {".kt": 15, ".xml": 4},
-            "write_exts": {".kt": 12},
-            "mcps": {"android-cli": 4}, "cmds": {"adb": 5},
-            "tools": {"edit_file": 12, "run_command": 5},
-            "file_rw": { kt.to_string_lossy().to_string(): [3, 12, ".kt", "MainActivity.kt", "android_app"] },
-            "calls": 60, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 60 },
         "",
     );
     assert_eq!(cls_mob["workDomainKey"], json!("app_client"));
@@ -307,26 +332,32 @@ fn test_domain_classification_and_umbrella_isolation() {
         .collect();
     assert!(mob_tags.contains(&"Android") && mob_tags.contains(&"Kotlin"));
 
-    let cls_res = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[("search_web", 8), ("read_url_content", 5)]),
+        mk_frw(&[]),
+    );
+    let cls_res = classify_conversation_domain_typed(
         "行业财报对比分析",
-        &json!({
-            "exts": {}, "write_exts": {}, "mcps": {}, "cmds": {},
-            "tools": {"search_web": 8, "read_url_content": 5},
-            "file_rw": {}, "calls": 10, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 10 },
         "",
     );
     assert_eq!(cls_res["workDomainKey"], json!("research_doc"));
 
-    let cls_ambig = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[(".json", 3), (".py", 2)]),
+        mk_map(&[(".py", 1)]),
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[("write_to_file", 1)]),
+        mk_frw(&[]),
+    );
+    let cls_ambig = classify_conversation_domain_typed(
         "杂项文件调整",
-        &json!({
-            "exts": {".json": 3, ".py": 2},
-            "write_exts": {".py": 1},
-            "mcps": {}, "cmds": {},
-            "tools": {"write_to_file": 1},
-            "file_rw": {}, "calls": 3, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 3 },
         "",
     );
     assert_eq!(cls_ambig["workDomainKey"], json!("general_dev"));
@@ -340,30 +371,32 @@ fn test_domain_classification_and_umbrella_isolation() {
     fs::create_dir_all(&vid_dir).unwrap();
     let py_file = vid_dir.join("render_video.py");
     fs::write(&py_file, "# ffmpeg wrapper\n").unwrap();
-    let cls_vid = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[(".py", 12), (".mp4", 4)]),
+        mk_map(&[(".py", 8)]),
+        mk_map(&[("capcut-mcp", 3)]),
+        mk_map(&[("ffmpeg", 6)]),
+        mk_map(&[("run_command", 6), ("write_to_file", 8)]),
+        mk_frw(&[(py_file.to_string_lossy().to_string(), 4, 8, "", "", "")]),
+    );
+    let cls_vid = classify_conversation_domain_typed(
         "短视频混剪自动导出",
-        &json!({
-            "exts": {".py": 12, ".mp4": 4},
-            "write_exts": {".py": 8},
-            "mcps": {"capcut-mcp": 3},
-            "cmds": {"ffmpeg": 6},
-            "tools": {"run_command": 6, "write_to_file": 8},
-            "file_rw": { py_file.to_string_lossy().to_string(): [4, 8] },
-            "calls": 20, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 20 },
         "",
     );
     assert_eq!(cls_vid["workDomainKey"], json!("media_create"));
 
-    let cls_fin = classify_conversation_domain(
+    let (exts, wexts, mcps, cmds, tools, frw) = (
+        mk_map(&[(".md", 2)]),
+        mk_map(&[(".md", 1)]),
+        mk_map(&[]),
+        mk_map(&[]),
+        mk_map(&[("search_web", 10)]),
+        mk_frw(&[(umbrella.join("notes.md").to_string_lossy().to_string(), 1, 1, "", "", "")]),
+    );
+    let cls_fin = classify_conversation_domain_typed(
         "Sandisk 财报与估值追踪",
-        &json!({
-            "exts": {".md": 2}, "write_exts": {".md": 1},
-            "mcps": {}, "cmds": {},
-            "tools": {"search_web": 10},
-            "file_rw": { umbrella.join("notes.md").to_string_lossy().to_string(): [1, 1] },
-            "calls": 12, "errors": 0
-        }),
+        &ConvEvidenceTyped { exts: &exts, write_exts: &wexts, mcps: &mcps, cmds: &cmds, tools: &tools, file_rw: &frw, first_prompt: "", calls: 12 },
         "",
     );
     assert_eq!(cls_fin["workDomainKey"], json!("research_doc"));
@@ -906,4 +939,191 @@ fn test_md5_rfc1321_and_proxy_parser() {
         parse_win_proxy_server("http=127.0.0.1:8080;https=127.0.0.1:8443").as_deref(),
         Some("http://127.0.0.1:8443")
     );
+    assert_eq!(
+        parse_win_proxy_server("socks5h://127.0.0.1:7890").as_deref(),
+        Some("socks5://127.0.0.1:7890")
+    );
+}
+
+#[test]
+fn test_python_parity_regressions() {
+    use crate::metadata::{extract_file_info_str, parse_workspace_name, parse_workspace_path, round_dp};
+    use crate::storage::{clear_mem_cache, is_unexpanded_data_dir, val_to_i64};
+
+    // #4 normalize_cmd_bin: quoted paths with spaces, shell keywords, non-exe files
+    assert_eq!(normalize_cmd_bin(r#"& 'C:\Program Files\WinRAR\Rar.exe' a out.rar src"#), "rar");
+    assert_eq!(normalize_cmd_bin(r#""C:\Program Files\Git\bin\git.exe" status "foo""#), "git");
+    assert_eq!(normalize_cmd_bin("if (Test-Path foo) { Write-Host ok }"), "");
+    assert_eq!(normalize_cmd_bin("try { Invoke-Something } catch {}"), "");
+    assert_eq!(normalize_cmd_bin(r#".\scripts\build_native.ps1"#), "powershell");
+    assert_eq!(normalize_cmd_bin("Mono.Cecil.dll"), "");
+
+    // #5 round_dp exact Python round-half-to-even decimal parity
+    assert_eq!(round_dp(57.0 / 60.0, 1), 0.9);
+    assert_eq!(round_dp(9.0 / 60.0, 1), 0.1);
+    assert_eq!(round_dp(15.0 / 60.0, 1), 0.2);
+    assert_eq!(round_dp(21.0 / 60.0, 1), 0.3);
+    assert_eq!(round_dp(45.0 / 60.0, 1), 0.8);
+    assert_eq!(round_dp(897.0 / 60.0, 1), 14.9);
+
+    // #9 falsy/empty string fallbacks & parse_workspace_path
+    assert_eq!(parse_workspace_path("null"), "");
+    assert_eq!(parse_workspace_path("{}"), "");
+    assert_eq!(parse_workspace_name("file:///C:/"), "");
+    let (low, ext, bn, _, _) = extract_file_info_str("C:/repo/app.rs");
+    assert_eq!(low, "c:/repo/app.rs");
+    assert_eq!(ext, ".rs");
+    assert_eq!(bn, "app.rs");
+
+    // #10 unexpanded ${PLUGIN_DATA} & lenient val_to_i64
+    assert!(is_unexpanded_data_dir("${PLUGIN_DATA}"));
+    assert!(is_unexpanded_data_dir(""));
+    assert!(!is_unexpanded_data_dir("C:/data"));
+    assert_eq!(val_to_i64(&json!(50.0)), Some(50));
+    assert_eq!(val_to_i64(&json!("12345")), Some(12345));
+
+    // #6 cold get_single_session_detail rolls up subagent tokens & calls + #2 live_sessions counts invariant across scopes
+    clear_mem_cache();
+    let tmp = make_temp_dir("parity_cold_sub_and_counts");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    let now_dt = Utc::now();
+    let old_dt = now_dt - Duration::days(3);
+    let cid_today = "aaaa0000-1111-2222-3333-444444444444";
+    let cid_child = "bbbb0000-1111-2222-3333-444444444444";
+    let cid_old = "cccc0000-1111-2222-3333-444444444444";
+
+    write_jsonl_mtime(
+        &app_root.join("brain").join(cid_today).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(now_dt - Duration::minutes(5), 0), "content": "今日任务"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen", "step_index": 1, "created_at": iso_at(now_dt - Duration::minutes(4), 0), "input_tokens": 1000, "cache_read_tokens": 2000, "output_tokens": 500}),
+        ],
+        Some((now_dt - Duration::minutes(4)).timestamp()),
+    );
+    write_jsonl_mtime(
+        &app_root.join("brain").join(cid_child).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-3.8-flash", "step_index": 1, "created_at": iso_at(now_dt - Duration::minutes(3), 0), "input_tokens": 400, "cache_read_tokens": 0, "output_tokens": 100}),
+        ],
+        Some((now_dt - Duration::minutes(3)).timestamp()),
+    );
+    write_jsonl_mtime(
+        &app_root.join("brain").join(cid_old).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(old_dt, 0), "content": "历史任务"}),
+            json!({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen", "step_index": 1, "created_at": iso_at(old_dt, 30), "input_tokens": 2000, "cache_read_tokens": 0, "output_tokens": 300}),
+        ],
+        Some((old_dt + Duration::seconds(30)).timestamp()),
+    );
+
+    let conn = Connection::open(app_root.join("conversation_summaries.db")).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, parent_conversation_id TEXT, workspace_uris TEXT, nesting_depth INTEGER)",
+        [],
+    ).unwrap();
+    conn.execute("INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)", (cid_today, "今日主对话", "", r#"["file:///C:/repo/demo"]"#, 0i64)).unwrap();
+    conn.execute("INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)", (cid_child, "子代理", cid_today, r#"["file:///C:/repo/demo"]"#, 1i64)).unwrap();
+    conn.execute("INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)", (cid_old, "历史主对话", "", r#"["file:///C:/repo/demo"]"#, 0i64)).unwrap();
+    drop(conn);
+
+    // Cold detail call (before collect_heatmap_data) must include child tokens (1500 + 500 = 2000) and calls (1 + 1 = 2)!
+    let roots = vec![app_root.clone()];
+    let cold_det = get_single_session_detail_with_roots(&roots, Some(&data_dir), cid_today).unwrap();
+    assert_eq!(cold_det["subConvsCount"], json!(1));
+    assert_eq!(cold_det["subFresh"], json!(500));
+    assert_eq!(cold_det["fresh"], json!(2000));
+    assert_eq!(cold_det["calls"], json!(2));
+
+    // live_sessions counts.total & counts.today must be identical across running/today/recent/all!
+    let fake_rt = json!({
+        "connected": true,
+        "runtimeMap": {
+            cid_today: {"runState": "running", "title": "今日主对话", "workspace": "demo", "hasBgTask": false, "bgTasks": [], "createdTs": (now_dt - Duration::minutes(5)).timestamp() as f64, "lastModifiedTs": now_dt.timestamp() as f64},
+        },
+        "liveSnapshots": {
+            cid_today: {"ctxUsed": 4000, "ctxMax": 512_000, "ctxStepIndex": 0, "stepCount": 3},
+        },
+    });
+    let r_run = collect_live_sessions_with_roots(&roots, Some(&data_dir), "running", "fresh", "desc", true, "", "", true, 40, Some(&fake_rt));
+    let r_today = collect_live_sessions_with_roots(&roots, Some(&data_dir), "today", "fresh", "desc", true, "", "", true, 40, Some(&fake_rt));
+    let r_all = collect_live_sessions_with_roots(&roots, Some(&data_dir), "all", "fresh", "desc", true, "", "", true, 40, Some(&fake_rt));
+    assert_eq!(r_run["counts"]["total"], json!(2));
+    assert_eq!(r_today["counts"]["total"], json!(2));
+    assert_eq!(r_all["counts"]["total"], json!(2));
+    assert_eq!(r_run["counts"]["today"], json!(1));
+    assert_eq!(r_today["counts"]["today"], json!(1));
+    assert_eq!(r_all["counts"]["today"], json!(1));
+    // #9 ctxStepIndex: 0 falls back to stepCount: 3 for live tip
+    assert!(r_run["selectedCurve"]["points"].as_array().unwrap().iter().any(|p| p["k"] == "L" && p["s"] == 3));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_lifecycle_active_archived_and_hard_deleted_retention() {
+    crate::storage::clear_mem_cache();
+    let tmp = make_temp_dir("lifecycle_archived_deleted");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    let now_dt = Utc::now();
+
+    let cid_act = "11110000-1111-2222-3333-444444444444";
+    let cid_arch = "22220000-1111-2222-3333-444444444444";
+    let cid_soft_del = "33330000-1111-2222-3333-444444444444";
+    let cid_hard_del = "44440000-1111-2222-3333-444444444444";
+
+    for (cid, tok, label) in [
+        (cid_act, 10_000i64, "活跃对话"),
+        (cid_arch, 25_000i64, "归档对话"),
+        (cid_soft_del, 15_000i64, "列表已删对话"),
+        (cid_hard_del, 40_000i64, "彻底删除缓存保留对话"),
+    ] {
+        write_jsonl_mtime(
+            &app_root.join("brain").join(cid).join(".system_generated/logs/transcript.jsonl"),
+            &[
+                json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(now_dt - Duration::minutes(10), 0), "content": label}),
+                json!({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen", "step_index": 1, "created_at": iso_at(now_dt - Duration::minutes(9), 0), "input_tokens": tok, "cache_read_tokens": 0, "output_tokens": 1000}),
+            ],
+            Some((now_dt - Duration::minutes(9)).timestamp()),
+        );
+    }
+
+    fs::create_dir_all(app_root.join("conversations")).unwrap();
+    fs::write(app_root.join("conversations").join(format!("{cid_act}.pb")), b"pb").unwrap();
+    fs::write(app_root.join("conversations").join(format!("{cid_hard_del}.pb")), b"pb").unwrap();
+
+    fs::create_dir_all(app_root.join("annotations")).unwrap();
+    fs::write(
+        app_root.join("annotations").join(format!("{cid_arch}.pbtxt")),
+        "title:\"归档对话\"  archived:true\n",
+    )
+    .unwrap();
+
+    let roots = vec![app_root.clone()];
+    // First pass indexes all 4 and persists transcript_cache_v11.bin
+    let r1 = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    assert_eq!(r1["summary"]["mainConvs"], json!(4));
+    assert_eq!(r1["summary"]["activeConvs"], json!(2));
+    assert_eq!(r1["summary"]["archivedConvs"], json!(1));
+    assert_eq!(r1["summary"]["deletedConvs"], json!(1));
+
+    // Now hard-delete cid_hard_del from BOTH conversations/ and brain/!
+    let _ = fs::remove_file(app_root.join("conversations").join(format!("{cid_hard_del}.pb")));
+    let _ = fs::remove_dir_all(app_root.join("brain").join(cid_hard_del));
+    crate::storage::clear_mem_cache();
+
+    // Second pass must STILL retain cid_hard_del from disk cache and mark it deleted!
+    let r2 = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    assert_eq!(r2["summary"]["mainConvs"], json!(4));
+    assert_eq!(r2["summary"]["activeConvs"], json!(1));
+    assert_eq!(r2["summary"]["archivedConvs"], json!(1));
+    assert_eq!(r2["summary"]["deletedConvs"], json!(2));
+    let idx = r2["convIndex"].as_array().unwrap();
+    assert_eq!(idx.len(), 4);
+    let hard_row = idx.iter().find(|v| v["id"] == cid_hard_del).expect("hard-deleted conv retained");
+    assert_eq!(hard_row["lifecycle"], json!("deleted"));
+    assert_eq!(hard_row["fresh"], json!(41_000));
+
+    let _ = fs::remove_dir_all(&tmp);
 }

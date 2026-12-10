@@ -18,6 +18,19 @@ import {
   fmtNum,
 } from './utils/format.js';
 import { initSmartTooltips, upgradeNativeTooltips, hideSmartTooltip } from './utils/tooltip.js';
+import {
+  prefersReducedMotion,
+  suppressTransitionsOnce,
+  syncSlidingIndicator,
+  syncAllIndicators,
+  animateKpiNumbers,
+  playBootEntrance,
+  animateModuleCollapse,
+  animateDrawerReveal,
+  syncModalTransitions,
+  closeModalWithMotion,
+  flashButtonStatus,
+} from './utils/motion.js';
 import { uiIcon, renderModelLogo } from './visual/icons.js';
 import { renderMedalDefsSprite } from './visual/medal_art.js';
 import { RADAR_AXIS_META } from './visual/charts.js';
@@ -44,6 +57,7 @@ import {
   renderLangDnaRibbon,
   renderEngineeringInner,
   renderEngineeringSection,
+  bindBattlePileCanvas,
   generatePosterDataUrl,
   renderPosterModal,
 } from './components/engineering.js';
@@ -73,6 +87,7 @@ const state = {
   data: null,
   selectedDate: null,
   rangeMode: 'auto',
+  heatmapMetric: 'fresh',
   granularity: readLocalGranularity() ?? 50,
   prefsDirty: false,
   themeMode: readLocalTheme() || 'auto',
@@ -99,17 +114,17 @@ const state = {
   collapseDirty: false,
   selectedBadgeId: null,
   selectedHour: null,
-  unmaskedModules: new Set(),
-  sessionRevealed: false,
-  badgeRevealed: false,
-  cmdkRevealed: false,
+  maskedModules: new Set(),
+  sessionRevealed: true,
+  badgeRevealed: true,
+  cmdkRevealed: true,
   editingConvId: null,
   busy: false,
   errorMsg: '',
   posterUrl: '',
   posterLayout: 'portrait',
   posterTheme: 'dark',
-  posterPrivacy: true,
+  posterPrivacy: false,
   posterAnnual: false,
   posterStatus: '',
   posterError: '',
@@ -221,7 +236,6 @@ function initCollapsibleModules(scope) {
       const curSet = new Set(state.collapsedSections || []);
       if (nextCol) curSet.add(id);
       else curSet.delete(id);
-      sec.classList.toggle('is-collapsed', nextCol);
       btn.setAttribute('aria-expanded', nextCol ? 'false' : 'true');
       btn.setAttribute('title', nextCol ? '展开此模块（记忆状态，更新与重载不丢失）' : '收起此模块（记忆状态，更新与重载不丢失）');
       if (nextCol) sec.setAttribute('title', '点击展开此模块');
@@ -229,6 +243,9 @@ function initCollapsibleModules(scope) {
       persistCollapsedSections([...curSet]);
       updateExpandAllBtn();
       hideSmartTooltip(true);
+      animateModuleCollapse(sec, nextCol, () => {
+        if (!nextCol) syncAllIndicators(sec, { immediate: true });
+      });
     };
     if (!btn) {
       btn = document.createElement('button');
@@ -264,8 +281,15 @@ function resolveEffectiveTheme() {
 function syncThemeToDom(shouldRender = false) {
   const effective = resolveEffectiveTheme();
   const prevTheme = document.documentElement.dataset.theme;
-  applyDocumentTheme(effective);
-  document.documentElement.dataset.theme = effective;
+  if (effective !== prevTheme) {
+    suppressTransitionsOnce(() => {
+      applyDocumentTheme(effective);
+      document.documentElement.dataset.theme = effective;
+    });
+  } else {
+    applyDocumentTheme(effective);
+    document.documentElement.dataset.theme = effective;
+  }
   if (shouldRender && effective !== prevTheme && state.data) {
     render();
   }
@@ -273,6 +297,7 @@ function syncThemeToDom(shouldRender = false) {
 
 function persistThemeMode(mode) {
   const m = mode === 'dark' || mode === 'light' ? mode : 'auto';
+  if (state.themeMode === m && resolveEffectiveTheme() === m) return;
   state.themeMode = m;
   state.themeDirty = true;
   writeLocalTheme(m);
@@ -303,6 +328,75 @@ function persistGranularity(gVal) {
   }, 180);
 }
 
+let _navLockId = '';
+let _navLockUntil = 0;
+
+function clearNavScrollLock() {
+  _navLockId = '';
+  _navLockUntil = 0;
+}
+
+function centerNavPill(pillsWrap, btn) {
+  if (!pillsWrap || !btn || pillsWrap.scrollWidth <= pillsWrap.clientWidth + 4) return;
+  const pr = pillsWrap.getBoundingClientRect();
+  const br = btn.getBoundingClientRect();
+  if (br.left < pr.left + 8 || br.right > pr.right - 8) {
+    const targetLeft = pillsWrap.scrollLeft + (br.left - pr.left) - (pr.width - br.width) / 2;
+    pillsWrap.scrollTo({
+      left: Math.max(0, targetLeft),
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  }
+}
+
+function setActiveNavPill(activeId, { scrollPill = false } = {}) {
+  state.activeSection = activeId;
+  let activeBtn = null;
+  document.querySelectorAll('[data-nav-sec]').forEach((b) => {
+    const isAct = b.getAttribute('data-nav-sec') === activeId;
+    b.classList.toggle('active', isAct);
+    b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    if (isAct) activeBtn = b;
+  });
+  const pillsWrap = document.querySelector('.cockpit-pills[data-seg-id]');
+  if (pillsWrap) {
+    if (scrollPill && activeBtn) centerNavPill(pillsWrap, activeBtn);
+    syncSlidingIndicator(pillsWrap);
+  }
+}
+
+function jumpToSection(id, clickedBtn = null) {
+  if (!id) return;
+  const target = document.getElementById(id);
+  if (target) {
+    // Auto-expand collapsed target section (or its collapsed child module)
+    const collapsedMod = target.matches?.('[data-mod-id].is-collapsed')
+      ? target
+      : target.querySelector?.('[data-mod-id].is-collapsed');
+    if (collapsedMod) {
+      const modId = collapsedMod.getAttribute('data-mod-id');
+      if (modId) {
+        const curSet = new Set(state.collapsedSections || []);
+        curSet.delete(modId);
+        persistCollapsedSections([...curSet]);
+        initCollapsibleModules(target);
+      }
+    }
+  }
+  _navLockId = id;
+  _navLockUntil = performance.now() + 950;
+  setActiveNavPill(id, { scrollPill: true });
+  hideSmartTooltip(true);
+  if (!target) return;
+  const navEl = document.querySelector('.cockpit-nav');
+  const navOffset = (navEl ? navEl.getBoundingClientRect().height : 46) + 18;
+  const targetY = Math.max(0, Math.round(target.getBoundingClientRect().top + window.scrollY - navOffset));
+  window.scrollTo({
+    top: targetY,
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+  });
+}
+
 function renderCockpitNav() {
   const navItems = [
     ['kpi-bar', '总览'],
@@ -324,21 +418,21 @@ function renderCockpitNav() {
   const curWin = Number(state.windowDays || 0);
   return `
     <nav class="cockpit-nav" aria-label="驾驶舱快速导航">
-      <div class="cockpit-pills">
+      <div class="cockpit-pills" data-seg-id="cockpit-nav" role="tablist" aria-label="板块导航">
         ${navItems
           .map(
             ([id, lbl]) =>
-              `<button type="button" class="cockpit-nav-btn ${cur === id ? 'active' : ''}" data-nav-sec="${id}">${escapeHtml(lbl)}</button>`
+              `<button type="button" class="cockpit-nav-btn ${cur === id ? 'active' : ''}" role="tab" aria-selected="${cur === id ? 'true' : 'false'}" data-nav-sec="${id}">${escapeHtml(lbl)}</button>`
           )
           .join('')}
       </div>
       <div class="cockpit-utils">
         <button type="button" class="cockpit-util-btn expand-all-btn" id="btn-expand-all" style="${(state.collapsedSections || []).length ? '' : 'display:none'}" title="一键展开所有已收起模块">${uiIcon('layers', 12)} <span>展开全部(${(state.collapsedSections || []).length})</span></button>
-        <div class="range-switch win-switch" role="tablist" aria-label="全局统计时间窗">
+        <div class="range-switch win-switch" data-seg-id="global-win" role="tablist" aria-label="全局统计时间窗">
           ${winOpts
             .map(
               ([wd, lbl]) =>
-                `<button type="button" class="range-btn ${curWin === wd ? 'active' : ''}" data-win-days="${wd}">${escapeHtml(lbl)}</button>`
+                `<button type="button" class="range-btn ${curWin === wd ? 'active' : ''}" role="tab" aria-selected="${curWin === wd ? 'true' : 'false'}" data-win-days="${wd}">${escapeHtml(lbl)}</button>`
             )
             .join('')}
         </div>
@@ -348,6 +442,8 @@ function renderCockpitNav() {
     </nav>
   `;
 }
+
+let _bootPlayed = false;
 
 function render() {
   const root = document.getElementById('app');
@@ -391,45 +487,47 @@ function render() {
           <div>
             <div class="title-row">
               <h1>Token 战绩墙</h1>
-              <span class="streak-pill" title="当前连续活跃">${uiIcon('fire', 12)} ${s.currentStreak || 0}天连击</span>
+              <span class="streak-pill" title="当前连续活跃">${uiIcon('fire', 12)} <span data-num-key="hdr-streak" data-num-val="${Number(s.currentStreak || 0)}" data-num-fmt="int">${s.currentStreak || 0}</span>天连击</span>
             </div>
             <div class="header-chips">
-              <span class="hdr-chip" title="累计活跃天数">${uiIcon('calendar', 11)} ${s.activeDays || 0}天活跃</span>
-              <span class="hdr-chip" title="主对话 + 子代理">${uiIcon('chat', 11)} ${s.mainConvs || 0}主+${s.subConvs || 0}子</span>
-              <span class="hdr-chip" title="总交互次数">${uiIcon('bolt', 11)} ${fmtNum(s.totalCalls)}次交互</span>
+              <span class="hdr-chip" title="累计活跃天数">${uiIcon('calendar', 11)} <span data-num-key="hdr-days" data-num-val="${Number(s.activeDays || 0)}" data-num-fmt="int">${s.activeDays || 0}</span>天活跃</span>
+              <span class="hdr-chip" title="主对话（含现存/归档/已删） + 子代理">${uiIcon('chat', 11)} <span data-num-key="hdr-main" data-num-val="${Number(s.mainConvs || 0)}" data-num-fmt="int">${s.mainConvs || 0}</span>主+<span data-num-key="hdr-sub" data-num-val="${Number(s.subConvs || 0)}" data-num-fmt="int">${s.subConvs || 0}</span>子</span>
+              <span class="hdr-chip" title="总交互次数">${uiIcon('bolt', 11)} <span data-num-key="hdr-calls" data-num-val="${Number(s.totalCalls || 0)}" data-num-fmt="fmtNum">${fmtNum(s.totalCalls)}</span>次交互</span>
             </div>
           </div>
         </div>
         <div class="actions">
           <button type="button" class="btn subtle icon-btn" id="btn-open-stories" title="3D 动态翻页战报 HTML">${uiIcon('play', 13)}</button>
-          <div class="theme-pill" role="group" aria-label="明暗主题切换">
-            <button type="button" class="theme-btn ${effTheme === 'dark' ? 'active' : ''}" data-theme-set="dark" title="夜间模式">${uiIcon('moon', 13)}</button>
-            <button type="button" class="theme-btn ${effTheme === 'light' ? 'active' : ''}" data-theme-set="light" title="日间模式">${uiIcon('sun', 13)}</button>
+          <div class="theme-pill" data-seg-id="theme-pill" role="group" aria-label="明暗主题切换">
+            <button type="button" class="theme-btn ${effTheme === 'dark' ? 'active' : ''}" aria-pressed="${effTheme === 'dark' ? 'true' : 'false'}" data-theme-set="dark" title="夜间模式">${uiIcon('moon', 13)}</button>
+            <button type="button" class="theme-btn ${effTheme === 'light' ? 'active' : ''}" aria-pressed="${effTheme === 'light' ? 'true' : 'false'}" data-theme-set="light" title="日间模式">${uiIcon('sun', 13)}</button>
           </div>
           <button type="button" class="${updBtnCls}" id="btn-update" title="${escapeHtml(updTip)}">${updInner}</button>
           <button class="btn primary icon-btn" id="btn-export-png" title="生成纪念海报">${uiIcon('poster', 14)}</button>
-          <button class="btn ghost icon-btn" id="btn-refresh" title="刷新统计" ${state.busy ? 'disabled' : ''}>${uiIcon('refresh', 14)}</button>
+          <button class="btn ghost icon-btn ${state.busy ? 'is-busy' : ''}" id="btn-refresh" title="刷新统计" ${state.busy ? 'disabled' : ''}>${uiIcon('refresh', 14)}</button>
         </div>
       </header>
 
       ${renderCockpitNav()}
-      ${state.errorMsg ? `<div class="banner-err">${escapeHtml(state.errorMsg)}</div>` : ''}
+      <main class="shell-main">
+        ${state.errorMsg ? `<div class="banner-err">${escapeHtml(state.errorMsg)}</div>` : ''}
 
-      ${renderKpiSection(data, { state, effectiveTheme: effTheme })}
-      ${renderPulseRadarSection(data, { state })}
+        ${renderKpiSection(data, { state, effectiveTheme: effTheme })}
+        ${renderPulseRadarSection(data, { state })}
 
-      <div id="sec-heatmap-wrap">${renderHeatmapSection(data, { state })}</div>
-      <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
-      <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
-      ${renderEngineeringSection(data, { state })}
-      <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
-      ${renderLiveSection(data, state)}
-      <div id="sec-medals-wrap">${renderAchievementsSection(data, { state })}</div>
+        <div id="sec-heatmap-wrap">${renderHeatmapSection(data, { state })}</div>
+        <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
+        <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
+        ${renderEngineeringSection(data, { state })}
+        <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
+        ${renderLiveSection(data, state)}
+        <div id="sec-medals-wrap">${renderAchievementsSection(data, { state })}</div>
 
-      <div class="split-2" id="sec-rhythm">
-        ${renderHourlySection(data, { state })}
-        ${renderModelsSection(data, { state })}
-      </div>
+        <div class="split-2" id="sec-rhythm">
+          ${renderHourlySection(data, { state })}
+          ${renderModelsSection(data, { state })}
+        </div>
+      </main>
     </div>
     <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>
   `;
@@ -437,6 +535,15 @@ function render() {
   bindEvents(data);
   initCollapsibleModules(root);
   upgradeNativeTooltips(root);
+  syncAllIndicators(root);
+  const isFirstBoot = !_bootPlayed;
+  if (isFirstBoot) {
+    _bootPlayed = true;
+    playBootEntrance(root);
+    animateKpiNumbers(root, { fromZeroOnBoot: true });
+  } else {
+    animateKpiNumbers(root);
+  }
   renderModals();
 }
 
@@ -489,10 +596,12 @@ function renderModals() {
 
   bindModalEvents(data);
   upgradeNativeTooltips(modalRoot);
+  syncModalTransitions(modalRoot);
+  syncAllIndicators(modalRoot);
   hideSmartTooltip(true);
 }
 
-async function openConvDetail(data, cid, { revealed = false } = {}) {
+async function openConvDetail(data, cid, { revealed = true } = {}) {
   if (!cid) return;
   state.sessionRevealed = Boolean(revealed);
   state.modalCurveZoom = [0, 1];
@@ -550,7 +659,15 @@ const _MOD_RENDERERS = {
   'sec-insights-finops': (d) => rerenderSection('sec-insights-wrap', renderInsightsFinopsSection(d, state, { fmtNum, escapeHtml }), d, bindConvClicks),
   'sec-arsenal-proj': (d) => rerenderSection('sec-arsenal-wrap', renderArsenalSection(d, state, { fmtNum, escapeHtml }), d),
   'sec-autonomy': (d) => rerenderSection('sec-autonomy-wrap', renderAutonomySection(d, state, { fmtNum, escapeHtml }), d),
-  'sec-eng-convs': (d) => rerenderSection('sec-engineering', renderEngineeringInner(d, { state }), d, bindConvClicks),
+  'sec-eng-convs': (d) =>
+    rerenderSection('sec-engineering', renderEngineeringInner(d, { state }), d, (wrap, dd) => {
+      bindConvClicks(wrap, dd);
+      bindBattlePileCanvas(wrap, dd, {
+        state,
+        effectiveTheme: resolveEffectiveTheme(),
+        onOpenConv: (cid, rev) => openConvDetail(dd, cid, { revealed: rev }),
+      });
+    }),
   'sec-live': (d) => d && rerenderSection('sec-live', renderLiveInner(d, state), d, bindLiveEvents),
 };
 
@@ -562,6 +679,8 @@ function rerenderSection(id, html, data, bindExtra) {
   bindEyeEvents(wrap, data);
   initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
+  syncAllIndicators(wrap);
+  animateKpiNumbers(wrap);
   hideSmartTooltip(true);
 }
 
@@ -572,8 +691,8 @@ function bindEyeEvents(scope, data) {
       e.stopPropagation();
       const modId = btn.getAttribute('data-eye-mod');
       if (!modId) return;
-      if (state.unmaskedModules.has(modId)) state.unmaskedModules.delete(modId);
-      else state.unmaskedModules.add(modId);
+      if (state.maskedModules.has(modId)) state.maskedModules.delete(modId);
+      else state.maskedModules.add(modId);
       _MOD_RENDERERS[modId]?.(data);
     });
   });
@@ -602,23 +721,33 @@ function bindHeatmapEvents(scope, data) {
   scope.querySelectorAll('[data-day]').forEach((el) => {
     el.addEventListener('click', () => selectDayPartial(data, el.getAttribute('data-day')));
   });
+  scope.querySelectorAll('[data-hm-metric]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const m = el.getAttribute('data-hm-metric') || 'fresh';
+      if (m === state.heatmapMetric) return;
+      state.heatmapMetric = m;
+      rerenderHeatmap(data);
+    });
+  });
   scope.querySelectorAll('[data-range]').forEach((el) => {
     el.addEventListener('click', () => {
-      state.rangeMode = el.getAttribute('data-range') || 'auto';
-      render();
+      const nextRange = el.getAttribute('data-range') || 'auto';
+      if (nextRange === state.rangeMode) return;
+      state.rangeMode = nextRange;
+      rerenderHeatmap(data);
     });
   });
   const granSlider = scope.querySelector('#heatmap-granularity');
   granSlider?.addEventListener('input', (e) => {
     const val = Number(e.target.value);
     state.granularity = val;
-    applyLiveGranularityDom(data, 'fresh', val);
+    applyLiveGranularityDom(data, state.heatmapMetric || 'fresh', val);
   });
   granSlider?.addEventListener('change', (e) => persistGranularity(Number(e.target.value)));
   scope.querySelector('#btn-gran-reset')?.addEventListener('click', () => {
     const s = scope.querySelector('#heatmap-granularity');
     if (s) s.value = '50';
-    applyLiveGranularityDom(data, 'fresh', 50);
+    applyLiveGranularityDom(data, state.heatmapMetric || 'fresh', 50);
     persistGranularity(50);
   });
   bindConvClicks(scope.querySelector('.day-strip'), data);
@@ -888,10 +1017,21 @@ function bindLiveEvents(scope, data) {
 
   scope.querySelectorAll('[data-live-scope]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const nextScope = btn.getAttribute('data-live-scope') || 'running';
+      if (nextScope === state.liveScope) return;
       stopCurveReplay();
-      state.liveScope = btn.getAttribute('data-live-scope') || 'running';
+      state.liveScope = nextScope;
       state.liveZoomRange = [0, 1];
       state.liveFocusTurnId = 0;
+      const sw = btn.closest('[data-seg-id]');
+      if (sw) {
+        sw.querySelectorAll('[data-live-scope]').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
+        syncSlidingIndicator(sw);
+      }
       syncLiveSessions();
     });
   });
@@ -1010,7 +1150,7 @@ function bindMedalEvents(scope, data) {
   scope.querySelectorAll('[data-badge-id]').forEach((el) => {
     el.addEventListener('click', () => {
       state.selectedBadgeId = el.getAttribute('data-badge-id');
-      state.badgeRevealed = false;
+      state.badgeRevealed = true;
       renderModals();
     });
   });
@@ -1033,7 +1173,7 @@ function bindEvents(data) {
     el.addEventListener('click', () => selectHourPartial(data, Number(el.getAttribute('data-hour'))));
   });
   bindMedalEvents(document.getElementById('sec-medals-wrap'), data);
-  document.getElementById('btn-refresh')?.addEventListener('click', () => refresh());
+  document.getElementById('btn-refresh')?.addEventListener('click', () => refresh(state.windowDays, { manual: true }));
   document.getElementById('btn-update')?.addEventListener('click', () => {
     state.updateModalOpen = true;
     state.updateErr = '';
@@ -1063,17 +1203,27 @@ function bindEvents(data) {
   });
 
   bindConvClicks(document.getElementById('sec-insights-wrap'), data);
-  bindConvClicks(document.getElementById('sec-engineering'), data);
+  const engEl = document.getElementById('sec-engineering');
+  bindConvClicks(engEl, data);
+  bindBattlePileCanvas(engEl, data, {
+    state,
+    effectiveTheme: resolveEffectiveTheme(),
+    onOpenConv: (cid, rev) => openConvDetail(data, cid, { revealed: rev }),
+  });
   bindLiveEvents(document.getElementById('sec-live'), data);
 
   const bindLangRibbonToggle = (scope) => {
     (scope || document).querySelectorAll('[data-toggle-all-langs]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        state.langRibbonExpanded = !state.langRibbonExpanded;
+        const opening = !state.langRibbonExpanded;
         hideSmartTooltip(true);
         const oldSec = document.querySelector('[data-mod-id="sec-lang-dna"]');
-        if (oldSec && state.data) {
+        const replaceRibbon = () => {
+          if (!oldSec || !oldSec.isConnected || !state.data) {
+            render();
+            return;
+          }
           const tpl = document.createElement('template');
           tpl.innerHTML = renderLangDnaRibbon(state.data, { state }).trim();
           const nextSec = tpl.content.firstElementChild;
@@ -1082,10 +1232,23 @@ function bindEvents(data) {
             upgradeNativeTooltips(nextSec);
             initCollapsibleModules(nextSec);
             bindLangRibbonToggle(nextSec);
+            if (opening) {
+              const drawer = nextSec.querySelector('.lang-all-drawer');
+              if (drawer) animateDrawerReveal(drawer, true);
+            }
+          }
+        };
+        if (!opening && oldSec) {
+          const drawer = oldSec.querySelector('.lang-all-drawer');
+          state.langRibbonExpanded = false;
+          if (drawer) {
+            animateDrawerReveal(drawer, false, replaceRibbon);
             return;
           }
+        } else {
+          state.langRibbonExpanded = true;
         }
-        render();
+        replaceRibbon();
       });
     });
   };
@@ -1094,23 +1257,32 @@ function bindEvents(data) {
   document.querySelectorAll('[data-win-days]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const wd = Number(btn.getAttribute('data-win-days') || 0);
-      if (wd !== Number(state.windowDays || 0)) refresh(wd);
+      if (wd === Number(state.windowDays || 0)) return;
+      const sw = btn.closest('[data-seg-id]');
+      if (sw) {
+        sw.querySelectorAll('[data-win-days]').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
+        syncSlidingIndicator(sw);
+      }
+      refresh(wd);
     });
   });
 
   document.getElementById('btn-expand-all')?.addEventListener('click', () => {
     persistCollapsedSections([]);
     initCollapsibleModules(document.getElementById('app'));
+    syncAllIndicators(document.getElementById('app'), { immediate: true });
     showToast('已展开全部模块');
   });
 
   document.querySelectorAll('[data-nav-sec]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-nav-sec');
-      state.activeSection = id;
-      document.querySelectorAll('[data-nav-sec]').forEach((b) => b.classList.toggle('active', b === btn));
-      const target = document.getElementById(id);
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (!id) return;
+      jumpToSection(id, btn);
     });
   });
 
@@ -1118,16 +1290,18 @@ function bindEvents(data) {
     state.cmdkOpen = true;
     state.cmdkQuery = '';
     state.cmdkIdx = 0;
-    state.cmdkRevealed = false;
+    state.cmdkRevealed = true;
     renderModals();
     setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
   });
 
-  document.getElementById('btn-export-md')?.addEventListener('click', async () => {
+  document.getElementById('btn-export-md')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const md = buildMarkdownReport(data, fmtNum);
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(md);
+        flashButtonStatus(btn, { iconHtml: uiIcon('check', 12), label: '已复制' });
         showToast('已复制 Markdown 战绩报告到剪贴板！');
         return;
       }
@@ -1140,6 +1314,7 @@ function bindEvents(data) {
       a.href = url;
       a.click();
       URL.revokeObjectURL(url);
+      flashButtonStatus(btn, { iconHtml: uiIcon('check', 12), label: '已导出' });
       showToast('已导出 Markdown 战绩报告 (.md)！');
     } catch {
       showToast('报告生成完成，请重试复制');
@@ -1178,15 +1353,14 @@ function bindEvents(data) {
 }
 
 function bindModalEvents(data) {
-  document.getElementById('btn-badge-close')?.addEventListener('click', () => {
-    state.selectedBadgeId = null;
-    renderModals();
-  });
-  document.getElementById('badge-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'badge-backdrop') {
+  const closeBadge = () =>
+    closeModalWithMotion('badge-backdrop', () => {
       state.selectedBadgeId = null;
       renderModals();
-    }
+    });
+  document.getElementById('btn-badge-close')?.addEventListener('click', closeBadge);
+  document.getElementById('badge-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'badge-backdrop') closeBadge();
   });
   document.querySelectorAll('[data-badge-step]').forEach((el) => {
     el.addEventListener('click', () => stepBadgeModal(data, Number(el.getAttribute('data-badge-step') || 0)));
@@ -1238,15 +1412,14 @@ function bindModalEvents(data) {
       renderModals();
     });
   });
-  document.getElementById('btn-conv-tag-close')?.addEventListener('click', () => {
-    state.editingConvId = null;
-    renderModals();
-  });
-  document.getElementById('conv-tag-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'conv-tag-backdrop') {
+  const closeConvTag = () =>
+    closeModalWithMotion('conv-tag-backdrop', () => {
       state.editingConvId = null;
       renderModals();
-    }
+    });
+  document.getElementById('btn-conv-tag-close')?.addEventListener('click', closeConvTag);
+  document.getElementById('conv-tag-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'conv-tag-backdrop') closeConvTag();
   });
   document.querySelectorAll('[data-set-conv-dom]').forEach((el) => {
     el.addEventListener('click', () => applyConvDomainTag(data, state.editingConvId, el.getAttribute('data-set-conv-dom') || ''));
@@ -1256,7 +1429,8 @@ function bindModalEvents(data) {
     applyConvDomainTag(data, state.editingConvId, val);
   });
   document.getElementById('btn-conv-tag-reset')?.addEventListener('click', () => applyConvDomainTag(data, state.editingConvId, ''));
-  document.getElementById('btn-conv-batch-copy')?.addEventListener('click', async () => {
+  document.getElementById('btn-conv-batch-copy')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const idxPool = (Array.isArray(data.convIndex) && data.convIndex.length ? data.convIndex : Object.values(data.convDetails || {})).slice(0, 15);
     const rev = Boolean(state.sessionRevealed);
     const summary = idxPool.map((c, i) => ({
@@ -1267,6 +1441,7 @@ function bindModalEvents(data) {
     const text = `请根据以下单场对话技术与工具指纹，用简短中文实作领域名归类，只输出一行 JSON（键为原 name，值为领域名）：\n${JSON.stringify(summary)}`;
     try {
       await navigator.clipboard.writeText(text);
+      flashButtonStatus(btn, { iconHtml: uiIcon('check', 12), label: '已复制指纹' });
       showToast('已复制脱敏对话指纹，发给 AI 后将返回 JSON 粘贴到输入框即可批量生效');
     } catch {
       showToast('复制失败，请检查剪贴板权限');
@@ -1279,7 +1454,7 @@ function bindModalEvents(data) {
       state.selectedBadgeId = null;
       renderModals();
       selectDayPartial(data, dk);
-      document.getElementById('sec-heatmap')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      jumpToSection('sec-heatmap');
     });
   });
 
@@ -1317,15 +1492,14 @@ function bindModalEvents(data) {
     state.posterUrl = generatePosterDataUrl(data, { state });
     renderModals();
   });
-  document.getElementById('btn-modal-close')?.addEventListener('click', () => {
-    state.posterUrl = '';
-    renderModals();
-  });
-  document.getElementById('poster-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'poster-backdrop') {
+  const closePoster = () =>
+    closeModalWithMotion('poster-backdrop', () => {
       state.posterUrl = '';
       renderModals();
-    }
+    });
+  document.getElementById('btn-modal-close')?.addEventListener('click', closePoster);
+  document.getElementById('poster-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'poster-backdrop') closePoster();
   });
   document.getElementById('btn-poster-copy')?.addEventListener('click', () => copyPosterImage());
 
@@ -1406,15 +1580,14 @@ function bindModalEvents(data) {
       renderModals();
     }
   };
-  document.getElementById('btn-story-close')?.addEventListener('click', () => {
-    state.storiesOpen = false;
-    renderModals();
-  });
-  document.getElementById('story-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'story-backdrop') {
+  const closeStories = () =>
+    closeModalWithMotion('story-backdrop', () => {
       state.storiesOpen = false;
       renderModals();
-    }
+    });
+  document.getElementById('btn-story-close')?.addEventListener('click', closeStories);
+  document.getElementById('story-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'story-backdrop') closeStories();
   });
   document.querySelectorAll('[data-flip-annual]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1432,15 +1605,14 @@ function bindModalEvents(data) {
     renderModals();
   });
 
-  document.getElementById('btn-session-close')?.addEventListener('click', () => {
-    state.selectedConvId = null;
-    renderModals();
-  });
-  document.getElementById('session-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'session-backdrop') {
+  const closeSession = () =>
+    closeModalWithMotion('session-backdrop', () => {
       state.selectedConvId = null;
       renderModals();
-    }
+    });
+  document.getElementById('btn-session-close')?.addEventListener('click', closeSession);
+  document.getElementById('session-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'session-backdrop') closeSession();
   });
   document.querySelectorAll('[data-modal-clens]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1455,32 +1627,32 @@ function bindModalEvents(data) {
     },
   });
 
-  document.getElementById('btn-cmdk-close')?.addEventListener('click', () => {
-    state.cmdkOpen = false;
-    renderModals();
-  });
-  document.getElementById('cmdk-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'cmdk-backdrop') {
+  const closeCmdk = () =>
+    closeModalWithMotion('cmdk-backdrop', () => {
       state.cmdkOpen = false;
       renderModals();
-    }
+    });
+  document.getElementById('btn-cmdk-close')?.addEventListener('click', closeCmdk);
+  document.getElementById('cmdk-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'cmdk-backdrop') closeCmdk();
   });
-  document.getElementById('btn-upd-close')?.addEventListener('click', () => {
-    state.updateModalOpen = false;
-    renderModals();
-  });
-  document.getElementById('update-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'update-backdrop') {
+  const closeUpdate = () =>
+    closeModalWithMotion('update-backdrop', () => {
       state.updateModalOpen = false;
       renderModals();
-    }
+    });
+  document.getElementById('btn-upd-close')?.addEventListener('click', closeUpdate);
+  document.getElementById('update-backdrop')?.addEventListener('click', (e) => {
+    if (e.target && e.target.id === 'update-backdrop') closeUpdate();
   });
   document.getElementById('btn-upd-recheck')?.addEventListener('click', () => checkPluginUpdate(true, false));
   document.getElementById('btn-upd-apply')?.addEventListener('click', () => applyPluginUpdateNow());
-  document.getElementById('btn-upd-copy')?.addEventListener('click', async () => {
+  document.getElementById('btn-upd-copy')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const cmd = resolveInstallCommand(state.updateInfo, DEFAULT_REPO_URL);
     try {
       await navigator.clipboard.writeText(cmd);
+      flashButtonStatus(btn, { iconHtml: uiIcon('check', 12) });
       showToast('已复制更新命令到剪贴板');
     } catch {
       state.updateErr = `请手动复制命令：${cmd}`;
@@ -1529,8 +1701,7 @@ function bindModalEvents(data) {
         const secId = el.getAttribute('data-cmdk-sec');
         state.cmdkOpen = false;
         renderModals();
-        const target = secId ? document.getElementById(secId) : null;
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (secId) jumpToSection(secId);
       });
     });
   };
@@ -1554,7 +1725,7 @@ function bindModalEvents(data) {
   });
 }
 
-async function refresh(winDays = state.windowDays) {
+async function refresh(winDays = state.windowDays, { manual = false } = {}) {
   if (state.busy) return;
   const targetWin = Number(winDays || 0);
   const winChanged = targetWin !== Number(state.windowDays || 0);
@@ -1565,7 +1736,14 @@ async function refresh(winDays = state.windowDays) {
     state.rangeMode = 'auto';
   }
   state.busy = true;
-  render();
+  const refBtn = document.getElementById('btn-refresh');
+  if (refBtn) {
+    refBtn.disabled = true;
+    refBtn.classList.add('is-busy');
+  } else if (!state.data) {
+    render();
+  }
+  let ok = false;
   try {
     const res = await app.callServerTool({ name: 'get_heatmap_data', arguments: { window_days: targetWin } });
     if (res?.structuredContent) {
@@ -1576,12 +1754,17 @@ async function refresh(winDays = state.windowDays) {
       state.windowDays = Number(res.structuredContent.windowDays ?? targetWin);
       hydratePrefsFromData(state.data);
       state.errorMsg = '';
+      ok = true;
     }
   } catch (err) {
     state.errorMsg = String(err?.message || err);
   } finally {
     state.busy = false;
     render();
+    if (manual && ok) {
+      const nextBtn = document.getElementById('btn-refresh');
+      if (nextBtn) flashButtonStatus(nextBtn, { iconHtml: uiIcon('check', 14), duration: 1200 });
+    }
   }
 }
 
@@ -1753,15 +1936,37 @@ async function applyPluginUpdateNow() {
 
 async function boot() {
   window.addEventListener('keydown', (e) => {
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !state.selectedBadgeId && !state.cmdkOpen) {
+      const tab = document.activeElement?.closest?.('[role="tab"]');
+      const list = tab?.closest?.('[role="tablist"]');
+      if (tab && list) {
+        const tabs = [...list.querySelectorAll('[role="tab"]:not(:disabled)')];
+        const idx = tabs.indexOf(tab);
+        if (idx >= 0 && tabs.length > 1) {
+          e.preventDefault();
+          const next = tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+          next.focus();
+          next.click();
+          return;
+        }
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       if (state.data) {
-        state.cmdkOpen = !state.cmdkOpen;
-        state.cmdkQuery = '';
-        state.cmdkIdx = 0;
-        if (state.cmdkOpen) state.cmdkRevealed = false;
-        renderModals();
-        if (state.cmdkOpen) setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
+        if (state.cmdkOpen) {
+          closeModalWithMotion('cmdk-backdrop', () => {
+            state.cmdkOpen = false;
+            renderModals();
+          });
+        } else {
+          state.cmdkOpen = true;
+          state.cmdkQuery = '';
+          state.cmdkIdx = 0;
+          state.cmdkRevealed = true;
+          renderModals();
+          setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
+        }
       }
       return;
     }
@@ -1784,17 +1989,22 @@ async function boot() {
   );
   if (e.key === 'Escape' && modalOpen) {
       if (state.editingConvId !== null) {
-        state.editingConvId = null;
-        renderModals();
+        closeModalWithMotion('conv-tag-backdrop', () => {
+          state.editingConvId = null;
+          renderModals();
+        });
         return;
       }
-      state.selectedConvId = null;
-      state.cmdkOpen = false;
-      state.selectedBadgeId = null;
-      state.posterUrl = '';
-      state.storiesOpen = false;
-      state.updateModalOpen = false;
-      renderModals();
+      const topBackdrop = document.querySelector('#modal-root .modal-backdrop:last-of-type');
+      closeModalWithMotion(topBackdrop?.id || '', () => {
+        state.selectedConvId = null;
+        state.cmdkOpen = false;
+        state.selectedBadgeId = null;
+        state.posterUrl = '';
+        state.storiesOpen = false;
+        state.updateModalOpen = false;
+        renderModals();
+      });
     } else if (state.cmdkOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
       const items = getFilteredCmdkConvs(state.data, state.cmdkQuery);
       if (!items.length) return;
@@ -1834,23 +2044,40 @@ async function boot() {
     checkPluginUpdate(false, true).catch(() => {});
   }, 450);
   let _scrollRaf = 0;
+  window.addEventListener('wheel', clearNavScrollLock, { passive: true });
+  window.addEventListener('touchstart', clearNavScrollLock, { passive: true });
   window.addEventListener(
     'scroll',
     () => {
       if (_scrollRaf || !state.data) return;
       _scrollRaf = requestAnimationFrame(() => {
         _scrollRaf = 0;
+        if (_navLockId && performance.now() < _navLockUntil) {
+          const lockedEl = document.getElementById(_navLockId);
+          const navH = (document.querySelector('.cockpit-nav')?.getBoundingClientRect().height || 48) + 28;
+          if (lockedEl) {
+            const top = lockedEl.getBoundingClientRect().top;
+            const atBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4;
+            if (Math.abs(top - navH) <= 24 || atBottom) {
+              clearNavScrollLock();
+            }
+          }
+          return;
+        }
+        clearNavScrollLock();
         const ids = ['kpi-bar', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-live', 'sec-medals', 'sec-rhythm'];
+        const atPageBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 6;
         let activeId = ids[0];
-        for (const id of ids) {
-          const el = document.getElementById(id);
-          if (el && el.getBoundingClientRect().top <= 140) activeId = id;
+        if (atPageBottom && window.scrollY > 40) {
+          activeId = ids[ids.length - 1];
+        } else {
+          for (const id of ids) {
+            const el = document.getElementById(id);
+            if (el && el.getBoundingClientRect().top <= 140) activeId = id;
+          }
         }
         if (state.activeSection !== activeId) {
-          state.activeSection = activeId;
-          document.querySelectorAll('[data-nav-sec]').forEach((b) => {
-            b.classList.toggle('active', b.getAttribute('data-nav-sec') === activeId);
-          });
+          setActiveNavPill(activeId, { scrollPill: true });
         }
       });
     },

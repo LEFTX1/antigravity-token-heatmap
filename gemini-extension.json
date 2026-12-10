@@ -1,6 +1,6 @@
 {
   "name": "antigravity-token-heatmap",
-  "version": "3.5.1",
+  "version": "3.6.0",
   "description": "Local-first AI engineering telemetry cockpit: GitHub-style token heatmap, active single-prompt autonomy analytics, user & Gemini reply wildcard command tracker, API equivalent savings, context health audit, 54-tier achievement badges & collectible posters for Antigravity and Gemini CLI.",
   "contextFileName": "skills/token-heatmap/SKILL.md",
   "mcpServers": {

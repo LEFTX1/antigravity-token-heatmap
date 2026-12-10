@@ -29,7 +29,7 @@ async function main() {
   }
 
   const jsText = jsResult.outputFiles[0].text;
-  const rawLogo = readFileSync(resolve(FRONTEND_DIR, '../../docs/assets/logo.svg'), 'utf-8');
+  const rawLogo = readFileSync(resolve(FRONTEND_DIR, '../../assets/logo.svg'), 'utf-8');
   const compactLogo = rawLogo.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   const faviconTag = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(compactLogo)}" />`;
 

@@ -17,7 +17,7 @@ assert(fs.existsSync(UI_HTML), 'ui/app.html must exist after build');
 
 const html = fs.readFileSync(UI_HTML, 'utf8');
 const bytes = Buffer.byteLength(html, 'utf8');
-assert(bytes > 30_000 && bytes < 450_000, `Unexpected ui/app.html size: ${bytes} bytes`);
+assert(bytes > 30_000 && bytes < 600_000, `Unexpected ui/app.html size: ${bytes} bytes`);
 assert(html.includes('<!doctype html>') || html.includes('<!DOCTYPE html>'), 'Missing doctype');
 assert(html.includes('<style>') && html.includes('</style>'), 'Missing inline style block');
 assert(html.includes('<script>') && html.includes('</script>'), 'Missing inline script block');

@@ -1,4 +1,4 @@
-use crate::constants::{CACHE_FILENAME, CACHE_VERSION};
+use crate::constants::{default_app_data_roots, CACHE_FILENAME, CACHE_VERSION};
 use crate::metadata::ConvMeta;
 use crate::parser::{decode_cache_bin, encode_cache_bin, ParsedTranscript};
 use crate::session_curve::RawCurveFile;
@@ -12,7 +12,18 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-const CACHE_BIN_FILENAME: &str = "transcript_cache_v10.bin";
+const CACHE_BIN_FILENAME: &str = "transcript_cache_v11.bin";
+
+pub fn val_to_i64(v: &Value) -> Option<i64> {
+    v.as_i64()
+        .or_else(|| v.as_f64().map(|f| f as i64))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+}
+
+pub fn is_unexpanded_data_dir(s: &str) -> bool {
+    let t = s.trim();
+    t.is_empty() || t == "${PLUGIN_DATA}" || t == "$PLUGIN_DATA" || t == "%PLUGIN_DATA%"
+}
 
 pub type DiskCacheMap = AHashMap<String, Arc<ParsedTranscript>>;
 
@@ -25,7 +36,7 @@ pub struct CachedManifestSignals {
 #[derive(Default)]
 pub struct MemCache {
     pub disk_by_dir: HashMap<PathBuf, Arc<DiskCacheMap>>,
-    pub meta_by_roots: HashMap<Vec<PathBuf>, (Vec<(f64, f64)>, ConvMeta)>,
+    pub meta_by_roots: HashMap<Vec<PathBuf>, (Vec<(f64, f64, f64)>, ConvMeta)>,
     pub dir_mf_v2: HashMap<PathBuf, CachedManifestSignals>,
     pub dir_mf_loaded_dirs: HashSet<PathBuf>,
     pub dir_mf_dirty: bool,
@@ -84,7 +95,8 @@ pub fn plugin_root() -> PathBuf {
 
 pub fn get_data_dir(explicit_dir: Option<&Path>) -> PathBuf {
     let resolved = if let Some(d) = explicit_dir {
-        if !d.as_os_str().is_empty() {
+        let s = d.to_string_lossy();
+        if !is_unexpanded_data_dir(&s) {
             d.to_path_buf()
         } else {
             default_data_dir()
@@ -99,8 +111,14 @@ pub fn get_data_dir(explicit_dir: Option<&Path>) -> PathBuf {
 fn default_data_dir() -> PathBuf {
     if let Ok(pd) = env::var("PLUGIN_DATA") {
         let trimmed = pd.trim();
-        if !trimmed.is_empty() {
+        if !is_unexpanded_data_dir(trimmed) {
             return PathBuf::from(trimmed);
+        }
+    }
+    for root in default_app_data_roots() {
+        let candidate = root.join("plugin_data").join("token-heatmap");
+        if candidate.is_dir() {
+            return candidate;
         }
     }
     plugin_root().join("data")
@@ -454,7 +472,7 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
         if let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(&raw_s) {
             let g = raw
                 .get("granularity")
-                .and_then(|v| v.as_i64())
+                .and_then(val_to_i64)
                 .unwrap_or(50)
                 .clamp(0, 100);
             let tm_raw = raw.get("themeMode").and_then(|v| v.as_str()).unwrap_or("auto");
@@ -580,6 +598,7 @@ pub fn save_ui_prefs(
         g.results.clear();
         g.results_lru.clear();
         g.all_details.clear();
+        g.live_sessions_ttl.clear();
     }
     cur
 }

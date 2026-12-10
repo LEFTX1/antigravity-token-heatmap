@@ -6,7 +6,7 @@ use crate::constants::{
 use crate::parser::FileRwRow;
 use crate::storage::{mem_cache, mtime_f64, plugin_root};
 use ahash::AHashMap;
-use chrono::{DateTime, Duration, Local, NaiveDate, TimeZone};
+use chrono::{Duration, Local, NaiveDate, TimeZone};
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -23,6 +23,9 @@ pub struct ConvMeta {
     pub ws_paths: HashMap<String, String>,
     pub parent_map: HashMap<String, String>,
     pub max_nesting: i64,
+    pub archived: HashSet<String>,
+    pub live_pbs: HashSet<String>,
+    pub has_conv_dir: bool,
 }
 
 fn wrapper_tag_re() -> &'static Regex {
@@ -128,14 +131,16 @@ pub fn parse_workspace_path(raw_ws: &str) -> String {
         return String::new();
     }
     let mut uri = String::new();
-    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(raw_ws) {
-        if let Some(first) = arr.first() {
-            if let Some(s) = first.as_str() {
+    match serde_json::from_str::<Value>(raw_ws) {
+        Ok(Value::Array(arr)) => {
+            if let Some(s) = arr.first().and_then(|v| v.as_str()) {
                 uri = s.to_string();
             }
         }
-    } else {
-        uri = raw_ws.to_string();
+        Ok(_) => return String::new(),
+        Err(_) => {
+            uri = raw_ws.to_string();
+        }
     }
     if uri.is_empty() {
         return String::new();
@@ -175,17 +180,26 @@ pub fn percent_decode_str(input: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-pub fn parse_workspace_name(raw_ws: &str) -> String {
-    let full_p = parse_workspace_path(raw_ws);
+fn basename_for_workspace(full_p: &str) -> String {
     if full_p.is_empty() {
         return String::new();
     }
-    full_p
+    let bn = full_p
         .replace('\\', "/")
         .rsplit('/')
         .next()
         .unwrap_or("")
-        .to_string()
+        .to_string();
+    // Match Python os.path.basename("C:\\") == "" for bare Windows drive roots.
+    if bn.len() == 2 && bn.as_bytes()[0].is_ascii_alphabetic() && bn.as_bytes()[1] == b':' {
+        return String::new();
+    }
+    bn
+}
+
+pub fn parse_workspace_name(raw_ws: &str) -> String {
+    let full_p = parse_workspace_path(raw_ws);
+    basename_for_workspace(&full_p)
 }
 
 pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
@@ -193,9 +207,11 @@ pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
     for root in roots {
         let db = root.join("conversation_summaries.db");
         let annot = root.join("annotations");
+        let convs = root.join("conversations");
         let db_mt = fs::metadata(&db).map(|m| mtime_f64(&m)).unwrap_or(0.0);
         let an_mt = fs::metadata(&annot).map(|m| mtime_f64(&m)).unwrap_or(0.0);
-        sig_parts.push((db_mt, an_mt));
+        let cv_mt = fs::metadata(&convs).map(|m| mtime_f64(&m)).unwrap_or(0.0);
+        sig_parts.push((db_mt, an_mt, cv_mt));
     }
 
     if let Ok(guard) = mem_cache().lock() {
@@ -242,12 +258,7 @@ pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
                             if let Some(ws_raw) = row.3.filter(|s| !s.is_empty()) {
                                 if !meta.workspaces.contains_key(&cid) {
                                     let ws_full = parse_workspace_path(&ws_raw);
-                                    let ws_name = ws_full
-                                        .replace('\\', "/")
-                                        .rsplit('/')
-                                        .next()
-                                        .unwrap_or("")
-                                        .to_string();
+                                    let ws_name = basename_for_workspace(&ws_full);
                                     if !ws_name.is_empty() {
                                         meta.workspaces.insert(cid.clone(), ws_name);
                                     }
@@ -265,6 +276,20 @@ pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
             }
         }
 
+        let convs_dir = root.join("conversations");
+        if convs_dir.is_dir() {
+            if let Ok(rd) = fs::read_dir(&convs_dir) {
+                for entry in rd.flatten() {
+                    if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
+                        if !stem.is_empty() {
+                            meta.has_conv_dir = true;
+                            meta.live_pbs.insert(stem.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
         let annot_dir = root.join("annotations");
         if annot_dir.is_dir() {
             if let Ok(rd) = fs::read_dir(&annot_dir) {
@@ -273,16 +298,18 @@ pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
                     let Some(cid) = fn_str.strip_suffix(".pbtxt") else {
                         continue;
                     };
-                    if meta.titles.contains_key(cid) {
-                        continue;
-                    }
                     if let Ok(bytes) = fs::read(entry.path()) {
                         let txt = String::from_utf8_lossy(&bytes);
-                        if let Some(caps) = title_re.captures(&txt) {
-                            let raw_t = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                            let clean_t = strip_prefixes(raw_t);
-                            if !clean_t.is_empty() {
-                                meta.titles.insert(cid.to_string(), clean_t);
+                        if txt.contains("archived:true") || txt.contains("archived: true") {
+                            meta.archived.insert(cid.to_string());
+                        }
+                        if !meta.titles.contains_key(cid) {
+                            if let Some(caps) = title_re.captures(&txt) {
+                                let raw_t = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+                                let clean_t = strip_prefixes(raw_t);
+                                if !clean_t.is_empty() {
+                                    meta.titles.insert(cid.to_string(), clean_t);
+                                }
                             }
                         }
                     }
@@ -355,6 +382,45 @@ fn split_cmd_segments(s: &str) -> Vec<&str> {
     out
 }
 
+fn extract_first_cmd_token(s: &str) -> String {
+    let trimmed = s.trim_start();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes[0] == b'"' || bytes[0] == b'\'' {
+        let quote = bytes[0];
+        let mut out = String::new();
+        let mut i = 1usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if quote == b'"' && b == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                out.push('"');
+                i += 2;
+                continue;
+            }
+            if b == quote {
+                break;
+            }
+            if let Some(ch) = trimmed[i..].chars().next() {
+                out.push(ch);
+                i += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        return out
+            .trim()
+            .trim_matches(&['"', '\'', '&', '|', '(', ')'][..])
+            .to_lowercase();
+    }
+    trimmed
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '<' | '>'))
+        .next()
+        .map(|t| t.trim_matches(&['"', '\'', '&', '|', '(', ')'][..]).to_lowercase())
+        .unwrap_or_default()
+}
+
 pub fn normalize_cmd_bin(cmd_line: &str) -> String {
     static RE_LEAD_ESC: OnceLock<Regex> = OnceLock::new();
     static RE_PY_START: OnceLock<Regex> = OnceLock::new();
@@ -372,8 +438,9 @@ pub fn normalize_cmd_bin(cmd_line: &str) -> String {
     if raw.is_empty() {
         return String::new();
     }
+    // Only unwrap outer quotes when the whole string is a valid JSON-encoded string literal.
     let unquoted = if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
-        serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw[1..raw.len() - 1].to_string())
+        serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string())
     } else {
         raw.to_string()
     };
@@ -412,11 +479,7 @@ pub fn normalize_cmd_bin(cmd_line: &str) -> String {
         .or_else(|| chosen_clean.strip_prefix("&\t"))
         .map(|x| x.trim())
         .unwrap_or(chosen_clean.as_str());
-    let first_tok = chosen_eff
-        .split_whitespace()
-        .next()
-        .map(|t| t.trim_matches(&['"', '\'', '&', '|', '(', ')'][..]).to_lowercase())
-        .unwrap_or_default();
+    let first_tok = extract_first_cmd_token(chosen_eff);
 
     if first_tok.is_empty()
         || first_tok.starts_with('$')
@@ -451,7 +514,23 @@ pub fn normalize_cmd_bin(cmd_line: &str) -> String {
 
     let fwd = first_tok.replace('\\', "/");
     let mut base = fwd.rsplit('/').next().unwrap_or("").to_string();
-    for ext in [".exe", ".cmd", ".bat"] {
+    if base.ends_with(".ps1") {
+        return "powershell".to_string();
+    }
+    if base.ends_with(".py") {
+        return "python".to_string();
+    }
+    if [
+        ".dll", ".so", ".dylib", ".txt", ".json", ".md", ".log", ".yaml", ".yml", ".toml",
+        ".xml", ".html", ".css", ".png", ".jpg", ".jpeg", ".pdf", ".zip", ".tar", ".gz",
+        ".pdb", ".lib", ".obj", ".class", ".jar",
+    ]
+    .iter()
+    .any(|ext| base.ends_with(ext))
+    {
+        return String::new();
+    }
+    for ext in [".exe", ".cmd", ".bat", ".com"] {
         if let Some(stripped) = base.strip_suffix(ext) {
             base = stripped.to_string();
             break;
@@ -521,14 +600,6 @@ pub fn classify_error_kind_str(raw: &str) -> &'static str {
         return "file_missing";
     }
     "state_arg"
-}
-
-pub fn classify_error_kind(err_val: &Value) -> &'static str {
-    match err_val {
-        Value::Null => "state_arg",
-        Value::String(s) => classify_error_kind_str(s),
-        other => classify_error_kind_str(&other.to_string()),
-    }
 }
 
 #[inline]
@@ -650,20 +721,6 @@ pub fn extract_file_info_str(raw_p: &str) -> (String, String, String, bool, Stri
     (low, ext, bn, is_scratch, eff_folder)
 }
 
-pub fn extract_file_info(tc_args: &Value) -> (String, String, String, bool, String) {
-    let Some(obj) = tc_args.as_object() else {
-        return (String::new(), String::new(), String::new(), false, String::new());
-    };
-    let raw_p = obj
-        .get("Path")
-        .or_else(|| obj.get("TargetFile"))
-        .or_else(|| obj.get("AbsolutePath"))
-        .or_else(|| obj.get("path"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    extract_file_info_str(raw_p)
-}
-
 pub fn clean_user_prompt_body(raw_txt: &str) -> String {
     let mut txt = raw_txt.trim().to_string();
     if txt.is_empty() {
@@ -776,69 +833,6 @@ pub fn resolve_conv_workspace_typed(
     umbrella_dirs: Option<&HashSet<String>>,
 ) -> String {
     let p_cnts = project_op_counts_typed(file_rw);
-    let (dom_proj, dom_ops) = p_cnts
-        .iter()
-        .max_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
-        .map(|(k, v)| (k.clone(), *v))
-        .unwrap_or_default();
-    let ws_touched_ops = if ws_name.is_empty() {
-        0
-    } else {
-        *p_cnts.get(ws_name).unwrap_or(&0)
-    };
-    let is_umbrella = umbrella_dirs.is_some_and(|u| u.contains(ws_name));
-    let wsl = ws_name.to_lowercase();
-    if !ws_name.is_empty()
-        && !container_skip_dirs().contains(wsl.as_str())
-        && !generic_dirs().contains(wsl.as_str())
-    {
-        if !dom_proj.is_empty() && dom_proj != ws_name && dom_ops >= (ws_touched_ops * 5).max(15) {
-            return dom_proj;
-        }
-        if is_umbrella && ws_touched_ops < 10 && dom_ops >= 3 {
-            return dom_proj;
-        }
-        if is_umbrella && ws_touched_ops == 0 {
-            return "通用探索与日常任务".to_string();
-        }
-        return ws_name.to_string();
-    }
-    if !dom_proj.is_empty() {
-        return dom_proj;
-    }
-    "通用探索与临时会话".to_string()
-}
-
-pub fn project_op_counts(file_rw: &HashMap<String, Value>) -> HashMap<String, i64> {
-    let gdirs = generic_dirs();
-    let cskip = container_skip_dirs();
-    let mut p_cnts = HashMap::new();
-    for frw in file_rw.values() {
-        let Some(arr) = frw.as_array() else {
-            continue;
-        };
-        let pdir = arr.get(4).and_then(|v| v.as_str()).unwrap_or("");
-        let pl = pdir.to_lowercase();
-        if !pdir.is_empty()
-            && !gdirs.contains(pl.as_str())
-            && !cskip.contains(pl.as_str())
-            && !pdir.starts_with("new-chat-")
-            && !pdir.contains(':')
-        {
-            let r = arr.first().and_then(|v| v.as_i64()).unwrap_or(0);
-            let w = arr.get(1).and_then(|v| v.as_i64()).unwrap_or(0);
-            *p_cnts.entry(pdir.to_string()).or_insert(0) += r + w;
-        }
-    }
-    p_cnts
-}
-
-pub fn resolve_conv_workspace(
-    ws_name: &str,
-    file_rw: &HashMap<String, Value>,
-    umbrella_dirs: Option<&HashSet<String>>,
-) -> String {
-    let p_cnts = project_op_counts(file_rw);
     let (dom_proj, dom_ops) = p_cnts
         .iter()
         .max_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)))
@@ -1191,8 +1185,18 @@ pub fn compute_streaks(active_day_keys: &[String], today_str: &str) -> (i64, i64
 }
 
 pub fn round_dp(x: f64, digits: i32) -> f64 {
-    let scale = 10f64.powi(digits);
-    let r = (x * scale).round() / scale;
+    if !x.is_finite() {
+        return x;
+    }
+    let r = if digits <= 0 {
+        let scale = 10f64.powi(-digits);
+        (x / scale).round_ties_even() * scale
+    } else {
+        // Exact decimal round-half-to-even via std Dragon4 formatting, matching Python round(x, digits).
+        format!("{x:.prec$}", prec = digits as usize)
+            .parse::<f64>()
+            .unwrap_or(x)
+    };
     if r == 0.0 {
         0.0
     } else {
@@ -1486,22 +1490,6 @@ pub fn iso_week_from_ymd(year: i32, month: u8, day: u8) -> (i32, u8) {
         return (iso.year(), iso.week() as u8);
     }
     (year, 1)
-}
-
-pub fn parse_iso_to_local(ts_s: &str, fallback_mtime: f64) -> DateTime<Local> {
-    if let Some((secs, nanos)) = parse_iso_utc_parts(ts_s) {
-        if let Some(dt) = Local.timestamp_opt(secs, nanos).single() {
-            return dt;
-        }
-    }
-    let secs = fallback_mtime.floor() as i64;
-    let nanos = ((fallback_mtime - fallback_mtime.floor()) * 1e9)
-        .round()
-        .clamp(0.0, 999_999_999.0) as u32;
-    DateTime::<Local>::from(
-        std::time::UNIX_EPOCH
-            + std::time::Duration::new(secs.max(0) as u64, nanos),
-    )
 }
 
 pub fn parse_iso_epoch(raw: Option<&str>) -> f64 {

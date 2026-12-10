@@ -63,10 +63,10 @@ export function renderLiveInner(data, state) {
     const stageWs = revealed ? (curve.workspace || selRow?.workspace || '默认工作区') : '保密工作区';
     const stageTitle = revealed ? (curve.title || selRow?.title || curve.id) : `保密对话 #${selIdx + 1}`;
     const kpis = [
-      ['累计净消耗', 'accent', fmtNum(curve.totalFresh), `缓存命中 ${curve.cacheHitRate || 0}%`],
-      ['活跃燃速', 'amber', `${fmtNum(curve.liveRatePerMin || curve.avgRatePerMin || 0)}<small>/m</small>`, `峰 ${fmtNum(curve.peakRatePerMin || 0)}/m`],
-      ['上下文水位', 'sky', `${fmtNum(curve.ctxCurrent || 0)} <small>${curve.ctxPct || 0}%</small>`, `${curve.ctxExpansion || 1}× 膨胀`],
-      ['等效费用', '', `$${Number(curve.estUsd ?? selRow?.estUsd ?? 0).toFixed(2)}`, `省 $${Number(curve.savedUsd || 0).toFixed(1)}`],
+      ['累计净消耗', 'accent', `<span data-num-key="live-fresh" data-num-val="${Number(curve.totalFresh || 0)}" data-num-fmt="fmtNum">${fmtNum(curve.totalFresh)}</span>`, `缓存命中 ${curve.cacheHitRate || 0}%`],
+      ['活跃燃速', 'amber', `<span data-num-key="live-rate" data-num-val="${Number(curve.liveRatePerMin || curve.avgRatePerMin || 0)}" data-num-fmt="fmtNum">${fmtNum(curve.liveRatePerMin || curve.avgRatePerMin || 0)}</span><small>/m</small>`, `峰 ${fmtNum(curve.peakRatePerMin || 0)}/m`],
+      ['上下文水位', 'sky', `<span data-num-key="live-ctx" data-num-val="${Number(curve.ctxCurrent || 0)}" data-num-fmt="fmtNum">${fmtNum(curve.ctxCurrent || 0)}</span> <small>${curve.ctxPct || 0}%</small>`, `${curve.ctxExpansion || 1}× 膨胀`],
+      ['等效费用', '', `<span data-num-key="live-usd" data-num-val="${Number(curve.estUsd ?? selRow?.estUsd ?? 0)}" data-num-fmt="usd2">$${Number(curve.estUsd ?? selRow?.estUsd ?? 0).toFixed(2)}</span>`, `省 $${Number(curve.savedUsd || 0).toFixed(1)}`],
     ];
 
     stageHtml = `
@@ -83,7 +83,7 @@ export function renderLiveInner(data, state) {
       </div>
       <div class="live-kpi-row">${kpis.map(([k, cls, v, sub]) => `<div class="live-kpi"><div class="lk-k">${k}</div><div class="lk-v ${cls}">${v}</div><div class="lk-sub">${sub}</div></div>`).join('')}</div>
       <div class="curve-toolbar">
-        <div class="range-switch" role="tablist">${LENSES.map(([id, ico, lbl]) => `<button type="button" class="range-btn icon-tab ${lens === id ? 'active' : ''}" data-live-lens="${id}">${uiIcon(ico, 11)} <span>${lbl}</span></button>`).join('')}</div>
+        <div class="range-switch" data-seg-id="live-lens" role="tablist">${LENSES.map(([id, ico, lbl]) => `<button type="button" class="range-btn icon-tab ${lens === id ? 'active' : ''}" role="tab" aria-selected="${lens === id ? 'true' : 'false'}" data-live-lens="${id}">${uiIcon(ico, 11)} <span>${lbl}</span></button>`).join('')}</div>
         <div class="zoom-pill-grp">
           ${zi.isZoomed ? `<button type="button" class="mini-jump active" id="btn-curve-zoom-reset">${zi.pct}% ↺</button>` : ''}
           <button type="button" class="mini-jump icon-tab ${state.liveReplayActive ? 'active' : ''}" id="btn-curve-replay" title="从诞生 0 点重放消耗增长">${uiIcon('play', 10)} <span>回放</span></button>
@@ -105,7 +105,7 @@ export function renderLiveInner(data, state) {
       </div>
       <div class="head-controls">
         <button type="button" class="mini-jump ${pollOn ? 'active' : ''}" id="btn-live-poll" title="开关 3 秒自动同步"><span class="poll-dot ${pollOn ? 'on' : ''}"></span><span>LIVE</span></button>
-        <div class="range-switch" role="tablist">${[['running', `运行(${runCnt})`], ['recent', '近期']].map(([sid, lbl]) => `<button type="button" class="range-btn ${reqScope === sid ? 'active' : ''}" data-live-scope="${sid}">${escapeHtml(lbl)}</button>`).join('')}</div>
+        <div class="range-switch" data-seg-id="live-scope" role="tablist">${[['running', `运行(${runCnt})`], ['recent', '近期']].map(([sid, lbl]) => `<button type="button" class="range-btn ${reqScope === sid ? 'active' : ''}" role="tab" aria-selected="${reqScope === sid ? 'true' : 'false'}" data-live-scope="${sid}">${escapeHtml(lbl)}</button>`).join('')}</div>
       </div>
     </div>
     <div class="live-split"><div class="live-queue">${listHtml}</div><div class="live-stage">${stageHtml}</div></div>`;

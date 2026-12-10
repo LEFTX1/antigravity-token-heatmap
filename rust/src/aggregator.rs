@@ -14,7 +14,7 @@ use crate::metadata::{
     calc_model_usd, canonical_model, chronotype_label, classify_conv_archetype_typed,
     clean_ai_reply_text, compile_user_wildcard, compute_streaks, find_root_parent,
     load_conv_meta_with_roots, load_plugin_repo, parse_iso_fast_local, pct_delta,
-    project_op_counts_typed, resolve_conv_title, resolve_conv_workspace_typed, round_dp,
+    project_op_counts_typed, resolve_conv_title, resolve_conv_workspace_typed, round_dp, ConvMeta,
 };
 use crate::parser::{parse_transcript_typed, FileRwRow, ParsedTranscript};
 use crate::session_curve::conv_id_re;
@@ -303,12 +303,53 @@ fn classify_conv_domain_from_parsed(
     }
 }
 
+fn classify_conv_lifecycle(cid: &str, on_disk: bool, meta: &ConvMeta) -> &'static str {
+    if meta.archived.contains(cid) {
+        "archived"
+    } else if !on_disk || (meta.has_conv_dir && !meta.live_pbs.contains(cid)) {
+        "deleted"
+    } else {
+        "active"
+    }
+}
+
+fn extract_cached_cid_for_roots(path_key: &str, roots: &[PathBuf]) -> Option<String> {
+    let norm_key = path_key.replace('\\', "/");
+    let norm_low = if cfg!(windows) {
+        norm_key.to_ascii_lowercase()
+    } else {
+        norm_key.clone()
+    };
+    for root in roots {
+        let mut prefix = root.to_string_lossy().replace('\\', "/");
+        if !prefix.ends_with('/') {
+            prefix.push('/');
+        }
+        prefix.push_str("brain/");
+        let prefix_cmp = if cfg!(windows) {
+            prefix.to_ascii_lowercase()
+        } else {
+            prefix.clone()
+        };
+        if norm_low.starts_with(&prefix_cmp) {
+            let rest = &norm_key[prefix.len()..];
+            if let Some((cid, tail)) = rest.split_once('/') {
+                if !cid.is_empty() && tail.ends_with("transcript.jsonl") {
+                    return Some(cid.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_conv_detail_payload(
     cid: &str,
     parsed: &ParsedTranscript,
     conv_title: &str,
     ws_key: &str,
+    lifecycle: &str,
     parent_children_cnt: i64,
     conv_in: i64,
     conv_ca: i64,
@@ -353,6 +394,7 @@ fn build_conv_detail_payload(
     row.insert("id".into(), json!(cid));
     row.insert("title".into(), json!(conv_title));
     row.insert("workspace".into(), json!(ws_key));
+    row.insert("lifecycle".into(), json!(lifecycle));
     row.insert("calls".into(), json!(c_calls));
     row.insert("fresh".into(), json!(conv_fresh));
     row.insert("output".into(), json!(conv_out));
@@ -435,6 +477,7 @@ fn build_conv_detail_payload(
     detail.insert("id".into(), json!(cid));
     detail.insert("title".into(), json!(conv_title));
     detail.insert("workspace".into(), json!(ws_key));
+    detail.insert("lifecycle".into(), json!(lifecycle));
     detail.insert("firstDate".into(), json!(parsed.first_day));
     detail.insert("lastDate".into(), json!(parsed.last_day));
     detail.insert("calls".into(), json!(c_calls));
@@ -491,9 +534,13 @@ fn build_radar_stats(
     longest_streak: i64,
     max_conv_calls: i64,
 ) -> Vec<Value> {
+    // Higher mastery benchmarks + uncapped Overdrive (>100): no artificial 99 ceiling
     let norm = |val: f64, bench: f64| -> i64 {
-        let ratio = (val.max(0.0) / bench.max(1.0)).powf(0.52) * 100.0;
-        (ratio.round() as i64).clamp(12, 99)
+        if val <= 0.0 {
+            return 10;
+        }
+        let ratio = (val / bench.max(1.0)).powf(0.56) * 100.0;
+        (ratio.round() as i64).max(10)
     };
     let code_val = write_cnt + read_cnt;
     let think_wan = (think_chars as f64 / 10000.0).round() as i64;
@@ -505,56 +552,56 @@ fn build_radar_stats(
         json!({
             "key": "code",
             "label": "代码铸造",
-            "score": norm(code_val as f64, 36000.0),
+            "score": norm(code_val as f64, 60000.0),
             "raw": code_val,
             "desc": "源码编辑写入与工程阅读检视的综合编码强度",
             "detail": format!("改写 {} + 阅读 {} = {} 次", fmt_comma(write_cnt), fmt_comma(read_cnt), fmt_comma(code_val)),
-            "formula": "round((代码读写总数 / 36,000)^0.52 × 100)，上限 99",
+            "formula": "round((代码读写总数 / 60,000)^0.56 × 100)，满格基准 100 · 无上限",
         }),
         json!({
             "key": "think",
             "label": "深度推演",
-            "score": norm(think_wan as f64, 3200.0),
+            "score": norm(think_wan as f64, 4800.0),
             "raw": think_wan,
             "desc": "驱动 AI 进行长链深度思考与架构推演的总字量",
             "detail": format!("深度思考 {} 万字（共触发 {} 次）", fmt_comma(think_wan), fmt_comma(think_calls)),
-            "formula": "round((深度思考万字数 / 3,200)^0.52 × 100)，上限 99",
+            "formula": "round((深度思考万字数 / 4,800)^0.56 × 100)，满格基准 100 · 无上限",
         }),
         json!({
             "key": "cmd",
             "label": "终端执行",
-            "score": norm(cmd_cnt as f64, 45000.0),
+            "score": norm(cmd_cnt as f64, 65000.0),
             "raw": cmd_cnt,
             "desc": "命令行编译、测试、脚本与自动化运维驱动强度",
             "detail": format!("累计执行终端命令 {} 次", fmt_comma(cmd_cnt)),
-            "formula": "round((终端命令次数 / 45,000)^0.52 × 100)，上限 99",
+            "formula": "round((终端命令次数 / 65,000)^0.56 × 100)，满格基准 100 · 无上限",
         }),
         json!({
             "key": "scout",
             "label": "情报侦察",
-            "score": norm(scout_val as f64, 6500.0),
+            "score": norm(scout_val as f64, 10000.0),
             "raw": scout_val,
             "desc": "实时联网检索、资料核验与内置浏览器真机实操",
             "detail": format!("网页检索 {} + 浏览器实操 {} = {} 次", fmt_comma(web_cnt), fmt_comma(browser_cnt), fmt_comma(scout_val)),
-            "formula": "round((检索+浏览器操作 / 6,500)^0.52 × 100)，上限 99",
+            "formula": "round((检索+浏览器操作 / 10,000)^0.56 × 100)，满格基准 100 · 无上限",
         }),
         json!({
             "key": "swarm",
             "label": "集群统帅",
-            "score": norm(swarm_val as f64, 2200.0),
+            "score": norm(swarm_val as f64, 4500.0),
             "raw": sub_count,
             "desc": "多代理并发派发与跨代理消息协同指挥能力",
             "detail": format!("子代理 {}×12 + 调度消息 {} = {} 点", sub_count, fmt_comma(agent_msgs), fmt_comma(swarm_val)),
-            "formula": "round(((子代理×12 + 调度消息) / 2,200)^0.52 × 100)，上限 99",
+            "formula": "round(((子代理×12 + 调度消息) / 4,500)^0.56 × 100)，满格基准 100 · 无上限",
         }),
         json!({
             "key": "endurance",
             "label": "持久耐力",
-            "score": norm(endur_val as f64, 15000.0),
+            "score": norm(endur_val as f64, 22000.0),
             "raw": longest_streak,
             "desc": "连续作战毅力与单场超长深度交互马拉松实力",
             "detail": format!("最长连击 {}天×220 + 单场最高 {}轮 = {} 点", longest_streak, fmt_comma(max_conv_calls), fmt_comma(endur_val)),
-            "formula": "round(((最长连击×220 + 单场最高轮) / 15,000)^0.52 × 100)，上限 99",
+            "formula": "round(((最长连击×220 + 单场最高轮) / 22,000)^0.56 × 100)，满格基准 100 · 无上限",
         }),
     ]
 }
@@ -1039,9 +1086,20 @@ pub fn collect_heatmap_data_with_roots(
     let prefs_mtime = fs::metadata(dd.join("prefs.json"))
         .map(|m| mtime_f64(&m))
         .unwrap_or(0.0);
+    let meta_mtime_sum: f64 = roots
+        .iter()
+        .map(|r| {
+            fs::metadata(r.join("annotations"))
+                .map(|m| mtime_f64(&m))
+                .unwrap_or(0.0)
+                + fs::metadata(r.join("conversations"))
+                    .map(|m| mtime_f64(&m))
+                    .unwrap_or(0.0)
+        })
+        .sum();
 
     let sig = format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
         dd,
         roots,
         today_now_str,
@@ -1050,6 +1108,7 @@ pub fn collect_heatmap_data_with_roots(
         sum_size,
         max_mtime,
         prefs_mtime,
+        meta_mtime_sum,
         custom_phrases,
         custom_ai_phrases,
         pt_sig,
@@ -1268,6 +1327,7 @@ pub fn collect_heatmap_data_with_roots(
 
     struct MainEntry {
         cid: String,
+        lifecycle: &'static str,
         parsed: Arc<ParsedTranscript>,
         conv_title: String,
         ws_name: String,
@@ -1310,6 +1370,9 @@ pub fn collect_heatmap_data_with_roots(
     let mut total_media_events = 0i64;
     let mut main_conv_count = 0i64;
     let mut sub_conv_count = 0i64;
+    let mut active_conv_count = 0i64;
+    let mut archived_conv_count = 0i64;
+    let mut deleted_conv_count = 0i64;
     let mut champions: HashMap<&'static str, (f64, String, String)> = HashMap::new();
 
     let mut bump_champ = |key: &'static str, val: f64, cid_v: &str, title_v: &str| {
@@ -1319,27 +1382,58 @@ pub fn collect_heatmap_data_with_roots(
         }
     };
 
+    // Merge on-disk brain transcripts + cached-only hard-deleted transcripts preserved in disk_cache_arc
+    let mut on_disk_cids: HashSet<String> = HashSet::with_capacity(uniq_stat.len());
+    let mut agg_items: Vec<(String, Option<(PathBuf, f64, u64)>, Arc<ParsedTranscript>, bool)> =
+        Vec::with_capacity(uniq_stat.len() + 16);
     for (idx, (cid, fp, st_mtime, st_size)) in uniq_stat.iter().enumerate() {
-        let Some(parsed_arc) = parsed_entries[idx].take() else {
+        on_disk_cids.insert(cid.clone());
+        if let Some(parsed_arc) = parsed_entries[idx].take() {
+            agg_items.push((cid.clone(), Some((fp.clone(), *st_mtime, *st_size)), parsed_arc, true));
+        }
+    }
+    for (cache_key, parsed_arc) in disk_cache_arc.iter() {
+        let Some(cid) = extract_cached_cid_for_roots(cache_key, roots) else {
             continue;
         };
+        if on_disk_cids.contains(&cid) || parsed_arc.daily.is_empty() {
+            continue;
+        }
+        if !cutoff_str.is_empty()
+            && (parsed_arc.last_day.is_empty()
+                || parsed_arc.last_day.as_str() < cutoff_str.as_str()
+                || parsed_arc.first_day.as_str() < cutoff_str.as_str())
+        {
+            continue;
+        }
+        on_disk_cids.insert(cid.clone());
+        agg_items.push((cid, None, Arc::clone(parsed_arc), false));
+    }
+
+    for (cid, file_stat_opt, parsed_arc, on_disk) in agg_items {
         let parsed = parsed_arc.as_ref();
         if parsed.daily.is_empty() {
             continue;
         }
 
-        let is_child = meta.children.contains(cid);
+        let is_child = meta.children.contains(&cid);
+        let lifecycle = classify_conv_lifecycle(&cid, on_disk, &meta);
         if is_child {
             sub_conv_count += 1;
-            if let Some(p_cid) = meta.parent_map.get(cid) {
+            if let Some(p_cid) = meta.parent_map.get(&cid) {
                 *parent_children_agg.entry(p_cid.clone()).or_insert(0) += 1;
             }
         } else {
             main_conv_count += 1;
+            match lifecycle {
+                "archived" => archived_conv_count += 1,
+                "deleted" => deleted_conv_count += 1,
+                _ => active_conv_count += 1,
+            }
         }
 
-        let conv_title = resolve_conv_title(cid, &parsed.first_prompt, is_child, &meta.titles);
-        let ws_name = meta.workspaces.get(cid).cloned().unwrap_or_default();
+        let conv_title = resolve_conv_title(&cid, &parsed.first_prompt, is_child, &meta.titles);
+        let ws_name = meta.workspaces.get(&cid).cloned().unwrap_or_default();
 
         total_thinking_calls += parsed.thinking_calls;
         total_thinking_chars += parsed.thinking_chars;
@@ -1372,7 +1466,7 @@ pub fn collect_heatmap_data_with_roots(
         total_media_events += parsed.media_events;
 
         let p_cid_ref = if is_child {
-            let root = find_root_parent(cid, &meta.parent_map, &meta.children);
+            let root = find_root_parent(&cid, &meta.parent_map, &meta.children);
             if root.is_empty() {
                 cid.clone()
             } else {
@@ -1394,8 +1488,8 @@ pub fn collect_heatmap_data_with_roots(
         bump_champ("tp_big_input", c_sin_n as f64, &p_cid_ref, &p_title_ref);
         bump_champ("fun_million_ctx", c_ctx_n as f64, &p_cid_ref, &p_title_ref);
         if !is_child {
-            bump_champ("fun_autonomy", c_auto_max, cid, &conv_title);
-            bump_champ("fun_parallel", c_par_max as f64, cid, &conv_title);
+            bump_champ("fun_autonomy", c_auto_max, &cid, &conv_title);
+            bump_champ("fun_parallel", c_par_max as f64, &cid, &conv_title);
         }
 
         *error_cats_agg.get_mut("api_net").unwrap() += parsed.error_cats.api_net;
@@ -1417,7 +1511,9 @@ pub fn collect_heatmap_data_with_roots(
         for (mt, &mc) in &parsed.mcp_tools {
             *mcp_tools_agg.entry(mt.clone()).or_insert(0) += mc;
         }
-        ai_scan_entries.push((fp.clone(), *st_mtime, *st_size));
+        if let Some((fp, st_mtime, st_size)) = file_stat_opt {
+            ai_scan_entries.push((fp, st_mtime, st_size));
+        }
         for idx_a in 0..5 {
             ai_stats_agg[idx_a] += parsed.ai_stats[idx_a];
         }
@@ -1503,7 +1599,7 @@ pub fn collect_heatmap_data_with_roots(
         }
 
         if is_child {
-            let root_cid = find_root_parent(cid, &meta.parent_map, &meta.children);
+            let root_cid = find_root_parent(&cid, &meta.parent_map, &meta.children);
             if !root_cid.is_empty() && conv_fresh > 0 {
                 let sr = sub_rollup.entry(root_cid).or_default();
                 sr.count += 1;
@@ -1593,6 +1689,7 @@ pub fn collect_heatmap_data_with_roots(
             }
             main_entries.push(MainEntry {
                 cid: cid.clone(),
+                lifecycle,
                 parsed: parsed_arc,
                 conv_title,
                 ws_name,
@@ -1646,6 +1743,7 @@ pub fn collect_heatmap_data_with_roots(
     struct MainWork {
         idx: usize,
         cid: String,
+        lifecycle: &'static str,
         parsed: Arc<ParsedTranscript>,
         conv_title: String,
         ws_name: String,
@@ -1701,6 +1799,7 @@ pub fn collect_heatmap_data_with_roots(
             work_items.push(MainWork {
                 idx,
                 cid: me.cid,
+                lifecycle: me.lifecycle,
                 parsed: me.parsed,
                 conv_title: me.conv_title,
                 ws_name: me.ws_name,
@@ -1744,6 +1843,7 @@ pub fn collect_heatmap_data_with_roots(
             &w.parsed,
             &w.conv_title,
             &ws_key,
+            w.lifecycle,
             *parent_children_agg.get(&w.cid).unwrap_or(&0),
             w.m_in,
             w.m_ca,
@@ -2068,6 +2168,9 @@ pub fn collect_heatmap_data_with_roots(
         "totalCalls": total_calls,
         "mainConvs": main_conv_count,
         "subConvs": sub_conv_count,
+        "activeConvs": active_conv_count,
+        "archivedConvs": archived_conv_count,
+        "deletedConvs": deleted_conv_count,
         "totalInput": total_input,
         "totalCache": total_cache,
         "totalOutput": total_output,
@@ -2217,15 +2320,18 @@ pub fn collect_heatmap_data_with_roots(
         let (wo_u, act_u, sav_u) = calc_model_usd(&m.model, m.input, m.cache, m.output);
         tot_wo += wo_u;
         tot_act += act_u;
+        let wo_r = round_dp(wo_u, 1);
+        let act_r = round_dp(act_u, 1);
+        let sav_r = round_dp(sav_u, 1);
         finops_by_model.push((
-            act_u,
-            wo_u,
+            act_r,
+            wo_r,
             json!({
                 "model": m.model,
                 "displayName": m.display_name,
-                "withoutCacheUsd": round_dp(wo_u, 1),
-                "actualUsd": round_dp(act_u, 1),
-                "savedUsd": round_dp(sav_u, 1),
+                "withoutCacheUsd": wo_r,
+                "actualUsd": act_r,
+                "savedUsd": sav_r,
                 "savedPct": if wo_u > 0.0 { round_dp((sav_u / wo_u.max(0.01)) * 100.0, 1) } else { 0.0 },
                 "rates": {"in": r_in, "cache": r_ca, "out": r_out},
             }),
@@ -2239,11 +2345,11 @@ pub fn collect_heatmap_data_with_roots(
     let finops_models_out: Vec<Value> = finops_by_model
         .into_iter()
         .take(8)
-        .map(|(act_u, _, mut v)| {
+        .map(|(act_r, _, mut v)| {
             if let Some(o) = v.as_object_mut() {
                 o.insert(
                     "sharePct".into(),
-                    json!(round_dp((act_u / tot_act.max(0.1)) * 100.0, 1)),
+                    json!(round_dp((act_r / tot_act.max(0.1)) * 100.0, 1)),
                 );
             }
             v
@@ -2777,6 +2883,7 @@ pub fn collect_heatmap_data_with_roots(
                 "id": cid,
                 "title": r["title"],
                 "workspace": r["workspace"],
+                "lifecycle": r.get("lifecycle").and_then(|v| v.as_str()).unwrap_or("active"),
                 "calls": r["calls"],
                 "fresh": r["fresh"],
                 "topModel": r["topModel"],
@@ -2815,15 +2922,31 @@ pub fn collect_heatmap_data_with_roots(
     });
 
     let max_conv_fresh_r = top_convs_sorted.first();
-    let max_day_out_r = days_out
-        .values()
-        .max_by_key(|r| v_i64(r.get("output")));
-    let max_day_calls_r = days_out
-        .values()
-        .max_by_key(|r| v_i64(r.get("calls")));
-    let max_week_kv = weekly_models_agg
-        .iter()
-        .max_by_key(|(_, wm)| wm.values().copied().sum::<i64>());
+    let mut max_day_out_r: Option<&Value> = None;
+    let mut max_day_out_v = i64::MIN;
+    let mut max_day_calls_r: Option<&Value> = None;
+    let mut max_day_calls_v = i64::MIN;
+    for r in days_out.values() {
+        let ov = v_i64(r.get("output"));
+        if max_day_out_r.is_none() || ov > max_day_out_v {
+            max_day_out_v = ov;
+            max_day_out_r = Some(r);
+        }
+        let cv = v_i64(r.get("calls"));
+        if max_day_calls_r.is_none() || cv > max_day_calls_v {
+            max_day_calls_v = cv;
+            max_day_calls_r = Some(r);
+        }
+    }
+    let mut max_week_kv: Option<(&String, &HashMap<String, i64>)> = None;
+    let mut max_week_v = i64::MIN;
+    for (wk, wm) in &weekly_models_agg {
+        let s: i64 = wm.values().copied().sum();
+        if max_week_kv.is_none() || s > max_week_v {
+            max_week_v = s;
+            max_week_kv = Some((wk, wm));
+        }
+    }
 
     let mut proofs = Map::new();
     for (pk, (pval, pcid, ptitle)) in &champions {
@@ -3184,24 +3307,120 @@ pub fn get_single_session_detail_with_roots(
     let conv_title = resolve_conv_title(cid, &parsed.first_prompt, is_child, &meta.titles);
     let ws_raw = meta.workspaces.get(cid).map(|s| s.as_str()).unwrap_or("");
     let ws_key = resolve_conv_workspace_typed(ws_raw, &parsed.file_rw, None);
-    let child_cnt = meta
-        .parent_map
-        .values()
-        .filter(|p| p.as_str() == cid)
-        .count() as i64;
-    let (c_in, c_ca, c_out, c_fr, c_wo, c_act, cm_fr, cm_c, cm_nm) =
+    let (mut c_in, mut c_ca, mut c_out, mut c_fr, mut c_wo, mut c_act, mut cm_fr, mut cm_c, mut cm_nm) =
         accumulate_conv_models(&parsed.models, None);
+
+    // Roll up descendant subagent transcripts in the cold single-session path so counts/tokens match the main view.
+    let mut extra_calls = 0i64;
+    let mut sub_cnt = 0i64;
+    let mut sub_fresh = 0i64;
+    let mut cache_dirty = false;
+    let mut working_cache: Option<DiskCacheMap> = None;
+    if !is_child {
+        let mut child_ids: Vec<String> = Vec::new();
+        for ch_cid in meta.parent_map.keys() {
+            let mut cur = ch_cid.as_str();
+            let mut root_id = "";
+            for _ in 0..8 {
+                if let Some(p) = meta.parent_map.get(cur) {
+                    if p == cur {
+                        break;
+                    }
+                    cur = p.as_str();
+                    root_id = cur;
+                } else {
+                    break;
+                }
+            }
+            if root_id == cid && ch_cid != cid {
+                child_ids.push(ch_cid.clone());
+            }
+        }
+        for ch_cid in child_ids {
+            let mut ch_fp_opt = None;
+            for root in roots {
+                let cand = root
+                    .join("brain")
+                    .join(&ch_cid)
+                    .join(".system_generated")
+                    .join("logs")
+                    .join("transcript.jsonl");
+                if cand.is_file() {
+                    ch_fp_opt = Some(cand);
+                    break;
+                }
+            }
+            let Some(ch_fp) = ch_fp_opt else {
+                continue;
+            };
+            let Ok(ch_st) = fs::metadata(&ch_fp) else {
+                continue;
+            };
+            let ch_mtime = mtime_f64(&ch_st);
+            let ch_size = ch_st.len();
+            let ch_key = ch_fp.to_string_lossy().to_string();
+            let ch_parsed_opt: Option<Arc<ParsedTranscript>> = {
+                let cache_ref = working_cache.as_ref().unwrap_or(disk_cache_arc.as_ref());
+                match cache_ref.get(&ch_key) {
+                    Some(c) if c.matches_stat(ch_mtime, ch_size) => Some(Arc::clone(c)),
+                    _ => parse_transcript_typed(&ch_fp, "").map(|p| {
+                        let arc_p = Arc::new(p);
+                        let wc = working_cache.get_or_insert_with(|| (*disk_cache_arc).clone());
+                        wc.insert(ch_key.clone(), Arc::clone(&arc_p));
+                        cache_dirty = true;
+                        arc_p
+                    }),
+                }
+            };
+            let Some(ch_parsed) = ch_parsed_opt else {
+                continue;
+            };
+            let (si, sca, so, sfr, swo, sact, scm_fr, scm_c, scm_nm) =
+                accumulate_conv_models(&ch_parsed.models, None);
+            if sfr <= 0 && ch_parsed.conv_calls <= 0 {
+                continue;
+            }
+            sub_cnt += 1;
+            extra_calls += ch_parsed.conv_calls;
+            sub_fresh += sfr;
+            c_in += si;
+            c_ca += sca;
+            c_out += so;
+            c_fr += sfr;
+            c_wo += swo;
+            c_act += sact;
+            for (km, vfr) in scm_fr {
+                *cm_fr.entry(km).or_insert(0) += vfr;
+            }
+            for (km, vc) in scm_c {
+                *cm_c.entry(km).or_insert(0) += vc;
+            }
+            for (km, nm) in scm_nm {
+                cm_nm.insert(km, nm);
+            }
+        }
+    }
+    if cache_dirty {
+        if let Some(next_cache) = working_cache {
+            save_disk_cache(Some(&dd), &next_cache);
+            if let Ok(mut g) = mem_cache().lock() {
+                g.disk_by_dir.insert(dd.clone(), Arc::new(next_cache));
+            }
+        }
+    }
 
     let ui_prefs_s = load_ui_prefs(Some(&dd));
     let conv_tags_s = read_str_map(ui_prefs_s.get("convTags"));
     let manual_tag = conv_tags_s.get(cid).map(|s| s.as_str()).unwrap_or("");
     let dom_meta = classify_conv_domain_from_parsed(&conv_title, &parsed, None, manual_tag);
+    let lifecycle_s = classify_conv_lifecycle(cid, true, &meta);
     let (_, mut detail) = build_conv_detail_payload(
         cid,
         &parsed,
         &conv_title,
         &ws_key,
-        child_cnt,
+        lifecycle_s,
+        sub_cnt,
         c_in,
         c_ca,
         c_out,
@@ -3211,9 +3430,9 @@ pub fn get_single_session_detail_with_roots(
         &cm_fr,
         &cm_c,
         &cm_nm,
-        0,
-        child_cnt,
-        0,
+        extra_calls,
+        sub_cnt,
+        sub_fresh,
         &dom_meta,
     );
 

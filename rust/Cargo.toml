@@ -1,6 +1,6 @@
 [package]
 name = "token-heatmap"
-version = "3.5.1"
+version = "3.6.0"
 edition = "2021"
 description = "GitHub-style Antigravity token contribution heatmap, live telemetry cockpit, achievements, 3D flipbook report, and MCP App server."
 

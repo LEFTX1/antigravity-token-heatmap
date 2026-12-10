@@ -1,6 +1,8 @@
 // Unified Smart Glassmorphic Floating Tooltip Engine
-// Replaces ALL ugly native OS browser `title` & SVG `<title>` popups with instant,
-// theme-aware, collision-safe, structured telemetry cards & compact frosted pills.
+// Replaces ALL native OS browser `title` & SVG `<title>` popups with instant,
+// theme-aware, collision-safe, zero-flicker spring-gliding telemetry cards & pills.
+
+import { createSpringGroup, SPRINGS, prefersReducedMotion } from './motion.js';
 
 const TIP_ID = 'ag-smart-tip';
 
@@ -241,14 +243,18 @@ function buildTooltipHtml(el) {
 }
 
 let tipEl = null;
+let tipBodyEl = null;
+let tipArrowEl = null;
+let tipSpring = null;
 let activeTarget = null;
 let showTimer = null;
 let hideTimer = null;
+let lastCloseTs = 0;
 let lastPointerX = 0;
 let initialized = false;
 
 function ensureTipEl() {
-  if (tipEl && tipEl.isConnected) return tipEl;
+  if (tipEl && tipEl.isConnected && tipBodyEl && tipBodyEl.isConnected) return tipEl;
   tipEl = document.getElementById(TIP_ID);
   if (!tipEl) {
     tipEl = document.createElement('div');
@@ -258,6 +264,20 @@ function ensureTipEl() {
     tipEl.setAttribute('aria-hidden', 'true');
     document.body.appendChild(tipEl);
   }
+  tipBodyEl = tipEl.querySelector(':scope > .ag-tip-body');
+  tipArrowEl = tipEl.querySelector(':scope > .ag-tip-arrow');
+  if (!tipBodyEl || !tipArrowEl) {
+    tipEl.innerHTML = '<div class="ag-tip-body"></div><span class="ag-tip-arrow" aria-hidden="true"></span>';
+    tipBodyEl = tipEl.querySelector(':scope > .ag-tip-body');
+    tipArrowEl = tipEl.querySelector(':scope > .ag-tip-arrow');
+  }
+  if (!tipSpring) {
+    tipSpring = createSpringGroup({ x: 0, y: 0 }, SPRINGS.highlight, (cur) => {
+      if (tipEl) {
+        tipEl.style.transform = `translate3d(${cur.x.toFixed(1)}px, ${cur.y.toFixed(1)}px, 0)`;
+      }
+    });
+  }
   return tipEl;
 }
 
@@ -265,7 +285,6 @@ function findTipTarget(node) {
   let cur = node;
   while (cur && cur !== document.body && cur !== document.documentElement) {
     if (cur.nodeType === 1) {
-      // Lazy-upgrade any un-converted title/svg title
       if (cur.hasAttribute('title')) {
         const raw = cur.getAttribute('title');
         if (raw && raw.trim()) cur.setAttribute('data-tip', raw.trim());
@@ -280,7 +299,7 @@ function findTipTarget(node) {
   return null;
 }
 
-function positionTip(target, pointerX) {
+function positionTip(target, pointerX, { glide = false } = {}) {
   const el = ensureTipEl();
   if (!target || !target.isConnected) return;
 
@@ -292,13 +311,9 @@ function positionTip(target, pointerX) {
   const pad = 10;
   const gap = 10;
 
-  // Measure tooltip dimensions
-  const tipRect = el.getBoundingClientRect();
-  const tw = tipRect.width || 220;
-  const th = tipRect.height || 40;
+  const tw = el.offsetWidth || 220;
+  const th = el.offsetHeight || 40;
 
-  // For wide rows (> 240px), anchor horizontally near the pointer for tactile feel;
-  // for compact badges/cells/buttons, lock dead-center on the trigger element.
   let anchorX = rect.left + rect.width / 2;
   if (rect.width > 240 && pointerX >= rect.left && pointerX <= rect.right) {
     anchorX = Math.max(rect.left + 24, Math.min(rect.right - 24, pointerX));
@@ -322,7 +337,13 @@ function positionTip(target, pointerX) {
 
   el.dataset.placement = placement;
   el.style.setProperty('--arrow-x', `${Math.round(arrowX)}px`);
-  el.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+
+  const targetCoords = { x: Math.round(left), y: Math.round(top) };
+  if (glide && !prefersReducedMotion()) {
+    tipSpring.to(targetCoords);
+  } else {
+    tipSpring.snap(targetCoords);
+  }
 }
 
 export function hideSmartTooltip(immediate = false) {
@@ -330,16 +351,79 @@ export function hideSmartTooltip(immediate = false) {
   clearTimeout(hideTimer);
   activeTarget = null;
   if (!tipEl) return;
-  if (immediate) {
+  const closeNow = () => {
+    if (!tipEl) return;
+    if (tipEl.classList.contains('is-open')) {
+      lastCloseTs = performance.now();
+    }
     tipEl.classList.remove('is-open');
     tipEl.setAttribute('aria-hidden', 'true');
+  };
+  if (immediate) {
+    closeNow();
   } else {
     hideTimer = setTimeout(() => {
-      if (!activeTarget && tipEl) {
-        tipEl.classList.remove('is-open');
-        tipEl.setAttribute('aria-hidden', 'true');
-      }
-    }, 65);
+      if (!activeTarget) closeNow();
+    }, 80);
+  }
+}
+
+export function showVirtualTooltip(clientX, clientY, spec = {}) {
+  clearTimeout(showTimer);
+  clearTimeout(hideTimer);
+  const el = ensureTipEl();
+  const wasOpen = el.classList.contains('is-open');
+  activeTarget = null;
+
+  const title = String(spec.title || '');
+  const badge = String(spec.badge || '');
+  const desc = String(spec.desc || '');
+  const hint = String(spec.hint || '');
+  const accent = String(spec.accent || '');
+  const metrics = Array.isArray(spec.metrics) ? spec.metrics : [];
+
+  const headHtml =
+    title || badge
+      ? `<div class="ag-tip-head"><div class="ag-tip-title-wrap"><i class="ag-tip-dot" style="background:${esc(accent || 'var(--accent)')}"></i><span class="ag-tip-title">${esc(title)}</span></div>${badge ? `<span class="ag-tip-badge">${esc(badge)}</span>` : ''}</div>`
+      : '';
+  const metricsHtml = metrics.length
+    ? `<div class="ag-tip-metrics ${metrics.length === 1 ? 'cols-1' : metrics.length === 3 ? 'cols-3' : 'cols-2'}">${metrics
+        .map((m) => `<div class="ag-tip-stat"><span class="ag-tip-k">${esc(m.k)}</span><strong class="ag-tip-v">${esc(m.v)}</strong></div>`)
+        .join('')}</div>`
+    : '';
+  const descHtml = desc ? `<div class="ag-tip-desc">${highlightNums(desc)}</div>` : '';
+  const hintHtml = hint ? `<div class="ag-tip-hint">${esc(hint)}</div>` : '';
+
+  el.classList.remove('is-pill');
+  el.classList.add('is-card');
+  if (accent) el.style.setProperty('--tip-accent', accent);
+  else el.style.removeProperty('--tip-accent');
+  tipBodyEl.innerHTML = `${headHtml}${metricsHtml}${descHtml}${hintHtml}`;
+  el.setAttribute('aria-hidden', 'false');
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const pad = 10;
+  const gap = 14;
+  const tw = el.offsetWidth || 240;
+  const th = el.offsetHeight || 72;
+  let left = Math.max(pad, Math.min(vw - tw - pad, clientX - tw / 2));
+  let placement = 'top';
+  let top = clientY - th - gap;
+  if (top < pad) {
+    placement = 'bottom';
+    top = Math.min(vh - th - pad, clientY + gap);
+  }
+  const arrowX = Math.max(14, Math.min(tw - 14, clientX - left));
+  el.dataset.placement = placement;
+  el.style.setProperty('--arrow-x', `${Math.round(arrowX)}px`);
+
+  const targetCoords = { x: Math.round(left), y: Math.round(top) };
+  if (wasOpen && !prefersReducedMotion()) {
+    tipSpring.to(targetCoords);
+  } else {
+    tipSpring.snap(targetCoords);
+    el.classList.add('is-open');
   }
 }
 
@@ -353,33 +437,37 @@ function showSmartTooltip(target, pointerX) {
 
   const el = ensureTipEl();
   const wasOpen = el.classList.contains('is-open');
+  const isWarm = wasOpen || performance.now() - lastCloseTs < 240;
   activeTarget = target;
 
   const apply = () => {
     if (activeTarget !== target || !target.isConnected) return;
-    el.className = `ag-tip is-${spec.mode}`;
+    el.classList.toggle('is-pill', spec.mode === 'pill');
+    el.classList.toggle('is-card', spec.mode === 'card');
     if (spec.accent) {
       el.style.setProperty('--tip-accent', spec.accent);
     } else {
       el.style.removeProperty('--tip-accent');
     }
-    el.innerHTML = `<div class="ag-tip-body">${spec.html}</div><span class="ag-tip-arrow" aria-hidden="true"></span>`;
+    tipBodyEl.innerHTML = spec.html;
     el.setAttribute('aria-hidden', 'false');
-    positionTip(target, pointerX);
-    requestAnimationFrame(() => {
-      if (activeTarget === target) {
-        positionTip(target, pointerX);
-        el.classList.add('is-open');
-      }
-    });
+    // Glide smoothly on spring when already visible; snap to trigger on cold/warm open
+    positionTip(target, pointerX, { glide: wasOpen });
+    if (!wasOpen) {
+      requestAnimationFrame(() => {
+        if (activeTarget === target) {
+          positionTip(target, pointerX, { glide: false });
+          el.classList.add('is-open');
+        }
+      });
+    }
   };
 
   clearTimeout(showTimer);
-  // Instant glide when moving between adjacent interactive targets; tiny 45ms debounce on fresh entry
-  if (wasOpen) {
+  if (isWarm) {
     apply();
   } else {
-    showTimer = setTimeout(apply, 45);
+    showTimer = setTimeout(apply, 55);
   }
 }
 
@@ -411,7 +499,7 @@ export function initSmartTooltips() {
       if (activeTarget && tipEl && tipEl.classList.contains('is-open')) {
         const rect = activeTarget.getBoundingClientRect();
         if (rect.width > 240) {
-          positionTip(activeTarget, lastPointerX);
+          positionTip(activeTarget, lastPointerX, { glide: true });
         }
       }
     },

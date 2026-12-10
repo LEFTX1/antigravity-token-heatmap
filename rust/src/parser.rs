@@ -4,11 +4,10 @@ use crate::constants::{
 use crate::metadata::{
     classify_error_kind_str, clean_ai_reply_text, clean_user_prompt_body,
     clean_user_prompt_snippet, extract_file_info_str, iso_week_from_ymd, normalize_cmd_bin,
-    parse_iso_fast_local, parse_iso_to_local, round_dp,
+    parse_iso_fast_local, round_dp,
 };
 use crate::storage::mtime_f64;
 use ahash::{AHashMap, AHashSet};
-use chrono::{DateTime, Local};
 use memchr::memmem;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -122,11 +121,6 @@ pub fn json_truthy(v: Option<&Value>) -> bool {
         Value::Array(a) => !a.is_empty(),
         Value::Object(o) => !o.is_empty(),
     }
-}
-
-pub fn parse_line_dt(d: &Value, mtime_float: f64) -> DateTime<Local> {
-    let ts_s = d.get("created_at").and_then(|v| v.as_str()).unwrap_or("");
-    parse_iso_to_local(ts_s, mtime_float)
 }
 
 // ---------- Compact Typed Transcript Summary & Binary Codec ----------
@@ -1080,9 +1074,10 @@ impl<'a> RawToolArgs<'a> {
     fn best_path(&self) -> &str {
         self.path_p
             .as_deref()
-            .or(self.target_file.as_deref())
-            .or(self.abs_path.as_deref())
-            .or(self.path_lo.as_deref())
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.target_file.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| self.abs_path.as_deref().filter(|s| !s.is_empty()))
+            .or_else(|| self.path_lo.as_deref().filter(|s| !s.is_empty()))
             .unwrap_or("")
     }
 }
@@ -1960,8 +1955,4 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         weekend_calls,
         media_events,
     })
-}
-
-pub fn parse_transcript(path: &Path, cutoff_day: &str) -> Option<Value> {
-    parse_transcript_typed(path, cutoff_day).and_then(|p| serde_json::to_value(p).ok())
 }

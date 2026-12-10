@@ -44,39 +44,26 @@ if ($BackupData -and (Test-Path $BackupData)) {
 }
 
 $BinPath = Join-Path $PluginDir 'bin\token-heatmap.exe'
-if (-not (Test-Path $BinPath)) {
-    if (Get-Command cargo -ErrorAction SilentlyContinue) {
-        Write-Host '[token-heatmap] Building native Rust binary...' -ForegroundColor Cyan
-        Push-Location $PluginDir
-        try {
-            cargo build --release --manifest-path rust/Cargo.toml
-            New-Item -ItemType Directory -Force -Path (Join-Path $PluginDir 'bin') | Out-Null
-            Copy-Item -Force (Join-Path $PluginDir 'rust\target\release\token-heatmap.exe') $BinPath
-        } finally {
-            Pop-Location
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+    Write-Host '[token-heatmap] Building native Rust binary...' -ForegroundColor Cyan
+    Push-Location $PluginDir
+    try {
+        cargo build --release --manifest-path rust/Cargo.toml
+        if ($LASTEXITCODE -ne 0) {
+            throw "cargo build failed with exit code $LASTEXITCODE"
         }
-    } else {
-        throw "Missing $BinPath and cargo is not installed. Please install Rust (https://rustup.rs) or download a release containing bin/token-heatmap.exe."
+        New-Item -ItemType Directory -Force -Path (Join-Path $PluginDir 'bin') | Out-Null
+        if (Test-Path $BinPath) {
+            $OldBin = "$BinPath.old"
+            Remove-Item -Force -ErrorAction SilentlyContinue $OldBin
+            try { Move-Item -Force $BinPath $OldBin } catch {}
+        }
+        Copy-Item -Force (Join-Path $PluginDir 'rust\target\release\token-heatmap.exe') $BinPath
+    } finally {
+        Pop-Location
     }
+} elseif (-not (Test-Path $BinPath)) {
+    throw "Missing $BinPath and cargo is not installed. Please install Rust (https://rustup.rs) or download a release containing bin/token-heatmap.exe."
 }
 
-# Hot-reload running Antigravity Language Server if present
-$DaemonDir = Join-Path $env:USERPROFILE '.gemini\antigravity\daemon'
-if (Test-Path $DaemonDir) {
-    $Files = Get-ChildItem -Path $DaemonDir -Filter '*.json' | Sort-Object LastWriteTime -Descending
-    foreach ($f in $Files) {
-        try {
-            $info = Get-Content $f.FullName -Raw | ConvertFrom-Json
-            if ($info.httpPort -and $info.csrfToken) {
-                $body = @{ serverName = $ServerName } | ConvertTo-Json -Compress
-                Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$($info.httpPort)/exa.language_server_pb.LanguageServerService/RefreshMcpServers" `
-                    -Headers @{ 'x-codeium-csrf-token' = $info.csrfToken; 'Content-Type' = 'application/json' } `
-                    -Body $body -TimeoutSec 3 | Out-Null
-                Write-Host "[token-heatmap] Reloaded MCP server $ServerName via Language Server." -ForegroundColor Green
-                break
-            }
-        } catch {}
-    }
-}
-
-Write-Host '[token-heatmap] Done! Pure Rust binary ready (zero Python required).' -ForegroundColor Green
+Write-Host '[token-heatmap] Done! Pure Rust binary ready (zero Python required). Please reload plugins or restart Antigravity.' -ForegroundColor Green

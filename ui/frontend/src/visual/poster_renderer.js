@@ -4,6 +4,13 @@
 import { interpolatePalette } from '../utils/color_scale.js';
 import { getShowcaseMedals, resolveHallRank } from '../utils/format.js';
 import { getModelBrandSpec, GEMINI_SPARK_D, CLAUDE_BURST_D } from './icons.js';
+import {
+  collectBattleSpheres,
+  buildSpherePileLayout,
+  drawSpherePileStage,
+  drawMiniOrbBullet,
+  resolveSphereColor,
+} from './sphere_pile.js';
 
 const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
 const MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
@@ -411,20 +418,20 @@ function drawPill(ctx, x, y, txt, fgCol, bgCol, borderCol, dotCol = null, h = 32
 }
 
 function drawSectionHeader(ctx, x, y, w, numTag, title, rightTxt, rightCol, pal, padX = 20) {
-  const cy = y + 28;
-  ctx.font = `bold 13px ${MONO}`;
-  const tagW = ctx.measureText(numTag).width + 14;
-  roundRect(ctx, x + padX, cy - 12, tagW, 24, 7);
+  const cy = y + 29;
+  ctx.font = `bold 14px ${MONO}`;
+  const tagW = ctx.measureText(numTag).width + 15;
+  roundRect(ctx, x + padX, cy - 13, tagW, 26, 7);
   ctx.fillStyle = pal.accentSoft;
   ctx.fill();
   ctx.fillStyle = pal.accent;
   ctx.textBaseline = 'middle';
-  ctx.fillText(numTag, x + padX + 7, cy + 0.5);
+  ctx.fillText(numTag, x + padX + 7.5, cy + 0.5);
 
   const titleX = x + padX + tagW + 10;
   let rightSpace = 0;
   if (rightTxt) {
-    ctx.font = `bold 15px ${FONT}`;
+    ctx.font = `bold 16px ${FONT}`;
     rightSpace = Math.min(w * 0.48, ctx.measureText(rightTxt).width + 16);
     ctx.fillStyle = rightCol || pal.fgMuted;
     ctx.textAlign = 'right';
@@ -432,7 +439,7 @@ function drawSectionHeader(ctx, x, y, w, numTag, title, rightTxt, rightCol, pal,
     ctx.textAlign = 'left';
   }
   ctx.fillStyle = pal.fg;
-  ctx.font = `bold 20.5px ${FONT}`;
+  ctx.font = `bold 22.5px ${FONT}`;
   drawClampedText(ctx, title, titleX, cy + 0.5, w - padX * 2 - tagW - 14 - rightSpace, 'left');
   ctx.textBaseline = 'alphabetic';
 }
@@ -644,6 +651,9 @@ function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
           endurance: ['耐力', '#fb923c'],
         };
 
+  const maxScore = Math.max(100, ...axes.map((ax) => Number(ax.score || 0)));
+  const hasOverdrive = maxScore > 100;
+
   [0.34, 0.67, 1.0].forEach((f, idx) => {
     const pts = [];
     for (let i = 0; i < 6; i++) {
@@ -655,6 +665,23 @@ function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
     ctx.lineWidth = idx === 2 ? 1.4 : 1;
     ctx.stroke();
   });
+
+  if (hasOverdrive) {
+    const basePts = [];
+    const baseFrac = 100 / maxScore;
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 - Math.PI / 2;
+      basePts.push([cx + Math.cos(a) * r * baseFrac, cy + Math.sin(a) * r * baseFrac]);
+    }
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    drawPolygon(ctx, basePts);
+    ctx.strokeStyle = pal.gold;
+    ctx.globalAlpha = 0.72;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   for (let i = 0; i < 6; i++) {
     const a = (i * Math.PI) / 3 - Math.PI / 2;
@@ -668,21 +695,21 @@ function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
 
   const dataPts = axes.map((ax, i) => {
     const a = (i * Math.PI) / 3 - Math.PI / 2;
-    const sc = Math.max(0.14, Math.min(1, Number(ax.score || 0) / 100));
+    const sc = Math.max(0.14, Math.min(1, Number(ax.score || 0) / maxScore));
     return [cx + Math.cos(a) * r * sc, cy + Math.sin(a) * r * sc];
   });
 
   const fillGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
-  fillGrad.addColorStop(0, rgba(pal.sky, pal.isLight ? 0.16 : 0.24));
+  fillGrad.addColorStop(0, rgba(hasOverdrive ? pal.gold : pal.sky, pal.isLight ? 0.18 : 0.26));
   fillGrad.addColorStop(1, rgba(pal.accent, pal.isLight ? 0.30 : 0.36));
 
   ctx.save();
-  ctx.shadowColor = pal.accent;
+  ctx.shadowColor = hasOverdrive ? pal.gold : pal.accent;
   ctx.shadowBlur = pal.isLight ? 6 : 14;
   drawPolygon(ctx, dataPts);
   ctx.fillStyle = fillGrad;
   ctx.fill();
-  ctx.strokeStyle = pal.accent;
+  ctx.strokeStyle = hasOverdrive ? pal.gold : pal.accent;
   ctx.lineWidth = 2.6;
   ctx.stroke();
   ctx.restore();
@@ -690,41 +717,43 @@ function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
   axes.forEach((ax, i) => {
     const a = (i * Math.PI) / 3 - Math.PI / 2;
     const [vx, vy] = dataPts[i];
-    const [shortLbl, col] = shortMap[ax.key] || [ax.label?.slice(0, 2) || '', pal.accent];
+    const [shortLbl, rawCol] = shortMap[ax.key] || [ax.label?.slice(0, 2) || '', pal.accent];
+    const isOver = Number(ax.score || 0) > 100;
+    const col = isOver ? pal.gold : rawCol;
 
     ctx.beginPath();
-    ctx.arc(vx, vy, 6.5, 0, Math.PI * 2);
+    ctx.arc(vx, vy, isOver ? 7.5 : 6.5, 0, Math.PI * 2);
     ctx.fillStyle = col;
-    ctx.globalAlpha = 0.25;
+    ctx.globalAlpha = isOver ? 0.32 : 0.25;
     ctx.fill();
     ctx.globalAlpha = 1;
 
     ctx.beginPath();
-    ctx.arc(vx, vy, 3.8, 0, Math.PI * 2);
+    ctx.arc(vx, vy, isOver ? 4.3 : 3.8, 0, Math.PI * 2);
     ctx.fillStyle = col;
     ctx.fill();
     ctx.strokeStyle = pal.isLight ? '#ffffff' : '#060a12';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    const lr = r + (i === 0 || i === 3 ? 27 : 44);
+    const lr = r + (i === 0 || i === 3 ? 28 : 46);
     const lx = cx + Math.cos(a) * lr;
     const ly = cy + Math.sin(a) * lr;
     const pillTxt = `${shortLbl} ${ax.score}`;
-    ctx.font = `bold 15px ${FONT}`;
-    const pw = ctx.measureText(pillTxt).width + 18;
-    const ph = 28;
+    ctx.font = `bold 16px ${FONT}`;
+    const pw = ctx.measureText(pillTxt).width + 20;
+    const ph = 30;
 
-    roundRect(ctx, lx - pw / 2, ly - ph / 2, pw, ph, 14);
+    roundRect(ctx, lx - pw / 2, ly - ph / 2, pw, ph, 15);
     ctx.fillStyle = pal.cardSub;
     ctx.fill();
     ctx.strokeStyle = col;
-    ctx.globalAlpha = 0.65;
-    ctx.lineWidth = 1.3;
+    ctx.globalAlpha = isOver ? 0.9 : 0.68;
+    ctx.lineWidth = isOver ? 1.7 : 1.3;
     ctx.stroke();
     ctx.globalAlpha = 1;
 
-    ctx.fillStyle = pal.fg;
+    ctx.fillStyle = isOver ? pal.gold : pal.fg;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(pillTxt, lx, ly + 0.5);
@@ -1149,11 +1178,11 @@ function drawHeroStage(ctx, data, pal, x, y, w, h, annualMode = false) {
   const iw = w - 18;
 
   ctx.fillStyle = pal.accent;
-  ctx.font = `bold 13.5px ${MONO}`;
-  ctx.fillText(annualMode ? `01 // ANNUAL SCALE · ${yr} 年度协同总结` : '01 // CREATIVE SCALE · 累计 AI 协同规模', ix, y + 15);
+  ctx.font = `bold 14.5px ${MONO}`;
+  ctx.fillText(annualMode ? `01 // ANNUAL SCALE · ${yr} 年度协同总结` : '01 // CREATIVE SCALE · 累计 AI 协同规模', ix, y + 16);
 
   const heroVal = fmtNum(s.totalOutput);
-  ctx.font = `bold 82px ${FONT}`;
+  ctx.font = `bold 86px ${FONT}`;
   const hvW = ctx.measureText(heroVal).width;
   const heroGrad = ctx.createLinearGradient(ix, y + 24, ix + Math.min(iw, hvW + 40), y + 114);
   heroGrad.addColorStop(0, pal.heroGrad[0]);
@@ -1166,21 +1195,21 @@ function drawHeroStage(ctx, data, pal, x, y, w, h, annualMode = false) {
     ctx.shadowBlur = 24;
   }
   ctx.fillStyle = heroGrad;
-  ctx.fillText(heroVal, ix - 3, y + 100);
+  ctx.fillText(heroVal, ix - 3, y + 102);
   ctx.restore();
 
-  if (hvW + 170 < iw) {
+  if (hvW + 160 < iw) {
     const ux = ix + hvW + 15;
     const uMaxW = iw - hvW - 17;
     ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 13.5px ${MONO}`;
-    drawClampedText(ctx, `OUTPUT · 日均 ${fmtNum(Math.round((s.totalOutput || 0) / Math.max(1, s.activeDays || 1)))}`, ux, y + 52, uMaxW);
+    ctx.font = `bold 14.5px ${MONO}`;
+    drawClampedText(ctx, `OUTPUT · 日均 ${fmtNum(Math.round((s.totalOutput || 0) / Math.max(1, s.activeDays || 1)))}`, ux, y + 51, uMaxW);
     ctx.fillStyle = pal.fg;
     ctx.font = `bold 16px ${FONT}`;
     drawClampedText(ctx, `总吞吐 ${fmtNum(s.totalProcessed)} · 净耗 ${fmtNum(s.totalFresh)}`, ux, y + 78, uMaxW);
     ctx.fillStyle = pal.sky;
-    ctx.font = `bold 14.5px ${FONT}`;
-    drawClampedText(ctx, `${(s.totalCalls || 0).toLocaleString()} 轮交互 · 缓存 ${s.cacheHitRate || 0}%`, ux, y + 101, uMaxW);
+    ctx.font = `bold 15.5px ${FONT}`;
+    drawClampedText(ctx, `${(s.totalCalls || 0).toLocaleString()} 轮交互 · 缓存 ${s.cacheHitRate || 0}%`, ux, y + 102, uMaxW);
   }
 
   const outWan = Math.round(Number(lev.outChars || 0) / 10000);
@@ -1199,17 +1228,17 @@ function drawHeroStage(ctx, data, pal, x, y, w, h, annualMode = false) {
   let px = ix;
   const py = y + 121;
   impactPills.forEach(([txt, col]) => {
-    ctx.font = `bold 13.5px ${FONT}`;
-    if (px + ctx.measureText(txt).width + 30 <= ix + iw + 2) {
-      px += drawPill(ctx, px, py, txt, col, rgba(col, pal.isLight ? 0.10 : 0.14), rgba(col, 0.42), col, 28, 13.5, 9) + 8;
+    ctx.font = `bold 14.5px ${FONT}`;
+    if (px + ctx.measureText(txt).width + 32 <= ix + iw + 2) {
+      px += drawPill(ctx, px, py, txt, col, rgba(col, pal.isLight ? 0.10 : 0.14), rgba(col, 0.42), col, 30, 14.5, 10) + 8;
     }
   });
 
   const trackTxt = s.domainCount ? `${s.mainConvs || 0} 场战役 (${s.domainCount} 领域)` : `${s.mainConvs || 0} 场战役`;
   const campaignLine = `历战 ${s.activeDays || 0} 天 · ${trackTxt} · ${s.subConvs || 0} 子代理 · 触达 ${(s.uniqueFilesCount || 0).toLocaleString()} 文件`;
   ctx.fillStyle = pal.fgSub;
-  ctx.font = `bold 15.5px ${FONT}`;
-  drawClampedText(ctx, campaignLine, ix, y + h - 10, iw);
+  ctx.font = `bold 16.5px ${FONT}`;
+  drawClampedText(ctx, campaignLine, ix, y + h - 8, iw);
 }
 
 // 4 Annual Milestone Trophy Tiles (Value + Token/Turns Context + Achievement Tag)
@@ -1246,7 +1275,7 @@ function drawPersonalRecordTiles(ctx, data, pal, x, y, w, h) {
     [
       '总算力与深思',
       fmtNum(s.totalProcessed || s.totalFresh || 0),
-      `净耗 ${fmtNum(s.totalFresh || 0)} · 慢思考 ${fmtNum(s.thinkingCalls || 0)} (${thinkWan.toLocaleString()}万字)`,
+      `净耗 ${fmtNum(s.totalFresh || 0)} · 深思 ${thinkWan.toLocaleString()}万字`,
       savedUsd >= 1 ? `省 $${savedUsd.toLocaleString()} (-${savedPct}%)` : `缓存 ${s.cacheHitRate || 0}%`,
       pal.sky,
       false,
@@ -1254,7 +1283,7 @@ function drawPersonalRecordTiles(ctx, data, pal, x, y, w, h) {
     [
       '工具狂飙与落盘',
       `${(t.total || 0).toLocaleString()} 次`,
-      `源码写入 ${(t.writes || 0).toLocaleString()} · 新建 ${(s.newFileWrites || 0).toLocaleString()} · 峰窗 ${fmtNum(ch.maxCtx || 0)}`,
+      `写入 ${(t.writes || 0).toLocaleString()} · 新建 ${(s.newFileWrites || 0).toLocaleString()} · 峰窗 ${fmtNum(ch.maxCtx || 0)}`,
       `命中 ${lev.editHitRate ?? 100}% · 终端 ${cmdPct}%`,
       pal.orange,
       false,
@@ -1276,22 +1305,27 @@ function drawPersonalRecordTiles(ctx, data, pal, x, y, w, h) {
     drawCardBox(ctx, tx, ty, tw, th, 16, pal, col);
 
     ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 15.5px ${FONT}`;
-    ctx.fillText(lbl, tx + 16, ty + 29);
+    ctx.font = `bold 17px ${FONT}`;
+    ctx.fillText(lbl, tx + 16, ty + 30);
 
-    ctx.font = `bold 12px ${FONT}`;
-    const pillW = ctx.measureText(tag).width + 18;
-    if (pillW < tw * 0.52) {
-      drawPill(ctx, tx + tw - 14 - pillW, ty + 12, tag, col, rgba(col, pal.isLight ? 0.10 : 0.14), rgba(col, 0.35), null, 22, 12, 9);
+    ctx.font = `bold 13px ${FONT}`;
+    const pillW = ctx.measureText(tag).width + 20;
+    if (pillW < tw * 0.54) {
+      drawPill(ctx, tx + tw - 14 - pillW, ty + 12, tag, col, rgba(col, pal.isLight ? 0.10 : 0.14), rgba(col, 0.35), null, 24, 13, 10);
     }
 
     ctx.fillStyle = isHighlight ? pal.accent : pal.fg;
-    ctx.font = `bold 36px ${FONT}`;
+    let valPx = 38;
+    ctx.font = `bold ${valPx}px ${FONT}`;
+    while (valPx > 26 && ctx.measureText(val).width > tw - 30) {
+      valPx -= 2;
+      ctx.font = `bold ${valPx}px ${FONT}`;
+    }
     drawClampedText(ctx, val, tx + 16, ty + 74, tw - 30);
 
     ctx.fillStyle = pal.fgSub;
-    ctx.font = `14px ${FONT}`;
-    drawClampedText(ctx, sub, tx + 16, ty + th - 14, tw - 30);
+    ctx.font = `bold 14.5px ${FONT}`;
+    drawClampedText(ctx, sub, tx + 16, ty + th - 12, tw - 30);
   });
 }
 
@@ -1305,21 +1339,21 @@ function drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, x, y, w, h, 
   const narrowHm = w < 460;
   const rightTxt = peak.date
     ? narrowHm
-      ? `${peak.date.slice(5)} · ${fmtNum(peak.fresh || peak.output || 0)} · ${fmtTurns(peak.calls || 0, true)}`
+      ? `${weeks.length}周 · 巅峰 ${peak.date.slice(5)} ${fmtNum(peak.fresh || peak.output || 0)}`
       : `巅峰 ${peak.date.slice(5)} · ${fmtNum(peak.fresh || peak.output || 0)} · ${fmtTurns(peak.calls || 0, false)}`
     : `${s.activeDays || 0} 天活跃`;
-  const hmTitle = narrowHm ? `热力图 (${weeks.length}W)` : `${annualMode ? '年度' : '能量'}热力 (${weeks.length}周)`;
+  const hmTitle = narrowHm ? '能量热力' : `${annualMode ? '年度' : '能量'}热力 (${weeks.length}周)`;
   drawSectionHeader(ctx, x, y, w, '02', hmTitle, rightTxt, pal.accent, pal);
 
   const footerH = 34;
   drawHeatmapConstellation(ctx, weeks, monthLabels, scale, pal, x + 16, y + 50, w - 32, h - 50 - footerH - 4, peak.date || '');
 
-  const fy = y + h - 15;
+  const fy = y + h - 14;
   const outDelta = mom.outputDeltaPct;
   let rightMetaW = 0;
   if (outDelta !== null && outDelta !== undefined) {
     const rTxt = `近7日 ${outDelta >= 0 ? '↗ +' : '↘ '}${outDelta}%`;
-    ctx.font = `bold 14px ${FONT}`;
+    ctx.font = `bold 15.5px ${FONT}`;
     rightMetaW = ctx.measureText(rTxt).width + 14;
     ctx.fillStyle = outDelta >= 0 ? pal.accent : pal.orange;
     ctx.textAlign = 'right';
@@ -1327,169 +1361,172 @@ function drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, x, y, w, h, 
     ctx.textAlign = 'left';
   }
   ctx.fillStyle = pal.fgSub;
-  ctx.font = `bold 14px ${FONT}`;
+  ctx.font = `bold 15.5px ${FONT}`;
   const leftMeta = `${fmtNum(s.totalFresh || 0)} · ${fmtTurns(s.totalCalls || 0, w < 500)} · 连击 ${s.currentStreak || 0} 天`;
   drawClampedText(ctx, leftMeta, x + 20, fy, Math.max(80, w - 40 - rightMetaW));
 }
 
-// Privacy-Aware Battlegrounds Card (Token + Turns + Domain/Battle Podium + Share%)
-function drawBattlegroundsCard(ctx, data, pal, x, y, w, h, maskPrivate = true, annualMode = false) {
+// 2.5D / 3D Packed Sphere Mound Card (ALL Active + Archived + Deleted Conversations!)
+function drawBattlegroundsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false) {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.orange);
   const s = data.summary || {};
   const compact = w < 445;
-  let items = [];
-  let titleTxt = annualMode ? '年度主攻领域' : '主攻实作领域';
-  const hdrMetrics = `${fmtNum(s.totalFresh || 0)} · ${fmtTurns(s.totalCalls || 0, compact)}`;
-  let rightLbl = s.mainConvs ? `${hdrMetrics} · ${s.mainConvs}场` : '已脱敏';
-  let rightCol = pal.accent;
+  const { items: spheresList, counts } = collectBattleSpheres(data);
+  const theme = pal.theme || (pal.isLight ? 'light' : 'dark');
 
-  if (maskPrivate) {
-    const src = (data.workDomains || data.projectDomains || []).filter((d) => Number(d.pct || 0) > 0 && d.key !== 'general_collab');
-    if (src.length) {
-      items = src.slice(0, 5).map((d) => ({
-        name: d.label,
-        subArr: (d.techTags || []).slice(0, 2),
-        tok: Number(d.fresh || 0),
-        turns: Number(d.calls || 0),
-        convsTxt: `${d.convs || 0}场`,
-        pct: d.pct || 0,
-        val: Number(d.fresh || 0),
-        color: d.color,
-      }));
-    } else {
-      titleTxt = '交互行为分布';
-      const fallbackSrc = (data.archetypes || []).filter((a) => Number(a.pct || 0) > 0);
-      items = (fallbackSrc.length ? fallbackSrc : (data.actionBreakdown || [])).slice(0, 4).map((a) => ({
-        name: a.label,
-        subArr: [],
-        tok: Number(a.fresh || 0),
-        turns: Number(a.calls || a.count || 0),
-        convsTxt: a.convs != null ? `${a.convs}场` : '',
-        pct: a.pct || 0,
-        val: Number(a.fresh || a.count || 0),
-        color: a.color,
-      }));
-    }
-  } else {
-    titleTxt = annualMode ? '年度代表战局' : '高耗代表战局';
-    const topConvs = Array.isArray(data.topConvs) ? data.topConvs : [];
-    rightLbl = s.mainConvs ? `${hdrMetrics} · ${s.mainConvs}场` : `${topConvs.length} 场战局`;
-    rightCol = pal.fgMuted;
-    if (topConvs.length) {
-      items = topConvs.slice(0, 5).map((c) => ({
-        name: c.title,
-        subArr: c.workDomainLabel ? [c.workDomainLabel] : [],
-        tok: Number(c.fresh || 0),
-        turns: Number(c.calls || 0),
-        convsTxt: '',
-        pct: s.totalFresh ? Math.round((Number(c.fresh || 0) / s.totalFresh) * 1000) / 10 : 0,
-        val: Number(c.fresh || 0),
-        color: c.workDomainColor || '',
-      }));
-    } else {
-      const rawProjs = Array.isArray(data.projects) ? data.projects : [];
-      items = rawProjs.slice(0, 5).map((p) => ({
-        name: p.name,
-        subArr: [],
-        tok: Number(p.fresh || p.output || 0),
-        turns: Number(p.calls || 0),
-        convsTxt: `${p.convs || 1}场`,
-        pct: p.pct || 0,
-        val: Number(p.fresh || p.output || 0),
-        color: '',
-      }));
-    }
-  }
+  const titleTxt = maskPrivate
+    ? (annualMode ? '年度算力球堆' : '全战局算力球堆')
+    : (annualMode ? '年度代表战局' : '高耗代表战局');
+  const hdrMetrics = `${fmtNum(s.totalFresh || 0)} · ${counts.total || spheresList.length} 球`;
+  drawSectionHeader(ctx, x, y, w, '04', titleTxt, hdrMetrics, maskPrivate ? pal.accent : pal.fgMuted, pal);
 
-  drawSectionHeader(ctx, x, y, w, '04', titleTxt, rightLbl, rightCol, pal);
+  const innerX = x + 18;
+  const innerW = w - 36;
+  const contentTop = y + 52;
+  const contentH = h - 64;
 
-  const innerX = x + 20;
-  const innerW = w - 40;
-  const listTop = y + 58;
-  const availH = h - 70;
-  const maxRows = availH >= 245 ? 5 : 4;
-  const showRows = items.slice(0, Math.min(maxRows, Math.max(1, Math.floor(availH / 41))));
-  const maxVal = Math.max(1, ...showRows.map((it) => it.pct || it.val || 1));
-  const rowStep = showRows.length > 1 ? Math.min(56, Math.floor(availH / showRows.length)) : 52;
-  const fallbackCols = pal.theme === 'gold'
-    ? ['#fde047', '#f59e0b', '#fb923c', '#d97706']
-    : [pal.accent, pal.sky, pal.purple, pal.orange];
-
-  if (!showRows.length) {
+  if (!spheresList.length) {
     ctx.fillStyle = pal.fgMuted;
-    ctx.font = `16px ${FONT}`;
-    ctx.fillText('暂无作战记录', innerX, listTop + 28);
+    ctx.font = `bold 16px ${FONT}`;
+    ctx.fillText('暂无作战记录', innerX, contentTop + 32);
     return;
   }
 
-  showRows.forEach((it, idx) => {
-    const ry = listTop + idx * rowStep;
-    const baseCol = pal.theme === 'gold' ? fallbackCols[idx % fallbackCols.length] : (it.color || fallbackCols[idx % fallbackCols.length]);
-    const hexCol = baseCol.startsWith('#') ? baseCol : '#38bdf8';
+  const isWideShort = w >= 480 && h < 275;
+  const topShow = spheresList.slice(0, 4);
+  const topDomains = (data.workDomains || data.projectDomains || [])
+    .filter((d) => Number(d.pct || 0) > 0 && d.key !== 'general_dev')
+    .slice(0, 4);
 
-    if (idx === 0) {
-      roundRect(ctx, innerX - 7, ry - 4, innerW + 14, Math.min(46, rowStep - 3), 10);
-      ctx.fillStyle = rgba(hexCol, pal.isLight ? 0.075 : 0.10);
-      ctx.fill();
-    }
+  const lifecycleTxt = isWideShort
+    ? `全计 ${counts.total} 场 · 存${counts.active} / 归${counts.archived} / 删${counts.deleted}`
+    : `全计 ${counts.total} 场 · 现存 ${counts.active} · 归档 ${counts.archived} · 已删 ${counts.deleted}`;
 
-    ctx.font = `bold 13.5px ${MONO}`;
-    const rkW = 32;
-    roundRect(ctx, innerX, ry + 1, rkW, 22, 7);
-    ctx.fillStyle = idx === 0 ? pal.accentSoft : pal.cardSub;
-    ctx.fill();
-    ctx.fillStyle = idx === 0 ? pal.accent : pal.fgMuted;
-    ctx.textAlign = 'center';
-    ctx.fillText(`#${idx + 1}`, innerX + rkW / 2, ry + 17);
-    ctx.textAlign = 'left';
+  if (isWideShort) {
+    // Editorial Split: Left 57% 2.5D/3D Sphere Mound | Right 43% Top-4 Flagship Legend + Lifecycle Badge
+    const stageW = Math.round(innerW * 0.56);
+    const stageH = contentH;
+    const layout = buildSpherePileLayout(spheresList, stageW, stageH, {
+      padX: 7,
+      padTop: 6,
+      padBottom: 8,
+      maxRadius: Math.min(36, stageH * 0.27),
+    });
+    drawSpherePileStage(ctx, layout, pal, innerX, contentTop, { showLabels: true });
 
-    const pctStr = it.pct ? `${it.pct}%` : '';
-    const statParts = [];
-    if (it.tok > 0) statParts.push(fmtNum(it.tok));
-    if (it.turns > 0) statParts.push(fmtTurns(it.turns, compact));
-    if (!compact && it.convsTxt) statParts.push(it.convsTxt);
-    const statMeta = statParts.join(' · ');
+    const legX = innerX + stageW + 14;
+    const legW = innerW - stageW - 14;
+    const footH = 26;
+    const rowsH = stageH - footH - 4;
+    const legendRows = maskPrivate && topDomains.length
+      ? topDomains.map((d, idx) => ({
+          rank: idx + 1,
+          label: d.label,
+          valTxt: `${fmtNum(d.fresh)} · ${d.pct}%`,
+          color: d.color || resolveSphereColor({}, idx, theme),
+          lifecycle: 'active',
+        }))
+      : topShow.map((c, idx) => ({
+          rank: idx + 1,
+          label: maskPrivate ? `核心战役 #${idx + 1}` : c.title,
+          valTxt: `${fmtNum(c.fresh)} · ${c.pct}%`,
+          color: resolveSphereColor(c, idx, theme),
+          lifecycle: c.lifecycle,
+        }));
 
-    ctx.font = `bold 15.5px ${FONT}`;
-    const pctW = pctStr ? ctx.measureText(pctStr).width : 0;
-    ctx.font = `bold 13px ${FONT}`;
-    const subW = statMeta ? ctx.measureText(statMeta).width + (pctStr ? 8 : 0) : 0;
-
-    ctx.textAlign = 'right';
-    if (pctStr) {
-      ctx.fillStyle = baseCol;
-      ctx.font = `bold 15.5px ${FONT}`;
-      ctx.fillText(pctStr, innerX + innerW, ry + 17);
-    }
-    if (statMeta) {
-      ctx.fillStyle = pal.fgSub;
-      ctx.font = `bold 13px ${FONT}`;
-      ctx.fillText(statMeta, innerX + innerW - (pctStr ? pctW + 8 : 0), ry + 17);
-    }
-    ctx.textAlign = 'left';
-
-    const nameX = innerX + rkW + 10;
-    const nameMaxW = Math.max(82, innerW - rkW - pctW - subW - 18);
-    ctx.fillStyle = pal.fg;
-    ctx.font = `bold 15.5px ${FONT}`;
-    const rawNameW = ctx.measureText(it.name).width;
-    const tagSpace = nameMaxW - Math.min(rawNameW, nameMaxW) - 8;
-    drawClampedText(ctx, it.name, nameX, ry + 17, nameMaxW);
-    if (it.subArr?.length && tagSpace >= 46) {
-      ctx.fillStyle = pal.fgMuted;
-      ctx.font = `12px ${FONT}`;
-      let fitStr = '';
-      for (const tg of it.subArr) {
-        const cand = `${fitStr} · ${tg}`;
-        if (ctx.measureText(cand).width <= tagSpace) fitStr = cand;
-        else break;
+    const rowStep = Math.min(36, Math.floor(rowsH / Math.max(1, legendRows.length)));
+    legendRows.forEach((row, idx) => {
+      const ry = contentTop + 4 + idx * rowStep;
+      const midY = ry + rowStep * 0.44;
+      if (idx === 0) {
+        roundRect(ctx, legX - 6, ry - 2, legW + 10, Math.max(30, rowStep - 3), 9);
+        ctx.fillStyle = rgba(row.color.startsWith('#') ? row.color : '#fb923c', pal.isLight ? 0.08 : 0.12);
+        ctx.fill();
       }
-      if (fitStr) ctx.fillText(fitStr, nameX + Math.min(rawNameW, nameMaxW) + 4, ry + 17);
+      drawMiniOrbBullet(ctx, legX + 7, midY, 6.5, row.color, pal, row.lifecycle);
+
+      ctx.font = `bold 13.5px ${FONT}`;
+      const valW = ctx.measureText(row.valTxt).width + 8;
+      ctx.fillStyle = idx === 0 ? row.color : pal.fgSub;
+      ctx.textAlign = 'right';
+      ctx.fillText(row.valTxt, legX + legW, midY + 4.5);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = pal.fg;
+      ctx.font = `bold 14.5px ${FONT}`;
+      drawClampedText(ctx, `${row.label}`, legX + 19, midY + 4.5, Math.max(54, legW - valW - 22));
+    });
+
+    // Bottom lifecycle summary bar
+    const fy = contentTop + stageH - 22;
+    roundRect(ctx, legX - 4, fy, legW + 8, 22, 8);
+    ctx.fillStyle = pal.cardSub;
+    ctx.fill();
+    ctx.strokeStyle = pal.hairline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = pal.fgMuted;
+    ctx.font = `bold 12.5px ${FONT}`;
+    drawClampedText(ctx, lifecycleTxt, legX + 6, fy + 15.5, legW - 4);
+  } else {
+    // Tall Box: Full-Width 2.5D/3D Sphere Mound on Top + Crisp Legend & Lifecycle Footer Below
+    const footerH = compact ? 76 : 82;
+    const stageH = Math.max(110, contentH - footerH - 8);
+    const layout = buildSpherePileLayout(spheresList, innerW, stageH, {
+      padX: 8,
+      padTop: 7,
+      padBottom: 9,
+      maxRadius: Math.min(40, stageH * 0.27),
+    });
+    drawSpherePileStage(ctx, layout, pal, innerX, contentTop, { showLabels: true });
+
+    const legTop = contentTop + stageH + 10;
+    const legendRows = maskPrivate && topDomains.length
+      ? topDomains.map((d, idx) => ({
+          label: d.label,
+          valTxt: `${fmtNum(d.fresh)} ${d.pct}%`,
+          color: d.color || resolveSphereColor({}, idx, theme),
+          lifecycle: 'active',
+        }))
+      : topShow.map((c, idx) => ({
+          label: maskPrivate ? `核心战役 #${idx + 1}` : c.title,
+          valTxt: `${fmtNum(c.fresh)}`,
+          color: resolveSphereColor(c, idx, theme),
+          lifecycle: c.lifecycle,
+        }));
+
+    // 2x2 grid when roomy, else compact 2-row list
+    const cols = innerW >= 340 ? 2 : 1;
+    const showCnt = cols === 2 ? Math.min(4, legendRows.length) : Math.min(2, legendRows.length);
+    const colGap = 12;
+    const colW = cols === 2 ? (innerW - colGap) / 2 : innerW;
+
+    for (let idx = 0; idx < showCnt; idx++) {
+      const row = legendRows[idx];
+      const cIdx = cols === 2 ? idx % 2 : 0;
+      const rIdx = cols === 2 ? Math.floor(idx / 2) : idx;
+      const rx = innerX + cIdx * (colW + colGap);
+      const ry = legTop + rIdx * 26;
+      drawMiniOrbBullet(ctx, rx + 7, ry + 8, 6, row.color, pal, row.lifecycle);
+
+      ctx.font = `bold 13.5px ${FONT}`;
+      const valW = ctx.measureText(row.valTxt).width + 6;
+      ctx.fillStyle = idx === 0 ? row.color : pal.fgSub;
+      ctx.textAlign = 'right';
+      ctx.fillText(row.valTxt, rx + colW, ry + 12.5);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = pal.fg;
+      ctx.font = `bold 14px ${FONT}`;
+      drawClampedText(ctx, row.label, rx + 18, ry + 12.5, Math.max(46, colW - valW - 20));
     }
 
-    const ratio = Math.pow((it.pct || it.val || 1) / maxVal, 0.58);
-    drawGradBar(ctx, innerX, ry + 30, innerW, 8.5, ratio, baseCol, rgba(hexCol, 0.56), pal);
-  });
+    // Lifecycle count pill at bottom
+    const pillY = y + h - 28;
+    ctx.fillStyle = pal.fgMuted;
+    ctx.font = `bold 13px ${FONT}`;
+    drawClampedText(ctx, `${lifecycleTxt} · 球径 = Token 规模`, innerX, pillY + 13, innerW);
+  }
 }
 
 // Card: Model Fleet & Language DNA (With Model Token + Turns + Share% + Language Count)
@@ -1528,28 +1565,28 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
     const pctTxt = `${m.sharePct}%`;
     const statTxt = `${fmtNum(m.fresh || 0)} · ${fmtTurns(m.calls || 0, compactRow)}`;
 
-    ctx.font = `bold 15.5px ${FONT}`;
+    ctx.font = `bold 17px ${FONT}`;
     const pctW = ctx.measureText(pctTxt).width;
-    ctx.font = `bold 13px ${FONT}`;
+    ctx.font = `bold 14.5px ${FONT}`;
     const statW = ctx.measureText(statTxt).width;
 
     ctx.textAlign = 'right';
     ctx.fillStyle = pal.theme === 'gold' ? pal.gold : brand.color;
-    ctx.font = `bold 15.5px ${FONT}`;
-    ctx.fillText(pctTxt, innerX + innerW, ry + 14);
+    ctx.font = `bold 17px ${FONT}`;
+    ctx.fillText(pctTxt, innerX + innerW, ry + 15);
     ctx.fillStyle = pal.fgSub;
-    ctx.font = `bold 13px ${FONT}`;
-    ctx.fillText(statTxt, innerX + innerW - pctW - 8, ry + 14);
+    ctx.font = `bold 14.5px ${FONT}`;
+    ctx.fillText(statTxt, innerX + innerW - pctW - 8, ry + 15);
     ctx.textAlign = 'left';
 
     const nameMaxW = Math.max(76, barW - pctW - statW - 18);
     const mTitle = m.displayName || m.model;
     ctx.fillStyle = pal.fg;
-    ctx.font = `bold 15.5px ${FONT}`;
+    ctx.font = `bold 17px ${FONT}`;
     const mW = ctx.measureText(mTitle).width;
-    drawClampedText(ctx, mTitle, txtX, ry + 14, nameMaxW);
-    if (idx === 0 && mW + 52 <= nameMaxW) {
-      drawPill(ctx, txtX + mW + 8, ry - 3, '主力', pal.gold, rgba(pal.gold, 0.14), rgba(pal.gold, 0.4), null, 20, 11.5, 7);
+    drawClampedText(ctx, mTitle, txtX, ry + 15, nameMaxW);
+    if (idx === 0 && mW + 56 <= nameMaxW) {
+      drawPill(ctx, txtX + mW + 8, ry - 3, '主力', pal.gold, rgba(pal.gold, 0.14), rgba(pal.gold, 0.4), null, 21, 12.5, 8);
     }
 
     const ratio = Math.pow(Number(m.fresh || 0) / maxFresh, 0.52);
@@ -1582,9 +1619,9 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
 
     let lx = innerX;
     const langTag = `${s.distinctLangs || langs.length}语言`;
-    ctx.font = `bold 12px ${FONT}`;
+    ctx.font = `bold 13.5px ${FONT}`;
     const ltW = ctx.measureText(langTag).width + 10;
-    ctx.font = `bold 14px ${FONT}`;
+    ctx.font = `bold 15px ${FONT}`;
     langs.slice(0, 4).forEach((l) => {
       const txt = `${l.name} ${l.pct}%`;
       const tw = 13 + ctx.measureText(txt).width + 12;
@@ -1598,15 +1635,28 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
       lx += tw;
     });
     ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 12.5px ${FONT}`;
+    ctx.font = `bold 13.5px ${FONT}`;
     ctx.textAlign = 'right';
     ctx.fillText(langTag, innerX + innerW, barY + 32);
     ctx.textAlign = 'left';
   }
 }
 
-// Combined Card: Human-AI Collaboration DNA & Peak Superlatives
-function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate = true, annualMode = false) {
+// Reimagined Card 05: Human-AI Soul Chemistry Theater + 3 Fun Milestone Stamps
+function resolveAiPersonaRoast(ai = {}) {
+  const bold = Number(ai.boldPct || 0);
+  const tbl = Number(ai.tablePct || 0);
+  const code = Number(ai.codePct || 0);
+  const apol = Number(ai.apologyPct || 0);
+  if (apol >= 4.0) return { title: '丝滑滑跪致歉大师', tag: `道歉 ${apol}%` };
+  if (apol <= 1.2 && bold >= 42) return { title: '死不认错的加粗狂魔', tag: `仅道歉 ${apol}%` };
+  if (code >= 28) return { title: '一言不合就甩源码', tag: `贴码 ${code}%` };
+  if (tbl >= 18) return { title: '万物皆可画表控', tag: `画表 ${tbl}%` };
+  if (bold >= 45) return { title: '重度重点标粗星人', tag: `加粗 ${bold}%` };
+  return { title: '沉稳硬核全栈搭档', tag: `道歉 ${apol}%` };
+}
+
+function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false) {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.purple);
   const s = data.summary || {};
   const pp = data.promptPhrases || {};
@@ -1616,99 +1666,315 @@ function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate =
     .slice(0, 3);
   const ai = data.aiPhrases || {};
   const peak = data.peakDay || {};
-  const swarm = data.swarm || {};
-  const auto = data.autonomy || {};
   const lev = data.leverage || {};
   const ch = data.contextHealth || {};
-  const topConv = (data.topConvs || [])[0] || {};
-  const topSwarm = (swarm.topParents || [])[0] || {};
+  const roast = resolveAiPersonaRoast(ai);
 
   drawSectionHeader(
-    ctx, x, y, w, '05', annualMode ? '协同基因与年度之最' : '协同基因与极限之最',
+    ctx, x, y, w, '05', annualMode ? '年度人机默契剧场' : '人机默契剧场',
     pp.totalPrompts ? `${pp.totalPrompts.toLocaleString()} 指令 · 缓存 ${s.cacheHitRate || 0}%` : '',
     pal.fgMuted, pal
   );
 
-  const ix = x + 20;
-  const iw = w - 40;
-  let py = y + 54;
+  const ix = x + 18;
+  const iw = w - 36;
+  const topY = y + 52;
+  const compact = w < 440;
+  const isPanoramic = w >= 760;
 
-  if (rules.length) {
-    let px = ix;
-    for (let i = 0; i < rules.length; i++) {
-      const r = rules[i];
-      const col = i === 0 ? pal.accent : i === 1 ? pal.sky : pal.purple;
+  if (isPanoramic) {
+    // Wide Portrait Full-Width Showcase: Left 62% Dual Chat-Bubble Theater | Right 38% 3 Milestone Stamp Pedestals
+    const bodyH = h - 66;
+    const gap = 12;
+    const theaterTotalW = Math.round(iw * 0.62);
+    const stampsAreaX = ix + theaterTotalW + gap;
+    const stampsAreaW = iw - theaterTotalW - gap;
+    const leftW = Math.round((theaterTotalW - gap) * 0.49);
+    const rightW = theaterTotalW - gap - leftW;
+    const rightX = ix + leftW + gap;
+
+    // Left Bubble: 我常说 Top 3
+    roundRect(ctx, ix, topY, leftW, bodyH, 14);
+    ctx.fillStyle = pal.cardSub;
+    ctx.fill();
+    ctx.strokeStyle = rgba(pal.accent, pal.isLight ? 0.34 : 0.36);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    drawPill(ctx, ix + 12, topY + 11, '我常说 TOP 3', pal.accent, pal.accentSoft, rgba(pal.accent, 0.4), pal.accent, 24, 13, 8);
+    const maxPhraseCnt = Math.max(1, Number(rules[0]?.count || 1));
+    rules.slice(0, 3).forEach((r, idx) => {
+      const ry = topY + 46 + idx * 42;
+      const col = idx === 0 ? pal.accent : idx === 1 ? pal.sky : pal.purple;
       const cleanLbl = String(r.label || '').replace(/\*+$/, '').trim();
-      const lbl = `#${i + 1} ${cleanLbl} ×${r.count}`;
-      ctx.font = `bold 14px ${FONT}`;
-      if (px + ctx.measureText(lbl).width + 32 <= ix + iw + 2) {
-        px += drawPill(ctx, px, py, lbl, pal.fg, pal.cardSub, pal.cardBorder, col, 30, 14, 10) + 8;
-      } else {
-        break;
-      }
-    }
-    py += 39;
+      const cntStr = `×${r.count}`;
+      ctx.font = `bold 14.5px ${MONO}`;
+      const cntW = ctx.measureText(cntStr).width + 8;
+      ctx.fillStyle = col;
+      ctx.textAlign = 'right';
+      ctx.fillText(cntStr, ix + leftW - 12, ry + 12);
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = pal.fg;
+      ctx.font = `bold 15.5px ${FONT}`;
+      drawClampedText(ctx, `「${cleanLbl}」`, ix + 12, ry + 12, Math.max(60, leftW - cntW - 26));
+      const ratio = Math.max(0.14, Number(r.count || 0) / maxPhraseCnt);
+      drawGradBar(ctx, ix + 12, ry + 22, leftW - 24, 6.5, ratio, col, rgba(col.startsWith('#') ? col : '#38bdf8', 0.45), pal);
+    });
+
+    // Right Bubble: AI 人设 + 4-Color DNA
+    roundRect(ctx, rightX, topY, rightW, bodyH, 14);
+    ctx.fillStyle = pal.cardSub;
+    ctx.fill();
+    ctx.strokeStyle = rgba(pal.purple, pal.isLight ? 0.32 : 0.38);
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    drawPill(ctx, rightX + 12, topY + 11, 'AI 人设诊断', pal.purple, rgba(pal.purple, pal.isLight ? 0.10 : 0.16), rgba(pal.purple, 0.42), pal.purple, 24, 13, 8);
+    ctx.fillStyle = pal.orange;
+    ctx.font = `bold 13.5px ${FONT}`;
+    ctx.textAlign = 'right';
+    drawClampedText(ctx, roast.tag, rightX + rightW - 12, topY + 27, rightW - 126, 'right');
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = pal.fg;
+    ctx.font = `bold 21px ${FONT}`;
+    drawClampedText(ctx, `“${roast.title}”`, rightX + 12, topY + 68, rightW - 24);
+
+    const dnaVals = [
+      { k: '加粗', v: Number(ai.boldPct || 0), c: pal.accent },
+      { k: '画表', v: Number(ai.tablePct || 0), c: pal.sky },
+      { k: '代码', v: Number(ai.codePct || 0), c: pal.purple },
+      { k: '道歉', v: Number(ai.apologyPct || 0), c: pal.orange },
+    ];
+    const dnaSum = Math.max(1, dnaVals.reduce((a, b) => a + b.v, 0));
+    const barY = topY + 88;
+    const barW = rightW - 24;
+    ctx.save();
+    roundRect(ctx, rightX + 12, barY, barW, 10, 5);
+    ctx.fillStyle = pal.barTrack;
+    ctx.fill();
+    ctx.clip();
+    let bx = rightX + 12;
+    dnaVals.forEach((d) => {
+      if (d.v <= 0) return;
+      const sw = Math.max(5, (d.v / dnaSum) * barW);
+      ctx.fillStyle = d.c;
+      ctx.fillRect(bx, barY, sw + 0.5, 10);
+      bx += sw;
+    });
+    ctx.restore();
+
+    const colW = (rightW - 28) / 2;
+    dnaVals.forEach((d, idx) => {
+      const cx0 = rightX + 12 + (idx % 2) * (colW + 4);
+      const cy0 = barY + 32 + Math.floor(idx / 2) * 28;
+      ctx.beginPath();
+      ctx.arc(cx0 + 4.5, cy0 - 4.5, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = d.c;
+      ctx.fill();
+      ctx.fillStyle = pal.fgSub;
+      ctx.font = `bold 14.5px ${FONT}`;
+      drawClampedText(ctx, `${d.k} ${d.v}%`, cx0 + 14, cy0, colW - 16);
+    });
+
+    // Right Column: 3 Stacked Crisp Milestone Stamp Pedestals
+    const books = Number(s.threeBodyBooks || 0);
+    const paperM = Number(s.paperHeightMeters || 0);
+    const physVal = books >= 0.5 ? `${books}部《三体》` : paperM >= 0.2 ? `${paperM}m 纸塔` : `${(s.subConvs || 0).toLocaleString()} 子代理`;
+    const stamps = [
+      { lbl: '巅峰爆肝日', val: peak.date ? fmtNum(peak.fresh || 0) : '积累中', sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升', col: pal.gold },
+      { lbl: '产出物化', val: physVal, sub: `${s.domainCount || 0}领域 · ${s.distinctLangs || 0}语言`, col: pal.sky },
+      { lbl: '硬核精准度', val: `${lev.editHitRate ?? 100}%`, sub: `峰窗 ${fmtNum(ch.maxCtx || 0)} · 缓存 ${s.cacheHitRate || 0}%`, col: pal.purple },
+    ];
+    const rowGap = 8;
+    const rowH = (bodyH - rowGap * 2) / 3;
+    stamps.forEach((st, idx) => {
+      const sy = topY + idx * (rowH + rowGap);
+      roundRect(ctx, stampsAreaX, sy, stampsAreaW, rowH, 11);
+      ctx.fillStyle = pal.cardSub;
+      ctx.fill();
+      ctx.strokeStyle = rgba(st.col.startsWith('#') ? st.col : '#38bdf8', pal.isLight ? 0.30 : 0.36);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.fgMuted;
+      ctx.font = `bold 13px ${FONT}`;
+      ctx.fillText(st.lbl, stampsAreaX + 12, sy + 20);
+
+      ctx.fillStyle = pal.fgSub;
+      ctx.font = `bold 12.5px ${FONT}`;
+      ctx.textAlign = 'right';
+      drawClampedText(ctx, st.sub, stampsAreaX + stampsAreaW - 12, sy + 20, stampsAreaW - 104, 'right');
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = st.col;
+      ctx.font = `bold 21px ${FONT}`;
+      drawClampedText(ctx, st.val, stampsAreaX + 12, sy + rowH - 11, stampsAreaW - 24);
+    });
+    return;
   }
 
-  let dx = ix;
-  [
-    [`${ai.boldPct || 0}% 加粗`, pal.accent],
-    [`${ai.tablePct || 0}% 画表`, pal.sky],
-    [`${ai.codePct || 0}% 代码`, pal.purple],
-    [`${ai.apologyPct || 0}% 道歉`, pal.orange],
-  ].forEach(([txt, col]) => {
-    ctx.font = `bold 13.5px ${FONT}`;
-    if (dx + ctx.measureText(txt).width + 18 <= ix + iw + 2) {
-      dx += drawPill(ctx, dx, py, txt, col, pal.cardSub, pal.cardBorder, null, 27, 13.5, 9) + 7;
-    }
-  });
-  py += 38;
+  // Band A: Mini "Me vs AI" Dual Dialogue Theater
+  const theaterH = h >= 290 ? 158 : 104;
+  const gap = 10;
+  const leftW = Math.round((iw - gap) * (compact ? 0.50 : 0.49));
+  const rightW = iw - gap - leftW;
+  const rightX = ix + leftW + gap;
 
-  ctx.strokeStyle = pal.hairline;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(ix, py);
-  ctx.lineTo(x + w - 20, py);
+  // Left Bubble: User's Spoken Catchphrases ("我常说")
+  roundRect(ctx, ix, topY, leftW, theaterH, 13);
+  ctx.fillStyle = pal.cardSub;
+  ctx.fill();
+  ctx.strokeStyle = rgba(pal.accent, pal.isLight ? 0.34 : 0.36);
+  ctx.lineWidth = 1.15;
   ctx.stroke();
 
-  const langSpan = s.distinctLangs || (Array.isArray(data.languages) ? data.languages.length : 0);
-  const narrow = w < 440;
-  const peakTxt = peak.date
-    ? narrow
-      ? `${peak.date.slice(5)} · ${fmtNum(peak.fresh || 0)} 净耗 · ${(peak.calls || 0).toLocaleString()} 轮`
-      : `${peak.date.slice(5)} · ${fmtNum(peak.fresh || 0)} 净耗 / ${fmtNum(peak.output || 0)} 输出 · ${(peak.calls || 0).toLocaleString()} 轮`
-    : '持续积累中';
-  const domLine = s.domainCount
-    ? `覆盖 ${s.domainCount} 大领域${langSpan ? ` · ${langSpan} 种语言` : ''} · ${s.subConvs || 0} 子代理`
-    : `单场派发 ${swarm.maxChildren || 0} 子代理 · 并发 ${auto.maxParallelTools || 1} 工具`;
-  const matrixTxt = !maskPrivate && topSwarm.title
-    ? `单场派发 ${swarm.maxChildren || 0} 子代理 (${topSwarm.title})`
-    : narrow
-      ? `覆盖 ${s.domainCount || 0} 领域 · ${langSpan || 0} 语言 · ${s.subConvs || 0} 子代理`
-      : domLine;
-  const craftTxt = narrow
-    ? `命中 ${lev.editHitRate ?? 100}% · 峰窗 ${fmtNum(ch.maxCtx || 0)} · 心流 ${lev.longestFlowHours || 0}h`
-    : `新建 ${(s.newFileWrites || 0).toLocaleString()} 文件 · 命中 ${lev.editHitRate ?? 100}% · 峰窗 ${fmtNum(ch.maxCtx || 0)}`;
-  const items = [
-    ['巅峰爆肝', peakTxt, pal.gold],
-    [maskPrivate ? '领域版图' : '集群协同', matrixTxt, pal.sky],
-    [maskPrivate ? '极限战果' : '极限长征', maskPrivate ? craftTxt : `单场 ${(topConv.calls || 0).toLocaleString()} 轮 (${fmtNum(topConv.fresh || 0)}) · 峰窗 ${fmtNum(ch.maxCtx || 0)}`, pal.purple],
-  ];
-  const availH = y + h - py - 14;
-  const stepY = Math.min(34, Math.max(26, Math.floor(availH / items.length)));
-  items.forEach(([tag, txt, col], idx) => {
-    const ry = py + 25 + idx * stepY;
-    if (ry > y + h - 8) return;
-    ctx.beginPath();
-    ctx.arc(ix + 5, ry - 4, 4, 0, Math.PI * 2);
+  // Bubble Header
+  drawPill(ctx, ix + 10, topY + 9, '我常说', pal.accent, pal.accentSoft, rgba(pal.accent, 0.4), pal.accent, 22, 12.5, 8);
+  const maxPhraseCnt = Math.max(1, Number(rules[0]?.count || 1));
+  const showRules = rules.slice(0, theaterH >= 135 ? 3 : 2);
+  const ruleStep = theaterH >= 135 ? 38 : 31;
+  showRules.forEach((r, idx) => {
+    const ry = topY + 42 + idx * ruleStep;
+    const col = idx === 0 ? pal.accent : idx === 1 ? pal.sky : pal.purple;
+    const cleanLbl = String(r.label || '').replace(/\*+$/, '').trim();
+    const cntStr = `×${r.count}`;
+    ctx.font = `bold 13.5px ${MONO}`;
+    const cntW = ctx.measureText(cntStr).width + 6;
     ctx.fillStyle = col;
-    ctx.fill();
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 14.5px ${FONT}`;
-    ctx.fillText(tag, ix + 16, ry);
+    ctx.textAlign = 'right';
+    ctx.fillText(cntStr, ix + leftW - 10, ry + 11);
+    ctx.textAlign = 'left';
+
     ctx.fillStyle = pal.fg;
     ctx.font = `bold 14.5px ${FONT}`;
-    drawClampedText(ctx, txt, ix + 86, ry, iw - 86);
+    drawClampedText(ctx, `「${cleanLbl}」`, ix + 10, ry + 11, Math.max(50, leftW - cntW - 22));
+
+    const ratio = Math.max(0.14, Number(r.count || 0) / maxPhraseCnt);
+    drawGradBar(ctx, ix + 10, ry + 19, leftW - 20, 5.5, ratio, col, rgba(col.startsWith('#') ? col : '#38bdf8', 0.45), pal);
+  });
+
+  // Right Bubble: AI Personality Diagnosis ("AI 性格画像")
+  roundRect(ctx, rightX, topY, rightW, theaterH, 13);
+  ctx.fillStyle = pal.cardSub;
+  ctx.fill();
+  ctx.strokeStyle = rgba(pal.purple, pal.isLight ? 0.32 : 0.38);
+  ctx.lineWidth = 1.15;
+  ctx.stroke();
+
+  drawPill(ctx, rightX + 10, topY + 9, 'AI 人设', pal.purple, rgba(pal.purple, pal.isLight ? 0.10 : 0.16), rgba(pal.purple, 0.42), pal.purple, 22, 12.5, 8);
+  ctx.fillStyle = pal.orange;
+  ctx.font = `bold 12.5px ${FONT}`;
+  ctx.textAlign = 'right';
+  drawClampedText(ctx, roast.tag, rightX + rightW - 10, topY + 24, rightW - 96, 'right');
+  ctx.textAlign = 'left';
+
+  // Witty Persona Headline
+  ctx.fillStyle = pal.fg;
+  ctx.font = `bold ${compact ? 16 : 18}px ${FONT}`;
+  drawClampedText(ctx, `“${roast.title}”`, rightX + 10, topY + (theaterH >= 135 ? 60 : 54), rightW - 20);
+
+  // 4-Way AI Style DNA Proportion Bar
+  const dnaVals = [
+    { k: '加粗', v: Number(ai.boldPct || 0), c: pal.accent },
+    { k: '画表', v: Number(ai.tablePct || 0), c: pal.sky },
+    { k: '代码', v: Number(ai.codePct || 0), c: pal.purple },
+    { k: '道歉', v: Number(ai.apologyPct || 0), c: pal.orange },
+  ];
+  const dnaSum = Math.max(1, dnaVals.reduce((a, b) => a + b.v, 0));
+  const barY = topY + (theaterH >= 135 ? 76 : 66);
+  const barW = rightW - 20;
+  ctx.save();
+  roundRect(ctx, rightX + 10, barY, barW, 8, 4);
+  ctx.fillStyle = pal.barTrack;
+  ctx.fill();
+  ctx.clip();
+  let bx = rightX + 10;
+  dnaVals.forEach((d) => {
+    if (d.v <= 0) return;
+    const sw = Math.max(4, (d.v / dnaSum) * barW);
+    ctx.fillStyle = d.c;
+    ctx.fillRect(bx, barY, sw + 0.5, 8);
+    bx += sw;
+  });
+  ctx.restore();
+
+  // Compact DNA stat badges (2x2 on tall, single compact line on short)
+  if (theaterH >= 135) {
+    const colW = (rightW - 24) / 2;
+    dnaVals.forEach((d, idx) => {
+      const cx0 = rightX + 10 + (idx % 2) * (colW + 4);
+      const cy0 = barY + 26 + Math.floor(idx / 2) * 24;
+      ctx.beginPath();
+      ctx.arc(cx0 + 4, cy0 - 4, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = d.c;
+      ctx.fill();
+      ctx.fillStyle = pal.fgSub;
+      ctx.font = `bold 13.5px ${FONT}`;
+      drawClampedText(ctx, `${d.k} ${d.v}%`, cx0 + 12, cy0, colW - 14);
+    });
+  } else {
+    ctx.fillStyle = pal.fgSub;
+    ctx.font = `bold 13px ${FONT}`;
+    drawClampedText(ctx, `粗 ${ai.boldPct || 0}% · 表 ${ai.tablePct || 0}% · 码 ${ai.codePct || 0}%`, rightX + 10, barY + 25, barW);
+  }
+
+  // Band B: 3 Side-by-Side Fun Milestone Stamp Pedestals
+  const stampTop = topY + theaterH + 10;
+  const stampH = Math.max(60, y + h - stampTop - 12);
+  const books = Number(s.threeBodyBooks || 0);
+  const paperM = Number(s.paperHeightMeters || 0);
+  const physVal = books >= 0.5
+    ? `${books}部《三体》`
+    : paperM >= 0.2
+      ? `${paperM}m 纸塔`
+      : `${(s.subConvs || 0).toLocaleString()} 子代理`;
+  const physSub = `${s.domainCount || 0}领域 · ${s.distinctLangs || 0}语言`;
+
+  const stamps = [
+    {
+      lbl: '巅峰爆肝日',
+      val: peak.date ? fmtNum(peak.fresh || 0) : '积累中',
+      sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升',
+      col: pal.gold,
+    },
+    {
+      lbl: '产出物化',
+      val: physVal,
+      sub: physSub,
+      col: pal.sky,
+    },
+    {
+      lbl: '硬核精准度',
+      val: `${lev.editHitRate ?? 100}%`,
+      sub: `峰窗 ${fmtNum(ch.maxCtx || 0)}`,
+      col: pal.purple,
+    },
+  ];
+
+  const stGap = 9;
+  const stW = (iw - stGap * 2) / 3;
+  stamps.forEach((st, idx) => {
+    const sx = ix + idx * (stW + stGap);
+    roundRect(ctx, sx, stampTop, stW, stampH, 11);
+    ctx.fillStyle = pal.cardSub;
+    ctx.fill();
+    ctx.strokeStyle = rgba(st.col.startsWith('#') ? st.col : '#38bdf8', pal.isLight ? 0.30 : 0.36);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    ctx.fillStyle = pal.fgMuted;
+    ctx.font = `bold 12.5px ${FONT}`;
+    drawClampedText(ctx, st.lbl, sx + 10, stampTop + 19, stW - 18);
+
+    ctx.fillStyle = st.col;
+    ctx.font = `bold ${compact ? 17 : 19.5}px ${FONT}`;
+    drawClampedText(ctx, st.val, sx + 10, stampTop + Math.min(44, stampH * 0.62), stW - 18);
+
+    ctx.fillStyle = pal.fgSub;
+    ctx.font = `bold 12.5px ${FONT}`;
+    drawClampedText(ctx, st.sub, sx + 10, stampTop + stampH - 9, stW - 18);
   });
 }
 
@@ -1769,16 +2035,16 @@ function drawMedalVaultCard(ctx, data, pal, x, y, w, h, pinnedBadges, annualMode
     drawPill(ctx, tx, mTop + topPad, rkTxt, tierCol, pal.card, pal.cardBorder, null, 24, 12.5, 10);
 
     ctx.fillStyle = pal.fg;
-    ctx.font = `bold 19.5px ${FONT}`;
+    ctx.font = `bold 21px ${FONT}`;
     drawClampedText(ctx, b.title, tx, mTop + topPad + 50, tw);
 
     ctx.fillStyle = tierCol;
-    ctx.font = `bold 15px ${FONT}`;
+    ctx.font = `bold 16px ${FONT}`;
     drawClampedText(ctx, `Lv.${b.level} ${b.tier} · ${b.cur}${b.unit}`, tx, mTop + topPad + 76, tw);
 
     ctx.fillStyle = pal.fgSub;
-    ctx.font = `14px ${FONT}`;
-    drawWrappedText(ctx, b.desc, tx, mTop + topPad + 102, tw, 19, 2, 'left');
+    ctx.font = `15px ${FONT}`;
+    drawWrappedText(ctx, b.desc, tx, mTop + topPad + 103, tw, 20, 2, 'left');
   });
 }
 
@@ -1967,45 +2233,48 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
   ctx.stroke();
 
   // Band 2: Hero Output + 24H Sunburst Dial
-  drawHeroStage(ctx, data, pal, L, 212, 600, 200, annualMode);
-  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), 864, 314, 98, pal, chrono.desc || '');
+  drawHeroStage(ctx, data, pal, L, 204, 622, 198, annualMode);
+  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), 872, 304, 92, pal, chrono.desc || '');
 
-  // Band 3: 2x2 Big Personal Record Cards (471 x 112px each!)
-  drawPersonalRecordTiles(ctx, data, pal, L, 456, RW, 238);
+  // Band 3: 2x2 Big Personal Record Cards
+  drawPersonalRecordTiles(ctx, data, pal, L, 418, RW, 224);
 
   if (weeks.length <= 18 && radar.length === 6) {
     const hmW = 516;
     const radX = L + hmW + 16;
     const radW = RW - hmW - 16; // 424px
 
-    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, L, 712, hmW, 356, annualMode);
+    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, L, 656, hmW, 258, annualMode);
 
-    drawCardBox(ctx, radX, 712, radW, 356, 18, pal, pal.purple);
-    drawSectionHeader(ctx, radX, 712, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
-    drawCanvasHexRadar(ctx, radar, radX + radW / 2, 712 + 212, 98, pal);
+    drawCardBox(ctx, radX, 656, radW, 258, 18, pal, pal.purple);
+    drawSectionHeader(ctx, radX, 656, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
+    drawCanvasHexRadar(ctx, radar, radX + radW / 2, 656 + 158, 76, pal);
 
-    const halfW = (RW - 16) / 2; // 470px
-    drawArsenalCard(ctx, data, pal, L, 1086, halfW, 332, annualMode);
-    drawBattlegroundsCard(ctx, data, pal, L + halfW + 16, 1086, halfW, 332, maskPrivate, annualMode);
+    const arsW = 446;
+    const bgW = RW - arsW - 16; // 494px -> crisp wide-short 3D Sphere Mound + Legend!
+    drawArsenalCard(ctx, data, pal, L, 928, arsW, 258, annualMode);
+    drawBattlegroundsCard(ctx, data, pal, L + arsW + 16, 928, bgW, 258, maskPrivate, annualMode);
+
+    drawDialogueAndHighlightsCard(ctx, data, pal, L, 1200, RW, 244, maskPrivate, annualMode);
   } else {
-    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, L, 706, RW, 200, annualMode);
+    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, L, 656, RW, 212, annualMode);
 
     const radW = 398;
     const bgW = RW - radW - 16;
-    drawCardBox(ctx, L, 920, radW, 244, 18, pal, pal.purple);
-    drawSectionHeader(ctx, L, 920, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
-    drawCanvasHexRadar(ctx, radar, L + radW / 2, 920 + 150, 68, pal);
+    drawCardBox(ctx, L, 882, radW, 266, 18, pal, pal.purple);
+    drawSectionHeader(ctx, L, 882, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
+    drawCanvasHexRadar(ctx, radar, L + radW / 2, 882 + 160, 74, pal);
 
-    drawBattlegroundsCard(ctx, data, pal, L + radW + 16, 920, bgW, 244, maskPrivate, annualMode);
+    drawBattlegroundsCard(ctx, data, pal, L + radW + 16, 882, bgW, 266, maskPrivate, annualMode);
 
     const arsW = 496;
     const diaW = RW - arsW - 16;
-    drawArsenalCard(ctx, data, pal, L, 1178, arsW, 248, annualMode);
-    drawDialogueAndHighlightsCard(ctx, data, pal, L + arsW + 16, 1178, diaW, 248, maskPrivate, annualMode);
+    drawArsenalCard(ctx, data, pal, L, 1162, arsW, 282, annualMode);
+    drawDialogueAndHighlightsCard(ctx, data, pal, L + arsW + 16, 1162, diaW, 282, maskPrivate, annualMode);
   }
 
   // Honor Medal Vault (3 spacious horizontal pedestals)
-  drawMedalVaultCard(ctx, data, pal, L, 1440, RW, 266, pinnedBadges, annualMode);
+  drawMedalVaultCard(ctx, data, pal, L, 1458, RW, 252, pinnedBadges, annualMode);
 
   // Ticket Stub Footer
   ctx.fillStyle = pal.fg;
@@ -2013,7 +2282,7 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
   ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ARCHIVE', L, 1762);
 
   ctx.fillStyle = pal.fgSub;
-  ctx.font = `14.5px ${FONT}`;
+  ctx.font = `15.5px ${FONT}`;
   ctx.fillText(
     `100% 本地日志实测生成 · 零云端上传 · 交互 ${(s.totalCalls || 0).toLocaleString()} 轮 · 源码落盘 ${(t.writes || 0).toLocaleString()} 次 · 六维 ${radarAvg} 分`,
     L,
@@ -2145,7 +2414,7 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
 
 export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark', pinnedBadges = [], opts = {}) {
   const pal = getPalette(theme);
-  const maskPrivate = opts?.maskPrivate !== false;
+  const maskPrivate = Boolean(opts?.maskPrivate);
   const annualMode = Boolean(opts?.annualMode);
   const canvas = document.createElement('canvas');
   const isLand = layout === 'landscape';

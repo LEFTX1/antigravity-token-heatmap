@@ -673,24 +673,8 @@ pub fn collect_live_sessions_with_roots(
     }
 
     let q_clean = query.trim().to_lowercase();
-    let only_active_fast = eff_scope == "running" && running_cnt > 0 && q_clean.is_empty();
-    let iter_ids: Vec<String> = if only_active_fast {
-        active_ids.iter().cloned().collect()
-    } else {
-        all_main_ids.iter().cloned().collect()
-    };
-
-    let mut today_cnt: i64 = if only_active_fast {
-        all_main_ids
-            .iter()
-            .filter(|cid| {
-                active_ids.contains(*cid)
-                    || paths_map.get(*cid).is_some_and(|(_, mt, _)| *mt >= today_start)
-            })
-            .count() as i64
-    } else {
-        0
-    };
+    let iter_ids: Vec<String> = all_main_ids.iter().cloned().collect();
+    let mut today_cnt: i64 = 0;
 
     let mut rows_all: Vec<Value> = Vec::new();
     for cid in &iter_ids {
@@ -703,12 +687,6 @@ pub fn collect_live_sessions_with_roots(
         let is_active = run_state != "idle";
         let entry = paths_map.get(cid);
         let ch_ids = children_by_root.get(cid).map(|v| v.as_slice()).unwrap_or(&[]);
-
-        if !is_active && eff_scope == "today" && q_clean.is_empty() {
-            if entry.is_none_or(|(_, mt, _)| *mt < today_start) {
-                continue;
-            }
-        }
 
         let row_opt = if is_active {
             let mut r_opt = entry.and_then(|(fp, st_mtime, _)| {
@@ -838,7 +816,7 @@ pub fn collect_live_sessions_with_roots(
         let Some(row) = row_opt else {
             continue;
         };
-        if !only_active_fast && (row_f64(&row, "lastTs") >= today_start || is_active) {
+        if row_f64(&row, "lastTs") >= today_start || is_active {
             today_cnt += 1;
         }
         rows_all.push(row);
@@ -1068,11 +1046,7 @@ pub fn collect_live_sessions_with_roots(
         }
     }
 
-    let total_count = if only_active_fast {
-        all_main_ids.len()
-    } else {
-        rows_all.len()
-    };
+    let total_count = rows_all.len();
     let out = json!({
         "connected": rt_bundle.get("connected").and_then(|v| v.as_bool()).unwrap_or(false),
         "serverTime": round_dp(now, 2),

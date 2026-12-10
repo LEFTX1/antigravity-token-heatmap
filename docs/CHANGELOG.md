@@ -2,6 +2,20 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.6.0] - 2026-12-10
+
+### Added & Changed
+- **2.5D/3D 交互式圆球堆积与 4K 战绩海报升级**:
+  - 新增 `sphere_pile.js` 物理堆积视觉模块与全分辨率 4K 收藏海报渲染，支持按工作领域展示对话能量分布与全历史对话覆盖。
+- **全生命周期留存（活跃 / 归档 / 已删除对话完整统计）**:
+  - Rust 后端新增 `classify_conv_lifecycle` 与 `transcript_cache_v11.bin` 磁盘缓存留存机制，已归档及彻底删除的历史对话仍保留在总 Token 与圆球堆积统计中。
+- **丝滑弹簧微交互与排版升级**:
+  - 全面升级 `motion.js` 弹簧物理动效、Tooltip 跟随、KPI 脉动及暗色/浅色视觉质感。
+
+### Fixed & Refactored
+- **插件 Logo 修复**: 恢复根目录 `assets/logo.svg` 并对齐 `plugin.json` 官方路径规范。
+- **架构精简与零警告构建**: 清理 `domains.rs` / `metadata.rs` / `parser.rs` 中约 500 行旧版非类型化冗余函数，测试全面直连生产类型化路径；移除更新器与安装脚本中对私有 `RefreshMcpServers` RPC 的依赖，实现 0 编译警告。
+
 ## [3.5.1] - 2026-12-02
 
 ### Added & Changed

@@ -1,6 +1,6 @@
 use crate::constants::default_app_data_roots;
 use crate::metadata::{parse_iso_epoch, parse_workspace_name, strip_prefixes};
-use crate::storage::{mem_cache, mtime_f64};
+use crate::storage::{mem_cache, mtime_f64, val_to_i64};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -66,13 +66,15 @@ fn pid_alive(pid: u32) -> bool {
         fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: i32, dwProcessId: u32) -> isize;
         fn GetExitCodeProcess(hProcess: isize, lpExitCode: *mut u32) -> i32;
         fn CloseHandle(hObject: isize) -> i32;
+        fn GetLastError() -> u32;
     }
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const ERROR_ACCESS_DENIED: u32 = 5;
     const STILL_ACTIVE: u32 = 259;
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle == 0 {
-            return false;
+            return GetLastError() == ERROR_ACCESS_DENIED;
         }
         let mut exit_code: u32 = 0;
         let ok = GetExitCodeProcess(handle, &mut exit_code);
@@ -81,9 +83,21 @@ fn pid_alive(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
-    pid > 0 && PathBuf::from(format!("/proc/{pid}")).exists()
+    if pid == 0 || pid > i32::MAX as u32 {
+        return false;
+    }
+    extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let rc = unsafe { kill(pid as i32, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn pid_alive(pid: u32) -> bool {
+    pid > 0
 }
 
 fn shared_ls_agent() -> &'static ureq::Agent {
@@ -178,7 +192,7 @@ pub fn find_language_server_info(
             continue;
         };
         let addr = format!("127.0.0.1:{port}");
-        if probe_health(&addr, Duration::from_millis(200)) {
+        if probe_health(&addr, Duration::from_millis(350)) {
             if let Ok(mut g) = ls_cache().lock() {
                 *g = Some(LsCacheEntry {
                     roots: roots.to_vec(),
@@ -560,7 +574,12 @@ pub fn fetch_live_runtime_index_with_roots(
             let created_ts = parse_iso_epoch(
                 meta.and_then(|m| m.get("createdAt"))
                     .and_then(|v| v.as_str())
-                    .or_else(|| t.get("createdTime").and_then(|v| v.as_str())),
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| {
+                        t.get("createdTime")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                    }),
             );
             let mut mod_ts = parse_iso_epoch(t.get("lastModifiedTime").and_then(|v| v.as_str()));
             if mod_ts <= 0.0 {
@@ -709,7 +728,7 @@ pub fn fetch_live_runtime_index_with_roots(
                         .get("mainTrajectoryUpdate")
                         .and_then(|m| m.get("stepsUpdate"))
                         .and_then(|s| s.get("totalLength"))
-                        .and_then(|v| v.as_i64())
+                        .and_then(val_to_i64)
                         .unwrap_or(0);
                     let live_status = upd.get("status").and_then(|v| v.as_str()).unwrap_or("");
                     let exec_status = upd
@@ -723,7 +742,7 @@ pub fn fetch_live_runtime_index_with_roots(
                             rt_obj.insert("runState".into(), json!("cancelling"));
                         }
                         if steps_len > 0 {
-                            let prev_sc = rt_obj.get("stepCount").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let prev_sc = rt_obj.get("stepCount").and_then(val_to_i64).unwrap_or(0);
                             rt_obj.insert("stepCount".into(), json!(prev_sc.max(steps_len)));
                         }
                     }
@@ -732,7 +751,7 @@ pub fn fetch_live_runtime_index_with_roots(
                         ctx_usage.and_then(|c| c.get("tokenGroups"))
                     {
                         for g in arr {
-                            let nt = g.get("numTokens").and_then(|v| v.as_i64()).unwrap_or(0);
+                            let nt = g.get("numTokens").and_then(val_to_i64).unwrap_or(0);
                             if g.is_object() && nt > 0 {
                                 let gn = g.get("name").and_then(|v| v.as_str()).unwrap_or("");
                                 groups.push(json!({"name": gn, "tokens": nt}));
@@ -741,15 +760,15 @@ pub fn fetch_live_runtime_index_with_roots(
                     }
                     let ctx_used = ctx_usage
                         .and_then(|c| c.get("estimatedTokensUsed"))
-                        .and_then(|v| v.as_i64())
+                        .and_then(val_to_i64)
                         .unwrap_or(0);
                     let ctx_max = ctx_usage
                         .and_then(|c| c.get("maxContextTokens"))
-                        .and_then(|v| v.as_i64())
+                        .and_then(val_to_i64)
                         .unwrap_or(0);
                     let ctx_step = ctx_usage
                         .and_then(|c| c.get("lastStepIndex"))
-                        .and_then(|v| v.as_i64())
+                        .and_then(val_to_i64)
                         .unwrap_or(0);
                     live_snapshots.insert(
                         cid,

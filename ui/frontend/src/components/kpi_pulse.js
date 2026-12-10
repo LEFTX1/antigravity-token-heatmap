@@ -61,7 +61,7 @@ export function buildKpiDefs(data) {
       color: 'var(--accent)',
       label: '累计输出',
       accent: true,
-      valHtml: `${fmtNum(totalOut)}<span class="kpi-val-desc">输出 Token</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-out" data-num-val="${totalOut}" data-num-fmt="fmtNum">${fmtNum(totalOut)}</span><span class="kpi-val-desc">输出 Token</span>`,
       slides: [
         eqSlide('日均生成', `${fmtNum(Math.round(totalOut / activeDays))}`, 'Output/天'),
         eqSlide('单轮均出', `${Math.round(totalOut / totalCalls).toLocaleString()}`, 'Tokens/轮'),
@@ -79,7 +79,7 @@ export function buildKpiDefs(data) {
       icon: 'throughput',
       color: 'var(--blue)',
       label: '总吞吐',
-      valHtml: `${fmtNum(s.totalProcessed)}<span class="kpi-val-desc">总吞吐量</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-tp" data-num-val="${Number(s.totalProcessed || 0)}" data-num-fmt="fmtNum">${fmtNum(s.totalProcessed)}</span><span class="kpi-val-desc">总吞吐量</span>`,
       slides: [
         eqSlide('缓存命中', `${s.cacheHitRate || 0}%`, `省 ${fmtNum(s.totalCache)}`),
         eqSlide('新输入共', `${fmtNum(s.totalInput)}`, `日均 ${fmtNum(s.avgDailyFresh)}`),
@@ -93,7 +93,7 @@ export function buildKpiDefs(data) {
       icon: 'brain',
       color: '#c084fc',
       label: '深度推演',
-      valHtml: `${thinkingWan.toLocaleString()}<span class="kpi-unit">万</span><span class="kpi-val-desc">字深度思考</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-brain" data-num-val="${thinkingWan}" data-num-fmt="wan">${thinkingWan.toLocaleString()}</span><span class="kpi-unit">万</span><span class="kpi-val-desc">字深度思考</span>`,
       slides: [
         eqSlide('深思触发', `${thinkingCalls.toLocaleString()} 次`, `均 ${avgThinkingChars} 字`),
         eqSlide('深思占比', `${Math.round((thinkingCalls / totalCalls) * 100)}%`, '总轮次中'),
@@ -118,7 +118,7 @@ export function buildKpiDefs(data) {
       icon: 'code',
       color: '#fbbf24',
       label: '工程落盘',
-      valHtml: `${(t.writes || 0).toLocaleString()}<span class="kpi-val-desc">次代码写入</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-writes" data-num-val="${Number(t.writes || 0)}" data-num-fmt="int">${(t.writes || 0).toLocaleString()}</span><span class="kpi-val-desc">次代码写入</span>`,
       slides: [
         eqSlide('局部精修', `${(s.editOps || 0).toLocaleString()} 次`, `新建 ${(s.newFileWrites || 0).toLocaleString()} 次`),
         eqSlide('编辑命中', `${editHitRate}%`, '一次定位成功'),
@@ -135,7 +135,7 @@ export function buildKpiDefs(data) {
       icon: 'terminal',
       color: '#818cf8',
       label: '工具协同',
-      valHtml: `${(t.total || 0).toLocaleString()}<span class="kpi-val-desc">次工具调用</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-tools" data-num-val="${Number(t.total || 0)}" data-num-fmt="int">${(t.total || 0).toLocaleString()}</span><span class="kpi-val-desc">次工具调用</span>`,
       slides: [
         eqSlide('终端命令', `${(t.commands || 0).toLocaleString()} 次`, `占比 ${t.total ? Math.round((t.commands / t.total) * 100) : 0}%`),
         eqSlide('文件读写', `${rwTotal.toLocaleString()} 次`, `${(t.writes || 0).toLocaleString()}改/${(t.reads || 0).toLocaleString()}读`),
@@ -148,7 +148,7 @@ export function buildKpiDefs(data) {
       icon: 'orbit',
       color: '#2dd4bf',
       label: '侦察代理',
-      valHtml: `${scoutTotal.toLocaleString()}<span class="kpi-val-desc">次联网侦察</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-scout" data-num-val="${scoutTotal}" data-num-fmt="int">${scoutTotal.toLocaleString()}</span><span class="kpi-val-desc">次联网侦察</span>`,
       slides: [
         eqSlide('派生子代理', `${subConvs} 个`, '并发协作'),
         eqSlide('联网检索', `${(t.webSearches || 0).toLocaleString()} 次`, `浏览 ${(t.browserOps || 0).toLocaleString()} 次`),
@@ -161,7 +161,7 @@ export function buildKpiDefs(data) {
       icon: 'fire',
       color: '#fb923c',
       label: '活跃连击',
-      valHtml: `${s.longestStreak || 0}<span class="kpi-unit">天</span><span class="kpi-sep">/</span>${s.currentStreak || 0}<span class="kpi-unit">天</span><span class="kpi-val-desc">最长/当前</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-smax" data-num-val="${Number(s.longestStreak || 0)}" data-num-fmt="int">${s.longestStreak || 0}</span><span class="kpi-unit">天</span><span class="kpi-sep">/</span><span class="kpi-num" data-num-key="kpi-scur" data-num-val="${Number(s.currentStreak || 0)}" data-num-fmt="int">${s.currentStreak || 0}</span><span class="kpi-unit">天</span><span class="kpi-val-desc">最长/当前</span>`,
       slides: [
         eqSlide('累计活跃', `${s.activeDays || 0} 天`, `日均 ${fmtNum(s.avgDailyFresh)}`),
         eqSlide('连续作战', `${streakWeeks} 周`, '最长连击'),
@@ -245,20 +245,23 @@ export function buildRadarInspectorHtml(radar, activeKey) {
     const sum = list.reduce((a, x) => a + Number(x.score || 0), 0);
     const avg = Math.round(sum / list.length);
     const expr = list.map((x) => x.score).join(' + ');
+    const overTag = avg > 100 ? '超限突破' : '基准 100 · 无上限';
     return `
       <div class="ri-head">
-        <span class="ri-title"><i class="ri-dot" style="background:var(--accent)"></i><strong>六维综合评定</strong></span>
-        <span class="ri-score" style="color:var(--accent)">${avg} <small>/ 100</small></span>
+        <span class="ri-title"><i class="ri-dot" style="background:${avg > 100 ? '#fbbf24' : 'var(--accent)'}"></i><strong>六维综合评定</strong></span>
+        <span class="ri-score" style="color:${avg > 100 ? '#fbbf24' : 'var(--accent)'}">${avg} <small>${overTag}</small></span>
       </div>
-      <div class="ri-desc">基于代码、推演、终端、侦察、集群与耐力 6 项实战维度等权综合计算（悬停任意顶点查看分项详情）</div>
+      <div class="ri-desc">基于代码、推演、终端、侦察、集群与耐力 6 项实战维度等权计算（满格基准 100，突破即超限无上限）</div>
       <div class="ri-formula"><span>公式</span><code>round((${expr}) / 6) = ${avg}</code></div>`;
   }
   const ax = list.find((x) => x.key === activeKey) || [...list].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0];
   const meta = RADAR_AXIS_META[ax.key] || { color: 'var(--accent)' };
+  const sc = Number(ax.score || 0);
+  const scoreCol = sc > 100 ? '#fbbf24' : meta.color;
   return `
     <div class="ri-head">
-      <span class="ri-title"><i class="ri-dot" style="background:${meta.color}"></i><strong>${escapeHtml(ax.label || '')}</strong></span>
-      <span class="ri-score" style="color:${meta.color}">${ax.score} <small>/ 100</small></span>
+      <span class="ri-title"><i class="ri-dot" style="background:${scoreCol}"></i><strong>${escapeHtml(ax.label || '')}</strong></span>
+      <span class="ri-score" style="color:${scoreCol}">${sc} <small>${sc > 100 ? '超限突破' : '基准 100 · 无上限'}</small></span>
     </div>
     <div class="ri-desc">${escapeHtml(ax.desc || '')}</div>
     <div class="ri-detail"><span>实测</span><strong>${escapeHtml(ax.detail || String(ax.raw || 0))}</strong></div>
@@ -296,13 +299,13 @@ export function renderPulseRadarSection(data, { state }) {
               ${renderRingRowArt('fresh', 20)}
               <span class="tri-name">净耗</span>
               <div class="tri-mid-track"><div class="tri-mid-fill" style="width:${freshFill}%;background:linear-gradient(90deg,#3de066,#10b981)"></div></div>
-              <span class="tri-val">${fmtNum(tr.fresh || 0)}<span class="tri-pct" style="color:#10b981">${tr.freshPct || 0}%</span></span>
+              <span class="tri-val"><span data-num-key="tri-fresh" data-num-val="${Number(tr.fresh || 0)}" data-num-fmt="fmtNum">${fmtNum(tr.fresh || 0)}</span><span class="tri-pct" style="color:#10b981"><span data-num-key="tri-fresh-pct" data-num-val="${Number(tr.freshPct || 0)}" data-num-fmt="pct">${tr.freshPct || 0}%</span></span></span>
             </div>
             <div class="tri-row-rich" title="今日交互轮次 vs 历史日均 (${tr.callsPct || 0}%)">
               ${renderRingRowArt('calls', 20)}
               <span class="tri-name">轮次</span>
               <div class="tri-mid-track"><div class="tri-mid-fill" style="width:${callsFill}%;background:linear-gradient(90deg,#38bdf8,#0284c7)"></div></div>
-              <span class="tri-val">${(tr.calls || 0).toLocaleString()}<span class="tri-pct" style="color:#0ea5e9">${tr.callsPct || 0}%</span></span>
+              <span class="tri-val"><span data-num-key="tri-calls" data-num-val="${Number(tr.calls || 0)}" data-num-fmt="int">${(tr.calls || 0).toLocaleString()}</span><span class="tri-pct" style="color:#0ea5e9"><span data-num-key="tri-calls-pct" data-num-val="${Number(tr.callsPct || 0)}" data-num-fmt="pct">${tr.callsPct || 0}%</span></span></span>
             </div>
             <div class="tri-row-rich" title="当前连击 / 历史峰值 ${s.longestStreak || 0} 天">
               ${renderRingRowArt('streak', 20)}
@@ -321,7 +324,7 @@ export function renderPulseRadarSection(data, { state }) {
                 <span class="lev-tag-word" style="--t1:#10b981;--t2:#0ea5e9">人机杠杆</span>
                 <span class="lev-sub-pill">${fmtNum(lev.userPrompts || 0)} 问</span>
               </div>
-              <div class="lev-hero-num">1 : ${lev.charRatio || 0}</div>
+              <div class="lev-hero-num" data-num-key="lev-ratio" data-num-val="${Number(lev.charRatio || 0)}" data-num-fmt="ratio">1 : ${lev.charRatio || 0}</div>
             </div>
           </div>
           <div class="lev-tile-rich" data-tip-color="#0ea5e9" title="最长连续心流：单次最长不间断心流 ${lev.longestFlowHours || 0} 小时，历史累计心流 ${lev.totalFlowHours || 0} 小时">
@@ -331,7 +334,7 @@ export function renderPulseRadarSection(data, { state }) {
                 <span class="lev-tag-word" style="--t1:#0284c7;--t2:#6366f1">最长心流</span>
                 <span class="lev-sub-pill">累计 ${lev.totalFlowHours || 0}h</span>
               </div>
-              <div class="lev-hero-num">${lev.longestFlowHours || 0}<small>h</small></div>
+              <div class="lev-hero-num"><span data-num-key="lev-flow" data-num-val="${Number(lev.longestFlowHours || 0)}" data-num-fmt="float1">${lev.longestFlowHours || 0}</span><small>h</small></div>
             </div>
           </div>
           <div class="lev-tile-rich" data-tip-color="#9333ea" title="局部代码替换一次命中率 ${lev.editHitRate ?? 100}% · 本地工具无报错完成率 ${lev.toolCleanRate ?? 100}%（平均每问 ${lev.toolsPerPrompt || 0} 工具）">
@@ -341,7 +344,7 @@ export function renderPulseRadarSection(data, { state }) {
                 <span class="lev-tag-word" style="--t1:#9333ea;--t2:#ec4899">编辑命中</span>
                 <span class="lev-sub-pill">${lev.toolsPerPrompt || 0} 工具/问</span>
               </div>
-              <div class="lev-hero-num">${lev.editHitRate ?? 100}<small>%</small></div>
+              <div class="lev-hero-num"><span data-num-key="lev-hit" data-num-val="${Number(lev.editHitRate ?? 100)}" data-num-fmt="int">${lev.editHitRate ?? 100}</span><small>%</small></div>
             </div>
           </div>
           <div class="lev-tile-rich" data-tip-color="#f59e0b" title="按同级公开 API 定价折算，Prompt 缓存命中省下约 $${(api.savedUsd || 0).toLocaleString()} 工作量（减负 ${api.savedPct || 0}%）">
@@ -351,7 +354,7 @@ export function renderPulseRadarSection(data, { state }) {
                 <span class="lev-tag-word" style="--t1:#d97706;--t2:#10b981">API 等效省费</span>
                 <span class="lev-sub-pill save">省 ${Math.round(api.savedPct || 0)}%</span>
               </div>
-              <div class="lev-hero-num">$${fmtNum(Math.round(api.savedUsd || 0))}</div>
+              <div class="lev-hero-num" data-num-key="lev-saved" data-num-val="${Math.round(api.savedUsd || 0)}" data-num-fmt="usdFmt">$${fmtNum(Math.round(api.savedUsd || 0))}</div>
             </div>
           </div>
         </div>
@@ -361,7 +364,7 @@ export function renderPulseRadarSection(data, { state }) {
         <div class="section-head">
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>六维雷达</span></h2>
-            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合分公式">${avgScore}</span>
+            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合分公式"><span data-num-key="radar-avg" data-num-val="${avgScore}" data-num-fmt="int">${avgScore}</span></span>
           </div>
         </div>
         <div class="hex-radar-wrap">

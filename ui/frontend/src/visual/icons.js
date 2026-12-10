@@ -85,7 +85,7 @@ export function renderEyeBtn(modId, revealed, desc = '真实名称') {
   const tip = revealed
     ? `当前已解除脱敏 · 点击隐藏${safeDesc}`
     : `默认已隐私脱敏 · 点击显示${safeDesc}`;
-  return `<button type="button" class="eye-toggle-btn ${revealed ? 'is-revealed' : ''}" data-eye-mod="${safeId}" aria-pressed="${revealed ? 'true' : 'false'}" aria-label="${tip}" data-tip="${tip}">${uiIcon(revealed ? 'eye' : 'eyeOff', 13)}</button>`;
+  return `<button type="button" class="eye-toggle-btn ${revealed ? 'is-revealed' : ''}" data-eye-mod="${safeId}" aria-pressed="${revealed ? 'true' : 'false'}" aria-label="${tip}" data-tip="${tip}"><span class="ag-morph-ico">${uiIcon(revealed ? 'eye' : 'eyeOff', 13)}</span></button>`;
 }
 
 export function renderChronoEmblem(kind = 'owl', size = 28) {

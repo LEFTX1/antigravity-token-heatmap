@@ -3,9 +3,9 @@ const PREF_THEME_LS_KEY = 'agy_token_heatmap_theme_v1';
 const PREF_PINNED_BADGES_KEY = 'agy_token_heatmap_pinned_badges_v1';
 const PREF_COLLAPSED_KEY = 'agy_token_heatmap_collapsed_v1';
 
-/** 判断模块当前是否已解除隐私脱敏（每次打开页面默认返回 false）。 */
+/** 判断模块当前是否已解除隐私脱敏（默认解除脱敏返回 true，点击隐私眼睛可临时遮挡）。 */
 export function isModuleRevealed(state, modId) {
-  return Boolean(state?.unmaskedModules?.has?.(modId));
+  return !Boolean(state?.maskedModules?.has?.(modId));
 }
 
 export function readLocalCollapsedSections() {

@@ -402,7 +402,7 @@ pub fn sanitize_report_payload(raw_data: &Value, share_public: bool, annual_mode
         .and_then(|d| d.get("key"))
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let rec_theme = if matches!(top_dom_key, "media_create" | "frontend_ui") {
+    let rec_theme = if matches!(top_dom_key, "media_create" | "web_ui") {
         "aurora"
     } else if night_pct >= 30.0 {
         "cyber"

@@ -73,6 +73,8 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
   const cx = 165;
   const cy = 114;
   const maxR = 68;
+  const maxScore = Math.max(100, ...axes.map((ax) => Number(ax.score || 0)));
+  const hasOverdrive = maxScore > 100;
 
   const ptAt = (idx, frac) => {
     const a = (idx / 6) * Math.PI * 2 - Math.PI / 2;
@@ -86,6 +88,10 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
     })
     .join('');
 
+  const baseline100Ring = hasOverdrive
+    ? `<polygon points="${axes.map((_, i) => ptAt(i, 100 / maxScore).map((v) => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#fbbf24" stroke-width="1.15" stroke-dasharray="3.5 3" opacity="0.72"/>`
+    : '';
+
   const spokes = axes
     .map((_, i) => {
       const [x2, y2] = ptAt(i, 1);
@@ -94,26 +100,31 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
     .join('');
 
   const polyPts = axes
-    .map((ax, i) => ptAt(i, Math.max(0.1, Number(ax.score || 0) / 100)).map((v) => v.toFixed(1)).join(','))
+    .map((ax, i) => ptAt(i, Math.max(0.1, Number(ax.score || 0) / maxScore)).map((v) => v.toFixed(1)).join(','))
     .join(' ');
 
   const nodesAndLabels = axes
     .map((ax, i) => {
-      const [nx, ny] = ptAt(i, Math.max(0.1, Number(ax.score || 0) / 100));
+      const sc = Number(ax.score || 0);
+      const isOver = sc > 100;
+      const [nx, ny] = ptAt(i, Math.max(0.1, sc / maxScore));
       const [lx, ly] = ptAt(i, 1.38);
       const meta = RADAR_AXIS_META[ax.key] || RADAR_AXIS_META.code;
       const actCls = ax.key === activeKey ? 'is-active' : '';
+      const badgeCol = isOver ? '#fbbf24' : meta.color;
+      const pw = sc >= 100 ? 78 : 72;
+      const halfW = pw / 2;
       return `
-        <g class="radar-node-g ${actCls}" data-radar-key="${ax.key}" tabindex="0" role="button" aria-label="${ax.label} ${ax.score}分">
+        <g class="radar-node-g ${actCls}" data-radar-key="${ax.key}" tabindex="0" role="button" aria-label="${ax.label} ${sc}分">
           <circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="15" fill="transparent"/>
-          <circle class="kin-sonar" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="6.5" fill="${meta.color}" opacity="0.26"/>
-          <circle class="radar-dot" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="4" fill="${meta.color}" stroke="var(--surface)" stroke-width="1.6"/>
+          <circle class="kin-sonar" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isOver ? 7.5 : 6.5}" fill="${badgeCol}" opacity="${isOver ? 0.34 : 0.26}"/>
+          <circle class="radar-dot" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isOver ? 4.5 : 4}" fill="${badgeCol}" stroke="var(--surface)" stroke-width="1.6"/>
         </g>
         <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" class="radar-axis-badge ${actCls}" data-radar-key="${ax.key}" tabindex="0" role="button" aria-label="查看${ax.label}计算公式">
-          <rect class="radar-pill-bg" x="-36" y="-12.5" width="72" height="25" rx="9" fill="var(--surface-sub)" stroke="${meta.color}" stroke-opacity="0.48" stroke-width="1.15"/>
-          <g transform="translate(-23, 0)" fill="none" stroke="${meta.color}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">${meta.ico}</g>
-          <text x="0" y="3.5" text-anchor="middle" fill="var(--fg-muted)" font-size="10" font-weight="700" font-family="Microsoft YaHei,system-ui,sans-serif">${meta.short}</text>
-          <text x="23" y="3.8" text-anchor="middle" fill="${meta.color}" font-size="10.8" font-weight="900" font-family="system-ui,sans-serif">${ax.score}</text>
+          <rect class="radar-pill-bg" x="${(-halfW).toFixed(1)}" y="-12.5" width="${pw}" height="25" rx="9" fill="var(--surface-sub)" stroke="${badgeCol}" stroke-opacity="${isOver ? 0.78 : 0.48}" stroke-width="${isOver ? 1.4 : 1.15}"/>
+          <g transform="translate(${(-halfW + 13).toFixed(1)}, 0)" fill="none" stroke="${badgeCol}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">${meta.ico}</g>
+          <text x="-2" y="3.5" text-anchor="middle" fill="var(--fg-muted)" font-size="10" font-weight="700" font-family="Microsoft YaHei,system-ui,sans-serif">${meta.short}</text>
+          <text x="${(halfW - 14).toFixed(1)}" y="3.8" text-anchor="middle" fill="${badgeCol}" font-size="10.8" font-weight="900" font-family="system-ui,sans-serif">${sc}</text>
         </g>`;
     })
     .join('');
@@ -125,7 +136,7 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
   return `<svg width="${size + 62}" height="${size - 20}" viewBox="0 0 330 228" class="hex-radar-svg" role="img" aria-label="六维能力雷达图">
     <defs>
       <radialGradient id="${fillId}" cx="50%" cy="50%" r="55%">
-        <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.42"/>
+        <stop offset="0%" stop-color="${hasOverdrive ? '#fbbf24' : '#38bdf8'}" stop-opacity="0.42"/>
         <stop offset="100%" stop-color="#3de066" stop-opacity="0.16"/>
       </radialGradient>
       <linearGradient id="${beamId}" x1="0" y1="0" x2="1" y2="1">
@@ -134,6 +145,7 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
       </linearGradient>
     </defs>
     ${grids}
+    ${baseline100Ring}
     ${spokes}
     <g class="kin-radar-sweep" style="transform-origin:${cx}px ${cy}px">
       <path d="M${cx},${cy} L${cx},${cy - maxR} A${maxR},${maxR} 0 0,1 ${cx + Math.round(maxR * 0.72)},${cy - Math.round(maxR * 0.69)} Z" fill="url(#${beamId})"/>

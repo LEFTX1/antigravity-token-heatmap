@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "token-heatmap"
-version = "3.5.1"
+version = "3.6.0"
 dependencies = [
  "ahash",
  "base64",

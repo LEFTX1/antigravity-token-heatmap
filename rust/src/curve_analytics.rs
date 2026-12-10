@@ -308,10 +308,14 @@ pub fn annotate_surges_and_turns(
             .copied()
             .filter(|&i| pt_i64(&full_pts[i], "tid") == top_tid)
             .collect();
-        let Some(&best_i) = cand_idxs
-            .iter()
-            .max_by_key(|&&i| pt_i64(&full_pts[i], "in") + pt_i64(&full_pts[i], "out"))
-        else {
+        let mut best_opt: Option<(usize, i64)> = None;
+        for &i in &cand_idxs {
+            let v = pt_i64(&full_pts[i], "in") + pt_i64(&full_pts[i], "out");
+            if best_opt.is_none_or(|(_, bv)| v > bv) {
+                best_opt = Some((i, v));
+            }
+        }
+        let Some((best_i, _)) = best_opt else {
             continue;
         };
         if chosen_idxs.iter().any(|&ci| best_i.abs_diff(ci) < min_sep) {
