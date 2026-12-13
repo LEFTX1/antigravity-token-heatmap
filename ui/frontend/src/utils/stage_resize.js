@@ -1,0 +1,181 @@
+// Universal bottom-edge window-height resizer for visual canvas stages.
+// Supports smooth pointer drag (shrink/enlarge), quick +/- step pills,
+// double-click reset, and localStorage persistence per stage key.
+
+const STORAGE_KEY = 'th_stage_heights_v1';
+
+export const STAGE_RESIZE_SPECS = [
+  { selector: '.world-tree-stage', key: 'world-tree', label: '世界树窗口', min: 240, max: 820, step: 80 },
+  { selector: '.cash-vault-stage', key: 'cash-vault', label: '金库窗口', min: 220, max: 760, step: 80 },
+  { selector: '.lang-zoo-stage', key: 'lang-zoo', label: '动物园窗口', min: 190, max: 780, step: 70 },
+  { selector: '.battle-pile-stage', key: 'battle-pile', label: '星系窗口', min: 240, max: 900, step: 80 },
+  { selector: '.rhythm-24h-stage', key: 'rhythm-24h', label: '24H作息窗口', min: 140, max: 460, step: 50 },
+  { selector: '.rhythm-week-stage', key: 'rhythm-week', label: '每周作息窗口', min: 120, max: 380, step: 45 },
+];
+
+function readSavedHeights() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSavedHeight(key, value) {
+  try {
+    const map = readSavedHeights();
+    if (value && Number.isFinite(value)) map[key] = Math.round(value);
+    else delete map[key];
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function clearStageHeight(key) {
+  if (!key) return;
+  writeSavedHeight(key, 0);
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function applyHeight(stage, spec, heightPx, { persist = true, notify = true } = {}) {
+  if (heightPx && Number.isFinite(heightPx)) {
+    const h = Math.round(clamp(heightPx, spec.min, spec.max));
+    stage.dataset.customHeight = String(h);
+    stage.style.height = `${h}px`;
+    stage.classList.add('has-custom-height');
+    if (persist) writeSavedHeight(spec.key, h);
+    if (notify) stage.dispatchEvent(new CustomEvent('stage-resized', { detail: { height: h } }));
+    return h;
+  }
+  delete stage.dataset.customHeight;
+  stage.style.height = '';
+  stage.classList.remove('has-custom-height');
+  if (persist) writeSavedHeight(spec.key, 0);
+  if (notify) stage.dispatchEvent(new CustomEvent('stage-resized', { detail: { height: 0 } }));
+  return 0;
+}
+
+function bindSingleStage(stage, spec, savedMap) {
+  if (!stage || stage.dataset.resizerBound === spec.key) return;
+  stage.dataset.resizerBound = spec.key;
+  stage.classList.add('is-resizable-stage');
+
+  const saved = Number(savedMap[spec.key] || 0);
+  if (saved >= spec.min && saved <= spec.max) {
+    applyHeight(stage, spec, saved, { persist: false, notify: false });
+  }
+
+  let grip = stage.querySelector(':scope > .stage-resize-grip');
+  if (!grip) {
+    grip = document.createElement('div');
+    grip.className = 'stage-resize-grip';
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', 'horizontal');
+    grip.setAttribute('aria-label', `调整${spec.label}高度`);
+    grip.innerHTML =
+      `<div class="srg-pill">` +
+        `<button type="button" class="srg-btn" data-srg-act="shrink" title="缩小${spec.label}">−</button>` +
+        `<span class="srg-handle" data-srg-drag title="上下拖动自由调整${spec.label}高度 · 双击恢复默认"><i class="srg-bar"></i><em class="srg-readout"></em></span>` +
+        `<button type="button" class="srg-btn" data-srg-act="grow" title="放大${spec.label}">+</button>` +
+        `<button type="button" class="srg-btn srg-reset" data-srg-act="reset" title="恢复默认高度">↺</button>` +
+      `</div>`;
+    stage.appendChild(grip);
+  }
+
+  const readout = grip.querySelector('.srg-readout');
+  const resetBtn = grip.querySelector('[data-srg-act="reset"]');
+  const syncMeta = () => {
+    const hasCustom = Boolean(Number(stage.dataset.customHeight || 0));
+    grip.classList.toggle('has-custom', hasCustom);
+    if (resetBtn) resetBtn.hidden = !hasCustom;
+  };
+  syncMeta();
+
+  const stopBubble = (e) => e.stopPropagation();
+  grip.addEventListener('click', stopBubble);
+  grip.addEventListener('mousedown', stopBubble);
+  grip.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const btn = e.target.closest('[data-srg-act]');
+    if (btn) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+
+    const startY = e.clientY;
+    const startH = Math.round(stage.getBoundingClientRect().height || spec.min);
+    let moved = false;
+    let curH = startH;
+
+    stage.classList.add('is-resizing');
+    grip.classList.add('is-dragging');
+    document.body.classList.add('is-stage-resizing');
+    if (readout) readout.textContent = `${startH}px`;
+
+    try { grip.setPointerCapture(e.pointerId); } catch {}
+
+    const onMove = (ev) => {
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dy) < 3) return;
+      moved = true;
+      curH = applyHeight(stage, spec, startH + dy, { persist: false, notify: true });
+      if (readout) readout.textContent = `${curH}px`;
+      syncMeta();
+    };
+
+    const finish = () => {
+      stage.classList.remove('is-resizing');
+      grip.classList.remove('is-dragging');
+      document.body.classList.remove('is-stage-resizing');
+      if (readout) readout.textContent = '';
+      if (moved) writeSavedHeight(spec.key, curH);
+      syncMeta();
+      grip.removeEventListener('pointermove', onMove);
+      grip.removeEventListener('pointerup', finish);
+      grip.removeEventListener('pointercancel', finish);
+      try { grip.releasePointerCapture(e.pointerId); } catch {}
+    };
+
+    grip.addEventListener('pointermove', onMove);
+    grip.addEventListener('pointerup', finish);
+    grip.addEventListener('pointercancel', finish);
+  });
+
+  grip.addEventListener('dblclick', (e) => {
+    e.stopPropagation();
+    if (e.target.closest('[data-srg-act]')) return;
+    applyHeight(stage, spec, 0, { persist: true, notify: true });
+    syncMeta();
+  });
+
+  grip.querySelectorAll('[data-srg-act]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const act = btn.getAttribute('data-srg-act');
+      const cur = Math.round(stage.getBoundingClientRect().height || spec.min);
+      if (act === 'shrink') {
+        applyHeight(stage, spec, cur - spec.step, { persist: true, notify: true });
+      } else if (act === 'grow') {
+        applyHeight(stage, spec, cur + spec.step, { persist: true, notify: true });
+      } else if (act === 'reset') {
+        applyHeight(stage, spec, 0, { persist: true, notify: true });
+      }
+      syncMeta();
+    });
+  });
+}
+
+export function initStageResizers(scope = document) {
+  if (!scope) return;
+  const savedMap = readSavedHeights();
+  for (const spec of STAGE_RESIZE_SPECS) {
+    const nodes = scope.matches?.(spec.selector)
+      ? [scope]
+      : [...scope.querySelectorAll(spec.selector)];
+    for (const node of nodes) bindSingleStage(node, spec, savedMap);
+  }
+}

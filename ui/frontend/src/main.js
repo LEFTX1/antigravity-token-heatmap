@@ -85,12 +85,26 @@ import { renderLiveSection, renderLiveInner, renderLiveStageHtml } from './compo
 import { bindCurveInteractions } from './visual/live_curve_chart.js';
 import { bindRhythmStages } from './visual/rhythm_stage.js';
 import { setSceneHostSurface, setSceneModalBlocked } from './visual/scene.js';
+import { initStageResizers } from './utils/stage_resize.js';
 
 const APP_VERSION = '3.5.1';
 const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
 const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 
 const HM_METRIC_LS_KEY = 'ag-token-heatmap:hm-metric';
+const ARS_DOCK_LS_KEY = 'ag-token-heatmap:arsenal-dock-collapsed';
+function readLocalArsenalDockCollapsed() {
+  try {
+    return localStorage.getItem(ARS_DOCK_LS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function writeLocalArsenalDockCollapsed(v) {
+  try {
+    localStorage.setItem(ARS_DOCK_LS_KEY, v ? '1' : '0');
+  } catch {}
+}
 function readLocalHeatmapMetric() {
   try {
     return normalizeHeatmapMetric(localStorage.getItem(HM_METRIC_LS_KEY));
@@ -126,6 +140,7 @@ const state = {
   toastMsg: '',
   storiesOpen: false,
   langRibbonExpanded: false,
+  arsenalDockCollapsed: readLocalArsenalDockCollapsed(),
   flipAnnual: false,
   flipBusy: false,
   flipResult: null,
@@ -746,10 +761,15 @@ const _MOD_RENDERERS = {
     const dock = document.getElementById('zoo-arsenal-dock');
     if (!dock) return;
     const tpl = document.createElement('template');
-    tpl.innerHTML = renderArsenalDockHtml(d, { fmtNum, escapeHtml }).trim();
+    tpl.innerHTML = renderArsenalDockHtml(d, {
+      fmtNum,
+      escapeHtml,
+      collapsed: Boolean(state.arsenalDockCollapsed),
+    }).trim();
     const next = tpl.content.firstElementChild;
     if (next) {
       dock.replaceWith(next);
+      bindArsenalDockToggle(next);
       upgradeNativeTooltips(next);
     } else {
       dock.remove();
@@ -812,6 +832,7 @@ function rerenderSection(id, html, data, bindExtra) {
     const queue = wrap.querySelector('.live-queue');
     if (queue && queue.firstElementChild?.dataset.liveSelect===prevFirst) queue.scrollTop=prevScroll;
   }
+  initStageResizers(wrap);
   if (bindExtra) bindExtra(wrap, data);
   trackAnimationVisibility();
   bindEyeEvents(wrap, data);
@@ -1449,7 +1470,30 @@ function stepBadgeModal(data, delta) {
   renderModals();
 }
 
+function bindArsenalDockToggle(scope) {
+  (scope || document).querySelectorAll('[data-toggle-arsenal-dock]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const dock = btn.closest('.zoo-arsenal-dock');
+      if (!dock) return;
+      const nextCol = !dock.classList.contains('is-collapsed');
+      state.arsenalDockCollapsed = nextCol;
+      writeLocalArsenalDockCollapsed(nextCol);
+      dock.classList.toggle('is-collapsed', nextCol);
+      btn.setAttribute('aria-expanded', nextCol ? 'false' : 'true');
+      btn.setAttribute('title', nextCol ? '展开工具动作、实作领域与 MCP/CLI 详情' : '收起工具动作、实作领域与 MCP/CLI 详情');
+      const act = btn.querySelector('.ars-dock-act');
+      if (act && act.firstChild && act.firstChild.nodeType === 3) {
+        act.firstChild.nodeValue = nextCol ? '展开' : '收起';
+      }
+      hideSmartTooltip(true);
+    });
+  });
+}
+
 function bindEvents(data) {
+  initStageResizers(document.getElementById('app') || document);
+  bindArsenalDockToggle(document);
   bindHeatmapEvents(document.getElementById('sec-heatmap-wrap'), data);
   bindEyeEvents(document.getElementById('app'), data);
   document.querySelectorAll('[data-hour]').forEach((el) => {
@@ -1523,6 +1567,8 @@ function bindEvents(data) {
             oldSec.replaceWith(nextSec);
             upgradeNativeTooltips(nextSec);
             initCollapsibleModules(nextSec);
+            initStageResizers(nextSec);
+            bindArsenalDockToggle(nextSec);
             bindLangRibbonToggle(nextSec);
             bindLanguageZoo(document);
             if (opening) {

@@ -1,4 +1,4 @@
-import {scene,random,tau,glow,bitmap,releaseCanvas} from './scene.js';
+import {scene,random,tau,glow,bitmap,releaseCanvas,clamp} from './scene.js';
 
 function valley(w,h,light,horizon){
   const c=bitmap(w,h),rng=random(815);
@@ -84,43 +84,73 @@ export function bindLanguageZoo(root){
   function place(w,h){
     const result=[],compact=w<680;
     const [sky,land,water]=groups;
-    const scale=Math.min(1,Math.max(.7,w/790));
+    const baseScale=Math.min(1,Math.max(.7,w/790));
     // Pack variable width cells, then assign each row the tallest animal's height.
-    // Only the scale of the entire enclosure changes on a narrow panel.
-    function pack(group,left,span,flying=false){
-      const width=w*span,rows=[];
-      for(const a of group){
-        const size=a.size*scale;
-        const minWidth=Math.min(width,Math.max(100,size+12));
-        let row=rows.at(-1);
-        if(!row||row.used+minWidth>width){
-          row={items:[],used:0,height:0};rows.push(row);
+    // Supports both automatic fit and user-resized stage heights via proportional scaling.
+    function packAt(sc){
+      function pack(group,left,span,flying=false){
+        const width=w*span,rows=[];
+        for(const a of group){
+          const size=a.size*sc;
+          const minWidth=Math.min(width,Math.max(Math.round(52*Math.min(1,sc)+44),size+12));
+          let row=rows.at(-1);
+          if(!row||row.used+minWidth>width){
+            row={items:[],used:0,height:0};rows.push(row);
+          }
+          row.items.push({a,size,minWidth});
+          row.used+=minWidth;
+          row.height=Math.max(row.height,size+(flying?Math.round(50*Math.min(1,sc)+14):Math.round(42*Math.min(1,sc)+12)));
         }
-        row.items.push({a,size,minWidth});
-        row.used+=minWidth;
-        row.height=Math.max(row.height,size+(flying?64:54));
+        return {rows,left:w*left,width,height:rows.reduce((s,row)=>s+row.height,0)};
       }
-      return {rows,left:w*left,width,height:rows.reduce((s,row)=>s+row.height,0)};
+      const birds=pack(sky,compact?.015:.19,compact?.97:.79,true);
+      const meadow=pack(compact?[...land,...water]:land,.015,compact||!water.length?.97:.705);
+      const pond=pack(compact?[]:water,.73,.26);
+      const top=Math.max(Math.round(80*Math.min(1.15,sc)+30),birds.height);
+      const body=Math.max(Math.round(160*Math.min(1.15,sc)+45),meadow.height,pond.height);
+      const needed=Math.ceil(top+body+12);
+      return {birds,meadow,pond,top,needed};
     }
-    const birds=pack(sky,compact?.015:.19,compact?.97:.79,true);
-    const meadow=pack(compact?[...land,...water]:land,.015,compact||!water.length?.97:.705);
-    const pond=pack(compact?[]:water,.73,.26);
-    const top=Math.max(110,birds.height);
-    const desired=Math.ceil(top+Math.max(205,meadow.height,pond.height)+12);
-    horizon=Math.min(.8,(top+44)/desired);
-    if(stage.style.height!==desired+'px')stage.style.height=desired+'px';
+
+    const customH=Number(stage.dataset.customHeight)||0;
+    let scale=baseScale;
+    let lay=packAt(scale);
+    let targetH=customH>0?customH:lay.needed;
+    const gripPad=26;
+    if(customH>0){
+      const usableH=Math.max(120,customH-gripPad);
+      const ratio=usableH/Math.max(1,lay.needed);
+      scale=clamp(baseScale*Math.pow(ratio,.86),.36,1.55);
+      lay=packAt(scale);
+      if(lay.needed>usableH){
+        scale=clamp(scale*(usableH/Math.max(1,lay.needed))*.95,.32,1.55);
+        lay=packAt(scale);
+      }
+    }else if(stage.style.height!==targetH+'px'){
+      stage.style.height=targetH+'px';
+    }
+
+    const {birds,meadow,pond}=lay;
+    const naturalSkyRatio=clamp((lay.top+Math.min(44,lay.top*.34))/Math.max(1,lay.needed),.28,.60);
+    const usableBot=customH>0?Math.max(120,targetH-gripPad):targetH-14;
+    const skyAlloc=customH>0?Math.min(Math.max(birds.height+4,Math.round(usableBot*naturalSkyRatio)),Math.max(birds.height+4,usableBot-meadow.height)):lay.top;
+    horizon=clamp((skyAlloc+Math.min(36,skyAlloc*.28))/Math.max(1,targetH),.26,.76);
+    const pillScale=clamp(scale<.85?.76+(scale-.32)*.45:1+(scale-1)*.18,.74,1.14);
+    stage.style.setProperty('--zoo-pill-scale',pillScale.toFixed(3));
+
     function placeRows(group,y0,available){
-      const pad=(available-group.height)/Math.max(1,group.rows.length);
+      const extra=Math.max(0,available-group.height);
+      const pad=extra/Math.max(1,group.rows.length);
       let y=y0;
       for(const row of group.rows){
         y+=row.height+pad;
-        const gap=(group.width-row.used)/row.items.length;
+        const gap=Math.max(0,(group.width-row.used)/Math.max(1,row.items.length));
         let start=group.left;
         for(const {a,minWidth} of row.items){
           const x=start+(minWidth+gap)*.5;
           start+=minWidth+gap;
-          a.el.querySelector('.lm-pill').style.maxWidth=(minWidth-4)+'px';
-          a.el.style.setProperty('--lm-scale',scale);
+          a.el.querySelector('.lm-pill').style.maxWidth=Math.max(98,Math.floor(minWidth+gap*.85-4))+'px';
+          a.el.style.setProperty('--lm-scale',scale.toFixed(4));
           a.el.style.left=x+'px';a.el.style.top=(y-6)+'px';
           a.el.style.zIndex=String(Math.round(y));
           a.el.style.transform='translate(-50%,-100%)';
@@ -128,9 +158,9 @@ export function bindLanguageZoo(root){
         }
       }
     }
-    placeRows(birds,0,top);
-    placeRows(meadow,top,desired-top-12);
-    placeRows(pond,desired-pond.height-18,pond.height);
+    placeRows(birds,0,skyAlloc);
+    placeRows(meadow,skyAlloc,Math.max(meadow.height,usableBot-skyAlloc));
+    placeRows(pond,Math.max(skyAlloc,usableBot-pond.height),pond.height);
     return result;
   }
   let spark=null;
@@ -165,7 +195,8 @@ export function bindLanguageZoo(root){
   }
   const evictZoo=()=>{bg=releaseCanvas(bg);spark=releaseCanvas(spark)};
   let held=null,focused=null;
-  const {on}=scene(canvas,tick,evictZoo,30,20,evictZoo);
+  const {on,redraw}=scene(canvas,tick,evictZoo,30,20,evictZoo);
+  on(stage,'stage-resized',()=>{bg=releaseCanvas(bg);redraw()});
   for(const {el} of animals){
     on(el,'pointerenter',()=>held=el);
     on(el,'pointerleave',()=>{if(held===el)held=null});

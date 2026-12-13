@@ -82,7 +82,7 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
   </section>`;
 }
 
-export function renderArsenalDockHtml(data, { fmtNum, escapeHtml }) {
+export function renderArsenalDockHtml(data, { fmtNum, escapeHtml, collapsed = false }) {
   const actions = Array.isArray(data.actionBreakdown) ? data.actionBreakdown : [];
   const mcps = Array.isArray(data.mcpEcosystem) ? data.mcpEcosystem : [];
   const shells = Array.isArray(data.shellStack) ? data.shellStack : [];
@@ -152,5 +152,11 @@ export function renderArsenalDockHtml(data, { fmtNum, escapeHtml }) {
         .join('')}</div>`
     : '';
 
-  return `<div class="zoo-arsenal-dock" id="zoo-arsenal-dock" aria-label="AI 协作兵器与实作领域"><div class="ars-lines-stack">${actionRibbonHtml}${domRibbonHtml}</div>${ecoChipsHtml}</div>`;
+  const summaryBits = [
+    totalActions ? `${fmtNum(totalActions)} 次工具` : '',
+    domains.length ? `${domains.length} 大领域` : '',
+    mcps.length ? `${mcps.length} MCP` : '',
+  ].filter(Boolean).join(' · ');
+
+  return `<div class="zoo-arsenal-dock${collapsed ? ' is-collapsed' : ''}" id="zoo-arsenal-dock" aria-label="AI 协作兵器与实作领域"><button type="button" class="ars-dock-toggle" data-toggle-arsenal-dock aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? '展开工具动作、实作领域与 MCP/CLI 详情' : '收起工具动作、实作领域与 MCP/CLI 详情'}"><span class="ars-dock-title">${uiIcon('cpu', 12)} 工具与实作领域</span>${summaryBits ? `<span class="ars-dock-summary">${escapeHtml(summaryBits)}</span>` : ''}<span class="ars-dock-act">${collapsed ? '展开' : '收起'}<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></span></button><div class="ars-dock-body"><div class="ars-lines-stack">${actionRibbonHtml}${domRibbonHtml}</div>${ecoChipsHtml}</div></div>`;
 }

@@ -1,5 +1,6 @@
 import {surface,identity} from './planet_art.js';
 import {scene,random,bitmap,releaseCanvas,glow,tau,clamp} from './scene.js';
+import {clearStageHeight} from '../utils/stage_resize.js';
 import {fmtNum,isModuleRevealed} from '../utils/format.js';
 import {resolveSphereColor,summarizeSphereLegend} from './sphere_pile.js';
 
@@ -588,6 +589,16 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
   on(q('[data-replay-pile]'),'click',()=>{exitReplay();active=null;info(null);reset()});
   const expand=q('[data-expand-pile]');
   on(expand,'click',()=>{
+    clearStageHeight('battle-pile');
+    delete stage.dataset.customHeight;
+    stage.style.height='';
+    stage.classList.remove('has-custom-height');
+    const grip=stage.querySelector(':scope > .stage-resize-grip');
+    if(grip){
+      grip.classList.remove('has-custom');
+      const rb=grip.querySelector('[data-srg-act="reset"]');
+      if(rb)rb.hidden=true;
+    }
     state.battleExpanded=!state.battleExpanded;
     stage.classList.toggle('is-theater',state.battleExpanded);
     expand.setAttribute('aria-pressed',String(state.battleExpanded));

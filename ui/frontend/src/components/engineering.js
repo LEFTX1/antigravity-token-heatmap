@@ -41,7 +41,11 @@ export function renderLangDnaRibbon(data, ctx = {}) {
       ' Token' + (unmetered ? ' · 另有 ' + unmetered + ' 次未计量写入' : '');
     return {mass, size, label, detail};
   }
-  const arsenalDockHtml = renderArsenalDockHtml(data, { fmtNum, escapeHtml });
+  const arsenalDockHtml = renderArsenalDockHtml(data, {
+    fmtNum,
+    escapeHtml,
+    collapsed: Boolean(ctx?.state?.arsenalDockCollapsed),
+  });
   if (!summary.length && !arsenalDockHtml) return '';
   const distinctCount = Number(data?.summary?.distinctLangs || allLangs.length || summary.length);
   const expanded = Boolean(ctx?.state?.langRibbonExpanded) && allLangs.length > summary.length;

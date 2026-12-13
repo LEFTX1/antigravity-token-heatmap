@@ -71,9 +71,9 @@
 .vault-rail-status{font-size:11px;font-weight:600;color:var(--fg-muted);font-variant-numeric:tabular-nums}
 :root[data-theme="light"] .vault-head-tier{color:#0f766e;border-color:rgba(15,118,110,.32);background:rgba(16,185,129,.1)}
 :root[data-theme="light"] .cash-vault-stage .cash-bill-pill{background:rgba(4,24,33,.86);color:#a7f3d0;border-color:rgba(52,211,153,.48)}
-.lang-habitat-card .lang-zoo-stage{height:320px;overflow-x:auto;overflow-y:hidden}
+.lang-habitat-card .lang-zoo-stage{height:320px;overflow:hidden}
 .habitat,.lang-zoo-stage .zoo-pen-layer{position:absolute;top:0;left:0;width:100%;height:100%;min-width:0}
-.lang-zoo-stage .lm-pill{font-size:10px;color:#e6f1ff;background:#05142bdd;padding:3px 6px}
+.lang-zoo-stage .lm-pill{font-size:calc(10px * var(--zoo-pill-scale,1));color:#e6f1ff;background:#05142bdd;padding:calc(3px * var(--zoo-pill-scale,1)) calc(6px * var(--zoo-pill-scale,1))}
 .lang-zoo-stage .lm-name{overflow:hidden;text-overflow:ellipsis}
 .lang-zoo-stage .lm-name,.lang-zoo-stage .lm-pct{color:#f0f7ff}
 .zoo-critter .lm-flip{transform-origin:50% 90%;filter:drop-shadow(0 5px 4px #04143155)}
@@ -385,8 +385,19 @@
   box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 6px 16px color-mix(in srgb,var(--el-col,#38bdf8) 18%,rgba(2,6,23,.24));
 }
 
-/* Minimalist Tool Arsenal & Work Domain Dock (embedded inside #sec-lang-dna) */
-.zoo-arsenal-dock{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid color-mix(in oklch,var(--border) 62%,transparent)}
+/* Minimalist Tool Arsenal & Work Domain Dock (embedded & collapsible inside #sec-lang-dna) */
+.zoo-arsenal-dock{display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid color-mix(in oklch,var(--border) 62%,transparent)}
+.zoo-arsenal-dock.is-collapsed{gap:0}
+.zoo-arsenal-dock.is-collapsed .ars-dock-body{display:none}
+.ars-dock-toggle{appearance:none;border:0;background:transparent;color:var(--fg-muted);display:flex;align-items:center;gap:8px;width:100%;padding:2px 0;font:inherit;font-size:11px;cursor:pointer;text-align:left;transition:color .15s ease}
+.ars-dock-toggle:hover{color:var(--fg)}
+.ars-dock-title{display:inline-flex;align-items:center;gap:5px;font-weight:800;color:var(--fg-sub,var(--fg))}
+.ars-dock-summary{font-size:10.5px;color:var(--fg-muted);font-variant-numeric:tabular-nums;opacity:.88}
+.ars-dock-act{margin-inline-start:auto;display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:999px;border:1px solid color-mix(in oklch,var(--border) 85%,transparent);background:color-mix(in oklch,var(--surface-sub,var(--surface)) 75%,transparent);font-size:10px;font-weight:700;color:var(--fg-muted);transition:border-color .15s ease,color .15s ease}
+.ars-dock-toggle:hover .ars-dock-act{border-color:var(--accent-border,var(--accent));color:var(--fg)}
+.ars-dock-act svg{transition:transform .18s var(--ease-out,ease)}
+.zoo-arsenal-dock:not(.is-collapsed) .ars-dock-act svg{transform:rotate(180deg)}
+.ars-dock-body{display:flex;flex-direction:column;gap:8px}
 .ars-lines-stack{display:flex;flex-direction:column;gap:8px}
 .ars-line-group{display:flex;flex-direction:column;gap:4px}
 .ars-line-head{display:flex;align-items:baseline;gap:6px 10px;flex-wrap:wrap;font-size:11px}
@@ -401,6 +412,39 @@
 .ars-thin-seg:hover{filter:brightness(1.22)}
 .ars-eco-chips.is-minimal-rail{display:flex;flex-wrap:wrap;gap:5px;margin-top:1px}
 .ars-eco-chips.is-minimal-rail .eco-pod{padding:2px 7px;font-size:10.5px}
+
+/* Universal Stage Window Height Resizer (bottom-center drag bar + quick -/+ pills) */
+.is-resizable-stage{position:relative}
+.is-resizable-stage.is-resizing{transition:none!important;user-select:none;-webkit-user-select:none}
+body.is-stage-resizing{cursor:ns-resize!important;user-select:none;-webkit-user-select:none}
+.stage-resize-grip{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);z-index:600;display:flex;align-items:center;justify-content:center;padding:2px 6px;cursor:ns-resize;touch-action:none}
+.srg-pill{display:inline-flex;align-items:center;gap:2px;padding:2px 5px;border-radius:999px;border:1px solid rgba(148,197,255,.2);background:rgba(7,17,32,.52);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:.66;transition:opacity .16s ease,background .16s ease,border-color .16s ease,box-shadow .16s ease}
+.srg-handle{display:inline-flex;align-items:center;gap:5px;padding:3px 5px;cursor:ns-resize}
+.srg-bar{display:block;width:28px;height:3px;border-radius:999px;background:rgba(226,240,255,.52);transition:width .16s ease,background .16s ease}
+.srg-readout{font-style:normal;font-size:10px;font-weight:700;color:#e6f4ff;font-variant-numeric:tabular-nums;white-space:nowrap}
+.srg-readout:empty{display:none}
+.srg-btn{appearance:none;border:0;background:transparent;color:#d6ecff;width:19px;height:18px;padding:0;border-radius:999px;font:700 12px/1 system-ui;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:background .14s ease,color .14s ease}
+.srg-btn[hidden]{display:none}
+.stage-resize-grip:is(:hover,:focus-within,.is-dragging) .srg-pill,
+.is-resizable-stage:hover > .stage-resize-grip .srg-pill{
+  opacity:1;
+  background:rgba(7,17,32,.8);
+  border-color:rgba(148,197,255,.36);
+  box-shadow:0 4px 14px rgba(0,0,0,.36);
+}
+.stage-resize-grip:is(:hover,:focus-within,.is-dragging) .srg-bar{width:34px;background:var(--accent,#3de066)}
+.srg-btn:hover{background:rgba(61,224,102,.22);color:#9ef8b8}
+.srg-reset{font-size:11px}
+:root[data-theme="light"] .srg-pill{background:rgba(255,255,255,.7);border-color:rgba(15,23,42,.15)}
+:root[data-theme="light"] .srg-bar{background:rgba(15,23,42,.38)}
+:root[data-theme="light"] .stage-resize-grip:is(:hover,:focus-within,.is-dragging) .srg-pill,
+:root[data-theme="light"] .is-resizable-stage:hover > .stage-resize-grip .srg-pill{
+  background:rgba(255,255,255,.92);
+  border-color:rgba(15,23,42,.22);
+  box-shadow:0 4px 12px rgba(15,23,42,.14);
+}
+:root[data-theme="light"] .srg-btn,:root[data-theme="light"] .srg-readout{color:#0f172a}
+:root[data-theme="light"] .srg-btn:hover{background:rgba(16,185,129,.16);color:#047857}
 .eco-pod{
   background:linear-gradient(160deg,color-mix(in srgb,var(--surface-elevated,var(--surface)) 86%,transparent),var(--surface));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.06);
