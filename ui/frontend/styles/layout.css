@@ -206,7 +206,7 @@
 .surface.is-collapsed .eye-toggle-btn { display: none; }
 .surface.is-collapsed > .section-head > .mod-toggle-btn { margin-inline-start: auto; }
 
-:is(.pulse-grid, .split-2, .insights-grid, .arsenal-grid):has(> .is-collapsed):has(> :not(.is-collapsed)) {
+:is(.pulse-grid, .split-2, .insights-grid):has(> .is-collapsed):has(> :not(.is-collapsed)) {
   grid-template-columns: minmax(0, 1fr);
 }
 @media (min-width: 820px) {
@@ -217,7 +217,7 @@
   }
   .pulse-grid:has(> .is-collapsed) > .radar-card:not(.is-collapsed) > .section-head { grid-column: 1 / -1; }
   .pulse-grid:has(> .is-collapsed) > :not(.is-collapsed) .lev-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  :is(.split-2, .insights-grid, .arsenal-grid):has(> .is-collapsed) > :not(.is-collapsed) :is(.visual-models, .finops-list, .ars-list, .hotfile-list, .ctx-heavy-list) {
+  :is(.split-2, .insights-grid):has(> .is-collapsed) > :not(.is-collapsed) :is(.visual-models, .finops-list, .hotfile-list, .ctx-heavy-list) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -745,13 +745,13 @@
 }
 :root[data-theme="light"] .kpi-delta.down { color: oklch(0.50 0.16 42); }
 
-/* Insights & FinOps + Arsenal Bento Grids */
+/* Insights & FinOps Bento Grid */
 .insights-single {
   display: block;
   min-width: 0;
 }
 @media (max-width: 860px) {
-  .insights-grid, .arsenal-grid { grid-template-columns: minmax(0, 1fr); }
+  .insights-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ── Hover-Only Interactive Feedback (Strict @media (hover: hover) gating) ── */

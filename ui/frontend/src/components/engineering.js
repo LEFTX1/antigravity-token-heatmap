@@ -9,6 +9,7 @@ import {worldCount} from '../visual/observatory.js';
 export {bindBattlePileCanvas} from '../visual/observatory.js';
 export {bindLanguageZoo} from '../visual/habitat.js';
 import { buildWeekMatrix, computeMonthLabels } from './heatmap_grid.js';
+import { renderArsenalDockHtml } from './insights.js';
 
 function classifyZooHabitat(langName = '') {
   const s = String(langName || '').toLowerCase();
@@ -40,7 +41,8 @@ export function renderLangDnaRibbon(data, ctx = {}) {
       ' Token' + (unmetered ? ' · 另有 ' + unmetered + ' 次未计量写入' : '');
     return {mass, size, label, detail};
   }
-  if (!summary.length) return '';
+  const arsenalDockHtml = renderArsenalDockHtml(data, { fmtNum, escapeHtml });
+  if (!summary.length && !arsenalDockHtml) return '';
   const distinctCount = Number(data?.summary?.distinctLangs || allLangs.length || summary.length);
   const expanded = Boolean(ctx?.state?.langRibbonExpanded) && allLangs.length > summary.length;
   let langs = summary;
@@ -116,6 +118,14 @@ export function renderLangDnaRibbon(data, ctx = {}) {
     : '';
 
   const zooScenerySvg = '<canvas class="habitat" aria-hidden="true"></canvas>';
+  const zooBodyHtml = summary.length
+    ? `<div class="lang-zoo-stage" data-zoo-stage="1" role="list" aria-label="自由漫步的代码语言动物园">
+      ${zooScenerySvg}
+      <div class="zoo-pen-layer">${habitatHtml}</div>
+    </div>
+    <div class="lang-dna-bar ribbon-bar">${barHtml}</div>
+    ${drawerHtml}`
+    : '';
   return `<section class="surface lang-ribbon lang-habitat-card" id="sec-lang-dna" data-mod-id="sec-lang-dna" aria-label="代码语言动物园">
     <div class="section-head">
       <div class="sec-title-line">
@@ -123,12 +133,8 @@ export function renderLangDnaRibbon(data, ctx = {}) {
         <span class="sec-chip" data-tip="按语言累计写入和编辑。每步输出 Token 均分给该步工具，只计入写入工具的份额。缺少用量时按写入次数辅助成长。百分比代表读写占比。">共 ${distinctCount} 种 · ${feed?'累计写入喂养 · ≈ 输出 Token':'重启插件后读取喂养数据'}</span>
       </div>
     </div>
-    <div class="lang-zoo-stage" data-zoo-stage="1" role="list" aria-label="自由漫步的代码语言动物园">
-      ${zooScenerySvg}
-      <div class="zoo-pen-layer">${habitatHtml}</div>
-    </div>
-    <div class="lang-dna-bar ribbon-bar">${barHtml}</div>
-    ${drawerHtml}
+    ${zooBodyHtml}
+    ${arsenalDockHtml}
   </section>`;
 }
 

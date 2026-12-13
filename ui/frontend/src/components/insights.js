@@ -82,7 +82,7 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
   </section>`;
 }
 
-export function renderArsenalSection(data, state, { fmtNum, escapeHtml }) {
+export function renderArsenalDockHtml(data, { fmtNum, escapeHtml }) {
   const actions = Array.isArray(data.actionBreakdown) ? data.actionBreakdown : [];
   const mcps = Array.isArray(data.mcpEcosystem) ? data.mcpEcosystem : [];
   const shells = Array.isArray(data.shellStack) ? data.shellStack : [];
@@ -90,13 +90,15 @@ export function renderArsenalSection(data, state, { fmtNum, escapeHtml }) {
     (d) => d.key !== 'general_dev' && Number(d.pct || 0) > 0
   );
 
+  if (!actions.length && !domains.length && !mcps.length && !shells.length) return '';
+
   const totalActions = actions.reduce((a, b) => a + Number(b.count || 0), 0);
   const actColors = ['#38bdf8', '#2dd4bf', '#3de066', '#818cf8', '#f59e0b'];
 
   const actionRibbonHtml = actions.length
     ? `<div class="ars-line-group">
         <div class="ars-line-head">
-          <span class="ars-line-lbl">工具动作</span>
+          <span class="ars-line-lbl">工具动作<small>${fmtNum(totalActions)}</small></span>
           <div class="ars-line-legend">${actions
             .slice(0, 5)
             .map((a, i) => {
@@ -121,7 +123,7 @@ export function renderArsenalSection(data, state, { fmtNum, escapeHtml }) {
   const domRibbonHtml = topDomains.length
     ? `<div class="ars-line-group">
         <div class="ars-line-head">
-          <span class="ars-line-lbl">实作领域</span>
+          <span class="ars-line-lbl">实作领域<small>${domains.length} 域</small></span>
           <div class="ars-line-legend">${topDomains
             .map((d) => {
               const col = d.color || '#3de066';
@@ -150,5 +152,5 @@ export function renderArsenalSection(data, state, { fmtNum, escapeHtml }) {
         .join('')}</div>`
     : '';
 
-  return `<section id="sec-arsenal" class="arsenal-unified"><section class="surface ars-minimal-surface" data-mod-id="sec-arsenal"><div class="section-head"><div class="sec-title-line"><h2 class="section-title">${uiIcon('cpu', 16)} <span>AI 协作兵器与实作领域</span></h2><span class="sec-chip">${totalActions.toLocaleString()} 次执行</span></div>${domains.length ? `<span class="sec-chip accent">${domains.length} 大领域</span>` : ''}</div><div class="ars-lines-stack">${actionRibbonHtml}${domRibbonHtml}</div>${ecoChipsHtml}</section></section>`;
+  return `<div class="zoo-arsenal-dock" id="zoo-arsenal-dock" aria-label="AI 协作兵器与实作领域"><div class="ars-lines-stack">${actionRibbonHtml}${domRibbonHtml}</div>${ecoChipsHtml}</div>`;
 }

@@ -68,7 +68,7 @@ export function renderCommandPaletteModal(data, query, activeIdx, { fmtNum, esca
     ['kpi-bar', '核心总览'],
     ['sec-heatmap', '能量热力图'],
     ['sec-insights', '洞察参照'],
-    ['sec-arsenal', '兵器领域'],
+    ['sec-lang-dna', '语言与领域'],
     ['sec-world-tree', '算力世界树'],
     ['sec-engineering', '实名星海'],
     ['sec-live', '实时曲线'],

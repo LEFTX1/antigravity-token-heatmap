@@ -65,7 +65,7 @@ import {
 } from './components/engineering.js';
 import {
   renderInsightsFinopsSection,
-  renderArsenalSection,
+  renderArsenalDockHtml,
 } from './components/insights.js';
 import {
   renderWorldTreeSection,
@@ -465,8 +465,7 @@ function renderCockpitNav() {
     ['sec-heatmap', '热力图'],
     ['sec-world-tree', '世界树'],
     ['sec-insights', '等效金库'],
-    ['sec-arsenal', '兵器领域'],
-    ...(state.data?.languages?.length ? [['sec-lang-dna', '语言动物园']] : []),
+    ...(state.data?.languages?.length || state.data?.actionBreakdown?.length || state.data?.workDomains?.length ? [['sec-lang-dna', '语言动物园']] : []),
     ['sec-engineering', '星海×曲线'],
     ['sec-eng-trends-wrap', '元素展柜'],
     ...(state.data?.achievements?.length ? [['sec-medals', '成就殿堂']] : []),
@@ -584,7 +583,6 @@ function render() {
         <div id="sec-heatmap-wrap">${renderHeatmapSection(data, { state })}</div>
         <div id="sec-world-tree-wrap">${renderWorldTreeSection(data, { state })}</div>
         <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
-        <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
         ${renderLangDnaRibbon(data, { state })}
         <div class="battle-live-cluster" id="sec-engineering">
           <div id="sec-eng-convs-wrap">${renderBattlegroundsCard(data, { state, effectiveTheme: effTheme })}</div>
@@ -744,7 +742,19 @@ const _MOD_RENDERERS = {
       bindConvClicks(wrap, dd);
       bindCashCannonStage(wrap, dd, { state, effectiveTheme: resolveEffectiveTheme() });
     }),
-  'sec-arsenal': (d) => rerenderSection('sec-arsenal-wrap', renderArsenalSection(d, state, { fmtNum, escapeHtml }), d),
+  'sec-arsenal': (d) => {
+    const dock = document.getElementById('zoo-arsenal-dock');
+    if (!dock) return;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = renderArsenalDockHtml(d, { fmtNum, escapeHtml }).trim();
+    const next = tpl.content.firstElementChild;
+    if (next) {
+      dock.replaceWith(next);
+      upgradeNativeTooltips(next);
+    } else {
+      dock.remove();
+    }
+  },
   'sec-eng-convs': (d) =>
     rerenderSection('sec-eng-convs-wrap', renderBattlegroundsCard(d, { state, effectiveTheme: resolveEffectiveTheme() }), d, (wrap, dd) => {
       bindBattlegroundsEvents(wrap, dd, { playDrop: false });
@@ -2178,7 +2188,7 @@ async function boot() {
           return;
         }
         clearNavScrollLock();
-        const ids = ['kpi-bar', 'sec-heatmap', 'sec-world-tree', 'sec-insights', 'sec-arsenal', 'sec-lang-dna', 'sec-engineering', 'sec-eng-trends-wrap', 'sec-medals', 'sec-rhythm'];
+        const ids = ['kpi-bar', 'sec-heatmap', 'sec-world-tree', 'sec-insights', 'sec-lang-dna', 'sec-engineering', 'sec-eng-trends-wrap', 'sec-medals', 'sec-rhythm'];
         const atPageBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 6;
         let activeId = ids[0];
         if (atPageBottom && window.scrollY > 40) {

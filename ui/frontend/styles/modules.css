@@ -1952,12 +1952,6 @@
   border: 1px solid rgba(253, 224, 71, 0.65);
   color: #fef08a;
 }
-/* ── Unified Arsenal + Work Domains Card (.arsenal-unified) ──────────────── */
-.arsenal-unified { display: block; }
-@media (max-width: 780px) {
-  .ars-merged-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-}
-
 /* ── Compact Medals Hall Strip + Top 6 Shelf + Category Tabs ─────────────── */
 .medal-toggle-pill {
   padding: 4px 12px;
