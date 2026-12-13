@@ -1486,6 +1486,10 @@ function bindArsenalDockToggle(scope) {
       if (act && act.firstChild && act.firstChild.nodeType === 3) {
         act.firstChild.nodeValue = nextCol ? '展开' : '收起';
       }
+      const zooStage = dock.closest('#sec-lang-dna')?.querySelector('.lang-zoo-stage');
+      if (zooStage && !Number(zooStage.dataset.customHeight || 0)) {
+        zooStage.dispatchEvent(new CustomEvent('stage-resized'));
+      }
       hideSmartTooltip(true);
     });
   });

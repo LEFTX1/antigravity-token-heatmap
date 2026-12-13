@@ -1,6 +1,6 @@
 import {surface,identity} from './planet_art.js';
 import {scene,random,bitmap,releaseCanvas,glow,tau,clamp} from './scene.js';
-import {clearStageHeight} from '../utils/stage_resize.js';
+import {clearStageHeight,syncStageGripState} from '../utils/stage_resize.js';
 import {fmtNum,isModuleRevealed} from '../utils/format.js';
 import {resolveSphereColor,summarizeSphereLegend} from './sphere_pile.js';
 
@@ -334,7 +334,11 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
     indexSky();
     const bw=Math.max(320,Math.round(w*.5)),bh=Math.max(180,Math.round(h*.5));
     if(!back||back.width!==bw||back.height!==bh){releaseCanvas(back);back=space(bw,bh,true)}
-    const cx=w*.5+dx,cy=h*.509+dy,unit=Math.min(w*.46,h*.87)*zoom;
+    const topSafe=w<=760?80:46,botSafe=42;
+    const availH=Math.max(120,h-topSafe-botSafe);
+    const cx=w*.5+dx,cy=topSafe+availH*.5+dy;
+    const maxUnitY=(availH*.46)/Math.max(.26,tilt);
+    const unit=Math.min(w*.45,maxUnitY,h*.84)*zoom;
     const open=1-Math.pow(1-clamp(birth/1.55,0,1),3);
     const mid=Math.min(w,h)/440;
     points=[];
@@ -593,12 +597,7 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
     delete stage.dataset.customHeight;
     stage.style.height='';
     stage.classList.remove('has-custom-height');
-    const grip=stage.querySelector(':scope > .stage-resize-grip');
-    if(grip){
-      grip.classList.remove('has-custom');
-      const rb=grip.querySelector('[data-srg-act="reset"]');
-      if(rb)rb.hidden=true;
-    }
+    syncStageGripState(stage);
     state.battleExpanded=!state.battleExpanded;
     stage.classList.toggle('is-theater',state.battleExpanded);
     expand.setAttribute('aria-pressed',String(state.battleExpanded));

@@ -1044,11 +1044,9 @@
   font-variant-numeric: tabular-nums;
 }
 @container (max-width: 680px) {
-  .lang-zoo-stage { height: 236px; }
   .zoo-critter { --lm-scale: 0.78; }
 }
 @container (max-width: 480px) {
-  .lang-zoo-stage { height: 214px; }
   .zoo-critter { --lm-scale: 0.66; }
 }
 
@@ -1899,7 +1897,6 @@
   cursor: pointer;
 }
 @media (max-width: 680px) {
-  .world-tree-stage { height: 292px; }
   .wt-hud-height { font-size: 19px; }
 }
 

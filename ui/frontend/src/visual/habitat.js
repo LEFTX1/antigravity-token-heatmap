@@ -81,61 +81,81 @@ export function bindLanguageZoo(root){
   // Keep each label in its own cell, including while the animal moves.
   // Compact panels share the last row between shore and meadow.
   const groups=['sky','meadow','pond'].map(zone=>animals.filter(a=>a.zone===zone));
+  function computeViewportBudget(){
+    const vh=window.innerHeight||720;
+    const card=stage.closest('#sec-lang-dna');
+    const navH=document.querySelector('.cockpit-nav')?.getBoundingClientRect().height||46;
+    let overhead=156;
+    if(card){
+      const ch=card.getBoundingClientRect().height;
+      const sh=stage.getBoundingClientRect().height;
+      if(ch>sh&&sh>0)overhead=Math.max(104,Math.min(360,Math.round(ch-sh)));
+    }
+    return Math.round(clamp(vh-navH-overhead-26,185,560));
+  }
   function place(w,h){
     const result=[],compact=w<680;
     const [sky,land,water]=groups;
     const baseScale=Math.min(1,Math.max(.7,w/790));
     // Pack variable width cells, then assign each row the tallest animal's height.
-    // Supports both automatic fit and user-resized stage heights via proportional scaling.
-    function packAt(sc){
+    // Guarantees complete, unclipped display across both auto viewport-fit and user-resized heights.
+    function packAt(sc,tight=false){
       function pack(group,left,span,flying=false){
         const width=w*span,rows=[];
         for(const a of group){
           const size=a.size*sc;
-          const minWidth=Math.min(width,Math.max(Math.round(52*Math.min(1,sc)+44),size+12));
+          const baseMin=tight?Math.round(46*Math.min(1,sc)+44):Math.round(54*Math.min(1,sc)+50);
+          const minWidth=Math.min(width,Math.max(baseMin,size+(tight?10:14)));
           let row=rows.at(-1);
           if(!row||row.used+minWidth>width){
             row={items:[],used:0,height:0};rows.push(row);
           }
           row.items.push({a,size,minWidth});
           row.used+=minWidth;
-          row.height=Math.max(row.height,size+(flying?Math.round(50*Math.min(1,sc)+14):Math.round(42*Math.min(1,sc)+12)));
+          const padH=flying?Math.round(46*Math.min(1,sc)+(tight?10:14)):Math.round(38*Math.min(1,sc)+(tight?10:14));
+          row.height=Math.max(row.height,size+padH);
         }
         return {rows,left:w*left,width,height:rows.reduce((s,row)=>s+row.height,0)};
       }
       const birds=pack(sky,compact?.015:.19,compact?.97:.79,true);
       const meadow=pack(compact?[...land,...water]:land,.015,compact||!water.length?.97:.705);
       const pond=pack(compact?[]:water,.73,.26);
-      const top=Math.max(Math.round(80*Math.min(1.15,sc)+30),birds.height);
-      const body=Math.max(Math.round(160*Math.min(1.15,sc)+45),meadow.height,pond.height);
+      const top=Math.max(Math.round((tight?54:80)*Math.min(1.15,sc)+(tight?18:30)),birds.height);
+      const body=Math.max(Math.round((tight?108:160)*Math.min(1.15,sc)+(tight?26:45)),meadow.height,pond.height);
       const needed=Math.ceil(top+body+12);
       return {birds,meadow,pond,top,needed};
     }
 
     const customH=Number(stage.dataset.customHeight)||0;
-    let scale=baseScale;
-    let lay=packAt(scale);
-    let targetH=customH>0?customH:lay.needed;
-    const gripPad=26;
-    if(customH>0){
-      const usableH=Math.max(120,customH-gripPad);
-      const ratio=usableH/Math.max(1,lay.needed);
-      scale=clamp(baseScale*Math.pow(ratio,.86),.36,1.55);
-      lay=packAt(scale);
-      if(lay.needed>usableH){
-        scale=clamp(scale*(usableH/Math.max(1,lay.needed))*.95,.32,1.55);
-        lay=packAt(scale);
-      }
-    }else if(stage.style.height!==targetH+'px'){
+    const natural=packAt(baseScale,false);
+    const autoH=Math.min(natural.needed,computeViewportBudget());
+    const targetH=customH>0?customH:autoH;
+    if(!customH&&Math.abs((parseFloat(stage.style.height)||0)-targetH)>=2){
       stage.style.height=targetH+'px';
     }
 
+    let scale=baseScale;
+    let lay=natural;
+    if(Math.abs(targetH-natural.needed)>=4){
+      const ratio=targetH/Math.max(1,natural.needed);
+      const tight=ratio<.84;
+      scale=clamp(baseScale*Math.pow(ratio,.86),.36,1.52);
+      lay=packAt(scale,tight);
+      for(let pass=0;pass<4&&lay.needed>targetH&&scale>.28;pass++){
+        scale=Math.max(.28,scale*Math.min(.93,(targetH/Math.max(1,lay.needed))*.96));
+        lay=packAt(scale,true);
+      }
+    }
+
     const {birds,meadow,pond}=lay;
-    const naturalSkyRatio=clamp((lay.top+Math.min(44,lay.top*.34))/Math.max(1,lay.needed),.28,.60);
-    const usableBot=customH>0?Math.max(120,targetH-gripPad):targetH-14;
-    const skyAlloc=customH>0?Math.min(Math.max(birds.height+4,Math.round(usableBot*naturalSkyRatio)),Math.max(birds.height+4,usableBot-meadow.height)):lay.top;
-    horizon=clamp((skyAlloc+Math.min(36,skyAlloc*.28))/Math.max(1,targetH),.26,.76);
-    const pillScale=clamp(scale<.85?.76+(scale-.32)*.45:1+(scale-1)*.18,.74,1.14);
+    const usableBot=Math.max(120,targetH-10);
+    const naturalSkyRatio=clamp((lay.top+Math.min(40,lay.top*.32))/Math.max(1,lay.needed),.28,.58);
+    const skyAlloc=Math.min(
+      Math.max(birds.height+4,Math.round(usableBot*naturalSkyRatio)),
+      Math.max(birds.height+4,usableBot-Math.max(meadow.height,pond.height))
+    );
+    horizon=clamp((skyAlloc+Math.min(34,skyAlloc*.26))/Math.max(1,targetH),.26,.76);
+    const pillScale=clamp(scale<.85?.76+(scale-.28)*.42:1+(scale-1)*.18,.74,1.14);
     stage.style.setProperty('--zoo-pill-scale',pillScale.toFixed(3));
 
     function placeRows(group,y0,available){
@@ -147,14 +167,17 @@ export function bindLanguageZoo(root){
         const gap=Math.max(0,(group.width-row.used)/Math.max(1,row.items.length));
         let start=group.left;
         for(const {a,minWidth} of row.items){
-          const x=start+(minWidth+gap)*.5;
+          const halfW=Math.max(minWidth*.5,a.el.offsetWidth*.5||46);
+          const rawX=start+(minWidth+gap)*.5;
+          const x=clamp(rawX,halfW+5,Math.max(halfW+5,w-halfW-5));
           start+=minWidth+gap;
-          a.el.querySelector('.lm-pill').style.maxWidth=Math.max(98,Math.floor(minWidth+gap*.85-4))+'px';
+          a.el.querySelector('.lm-pill').style.maxWidth='';
           a.el.style.setProperty('--lm-scale',scale.toFixed(4));
           a.el.style.left=x+'px';a.el.style.top=(y-6)+'px';
           a.el.style.zIndex=String(Math.round(y));
           a.el.style.transform='translate(-50%,-100%)';
-          result.push({...a,cx:x,cy:y-6,range:Math.max(0,gap/2-3)});
+          const safeRange=Math.max(0,Math.min(gap/2-3,x-halfW-4,w-halfW-4-x));
+          result.push({...a,cx:x,cy:y-6,range:safeRange});
         }
       }
     }
@@ -196,7 +219,13 @@ export function bindLanguageZoo(root){
   const evictZoo=()=>{bg=releaseCanvas(bg);spark=releaseCanvas(spark)};
   let held=null,focused=null;
   const {on,redraw}=scene(canvas,tick,evictZoo,30,20,evictZoo);
-  on(stage,'stage-resized',()=>{bg=releaseCanvas(bg);redraw()});
+  const relayout=()=>{bg=releaseCanvas(bg);redraw()};
+  on(stage,'stage-resized',relayout);
+  let winRaf=0;
+  on(window,'resize',()=>{
+    if(Number(stage.dataset.customHeight)||winRaf)return;
+    winRaf=requestAnimationFrame(()=>{winRaf=0;relayout()});
+  },{passive:true});
   for(const {el} of animals){
     on(el,'pointerenter',()=>held=el);
     on(el,'pointerleave',()=>{if(held===el)held=null});

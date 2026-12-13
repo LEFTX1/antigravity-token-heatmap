@@ -1,16 +1,16 @@
-// Universal bottom-edge window-height resizer for visual canvas stages.
-// Supports smooth pointer drag (shrink/enlarge), quick +/- step pills,
-// double-click reset, and localStorage persistence per stage key.
+// Universal bottom-seam window-height resizer for visual canvas stages.
+// Placed directly below each stage frame (never overlapping canvas HUDs/labels).
+// Supports smooth pointer drag, quick -/+ steps, double-click reset, and localStorage persistence.
 
 const STORAGE_KEY = 'th_stage_heights_v1';
 
 export const STAGE_RESIZE_SPECS = [
-  { selector: '.world-tree-stage', key: 'world-tree', label: '世界树窗口', min: 240, max: 820, step: 80 },
-  { selector: '.cash-vault-stage', key: 'cash-vault', label: '金库窗口', min: 220, max: 760, step: 80 },
-  { selector: '.lang-zoo-stage', key: 'lang-zoo', label: '动物园窗口', min: 190, max: 780, step: 70 },
-  { selector: '.battle-pile-stage', key: 'battle-pile', label: '星系窗口', min: 240, max: 900, step: 80 },
-  { selector: '.rhythm-24h-stage', key: 'rhythm-24h', label: '24H作息窗口', min: 140, max: 460, step: 50 },
-  { selector: '.rhythm-week-stage', key: 'rhythm-week', label: '每周作息窗口', min: 120, max: 380, step: 45 },
+  { selector: '.world-tree-stage', key: 'world-tree', label: '世界树窗口', min: 220, max: 820, step: 70 },
+  { selector: '.cash-vault-stage', key: 'cash-vault', label: '金库窗口', min: 200, max: 760, step: 70 },
+  { selector: '.lang-zoo-stage', key: 'lang-zoo', label: '动物园窗口', min: 185, max: 780, step: 65 },
+  { selector: '.battle-pile-stage', key: 'battle-pile', label: '星系窗口', min: 220, max: 900, step: 75 },
+  { selector: '.rhythm-24h-stage', key: 'rhythm-24h', label: '24H作息窗口', min: 130, max: 460, step: 45 },
+  { selector: '.rhythm-week-stage', key: 'rhythm-week', label: '每周作息窗口', min: 110, max: 380, step: 40 },
 ];
 
 function readSavedHeights() {
@@ -38,6 +38,18 @@ export function clearStageHeight(key) {
   writeSavedHeight(key, 0);
 }
 
+export function syncStageGripState(stage) {
+  if (!stage) return;
+  const grip = stage.nextElementSibling?.classList?.contains('stage-resize-grip')
+    ? stage.nextElementSibling
+    : null;
+  if (!grip) return;
+  const hasCustom = Boolean(Number(stage.dataset.customHeight || 0));
+  grip.classList.toggle('has-custom', hasCustom);
+  const resetBtn = grip.querySelector('[data-srg-act="reset"]');
+  if (resetBtn) resetBtn.hidden = !hasCustom;
+}
+
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
 }
@@ -49,6 +61,7 @@ function applyHeight(stage, spec, heightPx, { persist = true, notify = true } = 
     stage.style.height = `${h}px`;
     stage.classList.add('has-custom-height');
     if (persist) writeSavedHeight(spec.key, h);
+    syncStageGripState(stage);
     if (notify) stage.dispatchEvent(new CustomEvent('stage-resized', { detail: { height: h } }));
     return h;
   }
@@ -56,6 +69,7 @@ function applyHeight(stage, spec, heightPx, { persist = true, notify = true } = 
   stage.style.height = '';
   stage.classList.remove('has-custom-height');
   if (persist) writeSavedHeight(spec.key, 0);
+  syncStageGripState(stage);
   if (notify) stage.dispatchEvent(new CustomEvent('stage-resized', { detail: { height: 0 } }));
   return 0;
 }
@@ -65,36 +79,37 @@ function bindSingleStage(stage, spec, savedMap) {
   stage.dataset.resizerBound = spec.key;
   stage.classList.add('is-resizable-stage');
 
-  const saved = Number(savedMap[spec.key] || 0);
-  if (saved >= spec.min && saved <= spec.max) {
-    applyHeight(stage, spec, saved, { persist: false, notify: false });
-  }
+  // Remove any stale legacy inner grip if present
+  stage.querySelector(':scope > .stage-resize-grip')?.remove();
 
-  let grip = stage.querySelector(':scope > .stage-resize-grip');
+  let grip = stage.nextElementSibling?.classList?.contains('stage-resize-grip')
+    ? stage.nextElementSibling
+    : null;
   if (!grip) {
     grip = document.createElement('div');
     grip.className = 'stage-resize-grip';
+    grip.dataset.srgFor = spec.key;
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', 'horizontal');
     grip.setAttribute('aria-label', `调整${spec.label}高度`);
     grip.innerHTML =
       `<div class="srg-pill">` +
         `<button type="button" class="srg-btn" data-srg-act="shrink" title="缩小${spec.label}">−</button>` +
-        `<span class="srg-handle" data-srg-drag title="上下拖动自由调整${spec.label}高度 · 双击恢复默认"><i class="srg-bar"></i><em class="srg-readout"></em></span>` +
+        `<span class="srg-handle" data-srg-drag title="上下拖动自由调整${spec.label}高度 · 双击恢复自适应"><i class="srg-bar"></i><em class="srg-readout"></em></span>` +
         `<button type="button" class="srg-btn" data-srg-act="grow" title="放大${spec.label}">+</button>` +
-        `<button type="button" class="srg-btn srg-reset" data-srg-act="reset" title="恢复默认高度">↺</button>` +
+        `<button type="button" class="srg-btn srg-reset" data-srg-act="reset" title="恢复自适应默认高度">↺</button>` +
       `</div>`;
-    stage.appendChild(grip);
+    stage.insertAdjacentElement('afterend', grip);
+  }
+
+  const saved = Number(savedMap[spec.key] || 0);
+  if (saved >= spec.min && saved <= spec.max) {
+    applyHeight(stage, spec, saved, { persist: false, notify: false });
+  } else {
+    syncStageGripState(stage);
   }
 
   const readout = grip.querySelector('.srg-readout');
-  const resetBtn = grip.querySelector('[data-srg-act="reset"]');
-  const syncMeta = () => {
-    const hasCustom = Boolean(Number(stage.dataset.customHeight || 0));
-    grip.classList.toggle('has-custom', hasCustom);
-    if (resetBtn) resetBtn.hidden = !hasCustom;
-  };
-  syncMeta();
 
   const stopBubble = (e) => e.stopPropagation();
   grip.addEventListener('click', stopBubble);
@@ -124,7 +139,6 @@ function bindSingleStage(stage, spec, savedMap) {
       moved = true;
       curH = applyHeight(stage, spec, startH + dy, { persist: false, notify: true });
       if (readout) readout.textContent = `${curH}px`;
-      syncMeta();
     };
 
     const finish = () => {
@@ -133,7 +147,7 @@ function bindSingleStage(stage, spec, savedMap) {
       document.body.classList.remove('is-stage-resizing');
       if (readout) readout.textContent = '';
       if (moved) writeSavedHeight(spec.key, curH);
-      syncMeta();
+      syncStageGripState(stage);
       grip.removeEventListener('pointermove', onMove);
       grip.removeEventListener('pointerup', finish);
       grip.removeEventListener('pointercancel', finish);
@@ -149,7 +163,6 @@ function bindSingleStage(stage, spec, savedMap) {
     e.stopPropagation();
     if (e.target.closest('[data-srg-act]')) return;
     applyHeight(stage, spec, 0, { persist: true, notify: true });
-    syncMeta();
   });
 
   grip.querySelectorAll('[data-srg-act]').forEach((btn) => {
@@ -164,7 +177,6 @@ function bindSingleStage(stage, spec, savedMap) {
       } else if (act === 'reset') {
         applyHeight(stage, spec, 0, { persist: true, notify: true });
       }
-      syncMeta();
     });
   });
 }
