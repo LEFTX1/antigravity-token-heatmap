@@ -99,20 +99,23 @@ export function bindLanguageZoo(root){
     const baseScale=Math.min(1,Math.max(.7,w/790));
     // Pack variable width cells, then assign each row the tallest animal's height.
     // Guarantees complete, unclipped display across both auto viewport-fit and user-resized heights.
+    const pillWidths=new Map(animals.map(a=>[a,Math.ceil(a.el.querySelector('.lm-pill')?.offsetWidth||0)]));
     function packAt(sc,tight=false){
+      const pScale=clamp(sc<.85?.74+(sc-.28)*.44:1+(sc-1)*.18,.72,1.14);
       function pack(group,left,span,flying=false){
         const width=w*span,rows=[];
         for(const a of group){
           const size=a.size*sc;
-          const baseMin=tight?Math.round(46*Math.min(1,sc)+44):Math.round(54*Math.min(1,sc)+50);
-          const minWidth=Math.min(width,Math.max(baseMin,size+(tight?10:14)));
+          const estPill=Math.ceil((pillWidths.get(a)||64)*(pScale/Math.max(.5,parseFloat(stage.style.getPropertyValue('--zoo-pill-scale'))||1)));
+          const baseMin=tight?Math.round(44*Math.min(1,sc)+36):Math.round(54*Math.min(1,sc)+48);
+          const minWidth=Math.min(width,Math.max(baseMin,size+(tight?10:14),estPill+6));
           let row=rows.at(-1);
           if(!row||row.used+minWidth>width){
             row={items:[],used:0,height:0};rows.push(row);
           }
           row.items.push({a,size,minWidth});
           row.used+=minWidth;
-          const padH=flying?Math.round(46*Math.min(1,sc)+(tight?10:14)):Math.round(38*Math.min(1,sc)+(tight?10:14));
+          const padH=flying?Math.round(42*pScale+(tight?6:12)):Math.round(36*pScale+(tight?6:12));
           row.height=Math.max(row.height,size+padH);
         }
         return {rows,left:w*left,width,height:rows.reduce((s,row)=>s+row.height,0)};
@@ -120,10 +123,10 @@ export function bindLanguageZoo(root){
       const birds=pack(sky,compact?.015:.19,compact?.97:.79,true);
       const meadow=pack(compact?[...land,...water]:land,.015,compact||!water.length?.97:.705);
       const pond=pack(compact?[]:water,.73,.26);
-      const top=Math.max(Math.round((tight?54:80)*Math.min(1.15,sc)+(tight?18:30)),birds.height);
-      const body=Math.max(Math.round((tight?108:160)*Math.min(1.15,sc)+(tight?26:45)),meadow.height,pond.height);
-      const needed=Math.ceil(top+body+12);
-      return {birds,meadow,pond,top,needed};
+      const top=Math.max(Math.round((tight?48:76)*Math.min(1.15,sc)+(tight?14:28)),birds.height);
+      const body=Math.max(Math.round((tight?96:156)*Math.min(1.15,sc)+(tight?22:42)),meadow.height,pond.height);
+      const needed=Math.ceil(top+body+10);
+      return {birds,meadow,pond,top,needed,pScale};
     }
 
     const customH=Number(stage.dataset.customHeight)||0;
