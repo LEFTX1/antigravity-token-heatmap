@@ -68,12 +68,12 @@ export function renderCommandPaletteModal(data, query, activeIdx, { fmtNum, esca
     ['kpi-bar', '核心总览'],
     ['sec-heatmap', '能量热力图'],
     ['sec-insights', '洞察参照'],
-    ['sec-arsenal', '武器库'],
-    ['sec-engineering', '史诗战局'],
-    ['sec-autonomy', '自主续航'],
+    ['sec-arsenal', '兵器领域'],
+    ['sec-world-tree', '算力世界树'],
+    ['sec-engineering', '实名星海'],
     ['sec-live', '实时曲线'],
     ['sec-medals', '成就殿堂'],
-    ['sec-rhythm', '作息模型'],
+    ['sec-rhythm', '作息节律'],
   ];
 
   return `<div class="modal-backdrop cmdk-backdrop" id="cmdk-backdrop"><div class="modal-dialog cmdk-dialog" role="dialog" aria-modal="true" aria-label="快速搜索战局"><div class="cmdk-search-bar">${uiIcon('search', 16)}<input type="text" id="cmdk-input" class="cmdk-input" value="${escapeHtml(query)}" placeholder="${revealed ? '搜索战局标题、工作区、日期或任务类型…' : '输入关键词搜索（结果默认已隐私脱敏）…'}" autocomplete="off" />${renderEyeBtn('modal-cmdk', revealed, '战局标题与工作区')}<kbd class="cmdk-kbd">ESC</kbd><button type="button" class="btn ghost icon-btn" id="btn-cmdk-close" title="关闭">${uiIcon('close', 14)}</button></div>${!query ? `<div class="cmdk-jumps"><span class="cmdk-jump-lbl">快速直达</span>${quickSections.map(([id, lbl]) => `<button type="button" class="cmdk-jump-pill" data-cmdk-sec="${id}">${escapeHtml(lbl)}</button>`).join('')}</div>` : ''}<div class="cmdk-results" id="cmdk-results">${renderCmdkResultRows(items, activeIdx, query, { fmtNum, escapeHtml, revealed })}</div><div class="cmdk-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> 切换</span><span><kbd>Enter</kbd> 打开单场透视</span><span><kbd>Ctrl+K</kbd> 随时唤起</span></div></div></div>`;
@@ -92,65 +92,4 @@ export function renderConvTagModal(data, convId, { escapeHtml, revealed = false 
   const techLine = (conv.workTechTags || []).join(' · ') || '对话行为特征';
   const confLine = conv.workConfidenceNote || '自动识别';
   return `<div class="modal-backdrop" id="conv-tag-backdrop"><div class="modal-dialog tag-dialog" role="dialog" aria-modal="true" aria-label="调整单场对话实作领域"><div class="modal-head"><div><div class="modal-title">${uiIcon('tag', 15)} <span>单场对话领域</span> <span class="sec-chip">${escapeHtml(dispName)}</span></div><div class="modal-sub">${escapeHtml(confLine)} · ${escapeHtml(techLine)} · 仅改本场（0 额度）</div></div><button type="button" class="btn ghost icon-btn" id="btn-conv-tag-close" title="关闭">${uiIcon('close', 14)}</button></div><div class="dom-pick-grid">${catalog.map((c) => `<button type="button" class="dom-pick-pill ${curKey === c.key ? 'active' : ''}" data-set-conv-dom="${escapeHtml(c.key)}" title="${escapeHtml(c.desc || '')}"><i style="background:${escapeHtml(c.color || '#3de066')}"></i><span>${escapeHtml(c.label)}</span></button>`).join('')}</div><div class="dom-custom-row"><input type="text" id="conv-tag-custom" class="dom-custom-input" maxlength="600" value="${escapeHtml(customVal)}" placeholder="自定义领域（或粘贴 {&quot;保密对话 #1&quot;:&quot;分类&quot;} 批量覆盖）" /><button type="button" class="btn primary" id="btn-conv-tag-save">保存</button><button type="button" class="btn subtle" id="btn-conv-tag-reset">恢复自动</button></div><div class="dom-custom-row"><button type="button" class="btn subtle" id="btn-conv-batch-copy" title="复制 Top 对话纯行为指纹给当前对话 AI，一次性输出 JSON 后粘贴上方保存">${uiIcon('copy', 12)} 复制 Top 对话脱敏指纹（供 AI 批量归类）</button></div></div></div>`;
-}
-
-export function buildMarkdownReport(data, fmtNum) {
-  const s = data.summary || {};
-  const peak = data.peakDay || {};
-  const chrono = data.chronotype || {};
-  const fin = data.finops || {};
-  const ch = data.contextHealth || {};
-  const auto = data.autonomy || {};
-  const pp = data.promptPhrases || {};
-  const mom = data.momentum || {};
-  const models = (data.models || []).slice(0, 5);
-  const files = (data.hotFiles || []).slice(0, 5);
-  const convs = (data.topConvs || []).slice(0, 5);
-  const topRules = (pp.rules || []).slice(0, 5);
-  const topRule0 = topRules[0];
-  const ai = data.aiPhrases || {};
-  const aiTop3 = (ai.rules || []).slice(0, 3);
-  const winDays = Number(data.windowDays || 0);
-  const winLbl = winDays === 7 ? '近 7 天' : winDays === 30 ? '近 30 天' : '全周期';
-  const unlocked = (data.achievements || []).filter((b) => b.unlocked);
-  const topBadges = [...unlocked].sort((a, b) => Number(b.level || 0) - Number(a.level || 0) || Number(b.pct || 0) - Number(a.pct || 0)).slice(0, 5);
-
-  const deltaTxt =
-    mom.freshDeltaPct !== null && mom.freshDeltaPct !== undefined
-      ? `${mom.freshDeltaPct >= 0 ? '+' : ''}${mom.freshDeltaPct}%`
-      : '—';
-
-  return [
-    `# Antigravity AI 工程战绩报告 [${winLbl}] (${data.firstDate || ''} ~ ${data.lastDate || ''})`,
-    ``,
-    `## 核心战力总览`,
-    `- **统计范围**：${winLbl} · 活跃 ${s.activeDays || 0} 天（当前连击 ${s.currentStreak || 0} 天 / 历史最长 ${s.longestStreak || 0} 天）`,
-    `- **交互规模**：${(s.totalCalls || 0).toLocaleString()} 轮 · 主对话 ${s.mainConvs || 0} 场 + 子代理 ${s.subConvs || 0} 个`,
-    `- **算力吞吐**：净消耗 ${fmtNum(s.totalFresh)} · 生成输出 ${fmtNum(s.totalOutput)}（缓存命中 ${s.cacheHitRate || 0}% · 总吞吐 ${fmtNum(s.totalProcessed)}）`,
-    `- **工程落盘**：源码编辑写入 ${(data.tools?.writes || 0).toLocaleString()} 次 · 编辑一次命中率 ${data.leverage?.editHitRate ?? 100}% · 触达独立文件 ${(data.summary?.uniqueFilesCount || 0).toLocaleString()} 个`,
-    `- **近 7 日动量**：${deltaTxt}（作息人格：${chrono.title || ''}）`,
-    `- **巅峰单日**：${peak.date || '—'} · 净耗 ${fmtNum(peak.fresh || 0)} · ${(peak.calls || 0).toLocaleString()} 次交互`,
-    ``,
-    `## 单指令自主续航 & 高频指令词`,
-    `- **纯活跃自主续航**：实测 ${(auto.totalRuns || 0).toLocaleString()} 次推进 · P50 ${auto.p50Min || 0}m / P90 ${auto.p90Min || 0}m / **最长 ${auto.maxMin || 0}m**（≥5m 深潜 ${auto.longRunsCount || 0} 次 · 并发峰值 ${auto.maxParallelTools || 1} 工具/步）`,
-    topRule0 ? `- **#1 高频指令词**：\`${topRule0.label}\`（发送 ${topRule0.count} 次 · 均撬动 ${topRule0.avgMin}m / ${topRule0.avgTools} 工具）` : `- **高频指令词**：暂无统计`,
-    aiTop3.length ? `- **Gemini 回复高频词**：共 ${(ai.totalReplies || 0).toLocaleString()} 条回复（均 ${ai.avgChars || 0} 字 · ${ai.boldPct || 0}% 爱加粗）· Top 3：${aiTop3.map((r) => `\`${r.label}\`(${r.pct}%)`).join('、')}` : `- **Gemini 回复高频词**：暂无统计`,
-    ...topRules.map((r, i) => `  ${i + 1}. **${r.label}**：${r.count} 次 (${r.pct}%) · 均 ${r.avgMin}m / ${r.avgTools} 工具`),
-    ``,
-    `## 上下文体检 & API 参照`,
-    `- **单场峰值上下文**：${fmtNum(ch.maxCtx || 0)}（P90 ${fmtNum(ch.p90PeakCtx || 0)} · 自动压缩 ${ch.totalCheckpoints || 0} 次 · 500K+ 会话 ${ch.heavyConvsCount || 0} 场）`,
-    `- **同级 API 等效参照**：无缓存原价参照 $${fin.totalWithoutCacheUsd || 0} → 缓存后等效 $${fin.totalActualUsd || 0}（**缓存抵扣 $${fin.totalSavedUsd || 0} / -${fin.savedPct || 0}%**）`,
-    ``,
-    `## 主力模型舰队 Top 5`,
-    ...models.map((m, i) => `${i + 1}. **${m.displayName || m.model}**：占比 ${m.sharePct}% · 净耗 ${fmtNum(m.fresh)} · 缓存 ${m.cacheHitRate}% · ${(m.calls || 0).toLocaleString()} 轮`),
-    ``,
-    `## 高频热点源码 Top 5`,
-    ...files.map((f, i) => `${i + 1}. \`${f.name}\` (${f.lang})：${f.total} 次（读 ${f.reads} / 改 ${f.writes}）`),
-    ``,
-    `## 史诗级战局 Top 5`,
-    ...convs.map((c, i) => `${i + 1}. **${c.title}** (${c.workspace || '默认工作区'})：净耗 ${fmtNum(c.fresh)} · ${(c.calls || 0).toLocaleString()} 轮`),
-    ``,
-    `## 荣耀勋章 Top 5（已解锁 ${unlocked.length}/${(data.achievements || []).length} 枚）`,
-    ...topBadges.map((b, i) => `${i + 1}. **${b.title}** — Lv.${b.level} ${b.tier}（${b.cur}${b.unit}）`),
-  ].join('\n');
 }

@@ -1,3 +1,4 @@
+import { bindPosterPreview } from './visual/poster_preview.js';
 import {
   App,
   applyDocumentTheme,
@@ -43,11 +44,10 @@ import {
   renderPulseRadarSection,
   buildHourlyFocusHtml,
   renderHourlySection,
-  renderModelsSection,
 } from './components/kpi_pulse.js';
 import {
   applyLiveGranularityDom,
-  buildDayStripInnerHtml,
+  normalizeHeatmapMetric,
   renderHeatmapSection,
   renderAchievementsSection,
   renderBadgeModal,
@@ -55,39 +55,62 @@ import {
 } from './components/heatmap_grid.js';
 import {
   renderLangDnaRibbon,
-  renderEngineeringInner,
-  renderEngineeringSection,
+  bindLanguageZoo,
+  renderBattlegroundsCard,
+  renderWeeklyTrendsCard,
   bindBattlePileCanvas,
-  generatePosterDataUrl,
+  bindElementTrendsEvents,
+  generatePosterCanvas,
   renderPosterModal,
 } from './components/engineering.js';
 import {
   renderInsightsFinopsSection,
   renderArsenalSection,
-  renderAutonomySection,
 } from './components/insights.js';
+import {
+  renderWorldTreeSection,
+  bindWorldTreeCanvas,
+} from './visual/world_tree.js';
+import { bindCashCannonStage } from './visual/cash_cannon.js';
 import {
   renderSessionModal,
   renderCommandPaletteModal,
   renderCmdkResultRows,
   renderConvTagModal,
   getFilteredCmdkConvs,
-  buildMarkdownReport,
 } from './components/session_modal.js';
 import { renderStoriesModal } from './components/stories_modal.js';
 import { renderUpdateModal, resolveInstallCommand } from './components/update_modal.js';
-import { renderLiveSection, renderLiveInner } from './components/live_cockpit.js';
+import { renderLiveSection, renderLiveInner, renderLiveStageHtml } from './components/live_cockpit.js';
 import { bindCurveInteractions } from './visual/live_curve_chart.js';
+import { bindRhythmStages } from './visual/rhythm_stage.js';
+import { setSceneHostSurface, setSceneModalBlocked } from './visual/scene.js';
 
 const APP_VERSION = '3.5.1';
 const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
 const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 
+const HM_METRIC_LS_KEY = 'ag-token-heatmap:hm-metric';
+function readLocalHeatmapMetric() {
+  try {
+    return normalizeHeatmapMetric(localStorage.getItem(HM_METRIC_LS_KEY));
+  } catch {
+    return 'fresh';
+  }
+}
+function writeLocalHeatmapMetric(m) {
+  try {
+    localStorage.setItem(HM_METRIC_LS_KEY, m);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 const state = {
   data: null,
   selectedDate: null,
   rangeMode: 'auto',
-  heatmapMetric: 'fresh',
+  heatmapMetric: readLocalHeatmapMetric(),
   granularity: readLocalGranularity() ?? 50,
   prefsDirty: false,
   themeMode: readLocalTheme() || 'auto',
@@ -108,6 +131,7 @@ const state = {
   flipResult: null,
   flipError: '',
   medalsExpanded: false,
+  medalCategory: 'all',
   pinnedBadges: readPinnedBadges(),
   pinnedDirty: false,
   collapsedSections: readLocalCollapsedSections(),
@@ -121,14 +145,11 @@ const state = {
   editingConvId: null,
   busy: false,
   errorMsg: '',
-  posterUrl: '',
+  posterCanvas: null,
   posterLayout: 'portrait',
   posterTheme: 'dark',
   posterPrivacy: false,
   posterAnnual: false,
-  posterStatus: '',
-  posterError: '',
-  posterCopied: false,
   activeRadarKey: '',
   kpiStep: 0,
   updateModalOpen: false,
@@ -137,8 +158,17 @@ const state = {
   updateInfo: null,
   updateNotice: '',
   updateErr: '',
-  liveScope: 'running',
+  liveScope: 'recent',
+  liveSort: 'recent',
+  livePage: 0,
+  liveExcludeArchived: false,
+  pileColorMode: 'cosmic',
+  wtProgress: 1,
+  wtSpeed: 1,
+  liveWeather: null,
+  cashFiredUsd: 0,
   liveSelectedId: '',
+  liveCurveLoadingId: '',
   liveCompareId: '',
   liveLens: 'cum',
   livePollEnabled: true,
@@ -151,7 +181,24 @@ const state = {
   liveCurveCache: {},
   modalCurveLens: 'cum',
   modalCurveZoom: [0, 1],
+  pileDropSeq: 1,
 };
+let _playedPileDropSeq = 0;
+let _battlePileCtrl = null;
+let _rhythmCtrl = null;
+let _lastLiveFingerprint = '';
+
+function buildLiveFingerprint(payload, selectedId) {
+  if (!payload || !Array.isArray(payload.sessions)) return '';
+  const c = payload.counts || {};
+  const rowsSig = payload.sessions
+    .slice(0, 12)
+    .map((s) => `${s.id}:${s.runState || ''}:${s.fresh || 0}:${s.ctxCurrent || 0}`)
+    .join(',');
+  const sc = payload.selectedCurve;
+  const scSig = sc ? `${sc.id}:${sc.totalFresh || 0}:${sc.ctxCurrent || 0}:${sc.lastTs || 0}` : '';
+  return `${payload.connected ? 1 : 0}|${c.running || 0}|${c.total || 0}|${selectedId || ''}|${rowsSig}|${scSig}`;
+}
 
 function hydratePrefsFromData(data) {
   if (!state.prefsDirty) {
@@ -210,6 +257,8 @@ function updateExpandAllBtn() {
     btn.style.display = cnt > 0 ? '' : 'none';
     const lbl = btn.querySelector('span');
     if (lbl) lbl.textContent = `展开全部(${cnt})`;
+    const utils = btn.closest('.cockpit-utils');
+    if (utils) utils.style.display = cnt > 0 ? '' : 'none';
   }
 }
 
@@ -245,6 +294,7 @@ function initCollapsibleModules(scope) {
       hideSmartTooltip(true);
       animateModuleCollapse(sec, nextCol, () => {
         if (!nextCol) syncAllIndicators(sec, { immediate: true });
+        syncPanelTimers();
       });
     };
     if (!btn) {
@@ -365,57 +415,65 @@ function setActiveNavPill(activeId, { scrollPill = false } = {}) {
   }
 }
 
-function jumpToSection(id, clickedBtn = null) {
+let cancelNavHint;
+function hintCollapsedButtons(target, waitForScroll) {
+  cancelNavHint?.();
+  const buttons = target.querySelectorAll('.mod-toggle-btn[aria-expanded="false"]');
+  if (!buttons.length) return;
+  let timer;
+  const clear = () => {
+    clearTimeout(timer);
+    document.removeEventListener('scrollend', show);
+    buttons.forEach(btn => btn.classList.remove('nav-hint'));
+    cancelNavHint = null;
+  };
+  const show = () => {
+    clearTimeout(timer);
+    document.removeEventListener('scrollend', show);
+    buttons.forEach(btn => {
+      if (btn.isConnected && btn.getAttribute('aria-expanded') === 'false') btn.classList.add('nav-hint');
+    });
+    timer = setTimeout(clear, 1400);
+  };
+  cancelNavHint = clear;
+  if (waitForScroll) {
+    document.addEventListener('scrollend', show, { once: true });
+    timer = setTimeout(show, 900);
+  } else show();
+}
+
+function jumpToSection(id) {
   if (!id) return;
   const target = document.getElementById(id);
-  if (target) {
-    // Auto-expand collapsed target section (or its collapsed child module)
-    const collapsedMod = target.matches?.('[data-mod-id].is-collapsed')
-      ? target
-      : target.querySelector?.('[data-mod-id].is-collapsed');
-    if (collapsedMod) {
-      const modId = collapsedMod.getAttribute('data-mod-id');
-      if (modId) {
-        const curSet = new Set(state.collapsedSections || []);
-        curSet.delete(modId);
-        persistCollapsedSections([...curSet]);
-        initCollapsibleModules(target);
-      }
-    }
-  }
+  if (!target) return;
   _navLockId = id;
   _navLockUntil = performance.now() + 950;
   setActiveNavPill(id, { scrollPill: true });
   hideSmartTooltip(true);
-  if (!target) return;
   const navEl = document.querySelector('.cockpit-nav');
   const navOffset = (navEl ? navEl.getBoundingClientRect().height : 46) + 18;
   const targetY = Math.max(0, Math.round(target.getBoundingClientRect().top + window.scrollY - navOffset));
-  window.scrollTo({
-    top: targetY,
-    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-  });
+  const top = Math.min(targetY, Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
+  const smooth = !prefersReducedMotion() && Math.abs(window.scrollY - top) > 1;
+  hintCollapsedButtons(target, smooth);
+  window.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' });
 }
 
 function renderCockpitNav() {
   const navItems = [
     ['kpi-bar', '总览'],
     ['sec-heatmap', '热力图'],
-    ['sec-insights', '洞察参照'],
-    ['sec-arsenal', '武器库'],
-    ['sec-engineering', '史诗战局'],
-    ['sec-autonomy', '自主续航'],
-    ['sec-live', '实时曲线'],
-    ['sec-medals', '成就殿堂'],
-    ['sec-rhythm', '作息模型'],
-  ];
-  const winOpts = [
-    [0, '全周期'],
-    [30, '30天'],
-    [7, '7天'],
+    ['sec-world-tree', '世界树'],
+    ['sec-insights', '等效金库'],
+    ['sec-arsenal', '兵器领域'],
+    ...(state.data?.languages?.length ? [['sec-lang-dna', '语言动物园']] : []),
+    ['sec-engineering', '星海×曲线'],
+    ['sec-eng-trends-wrap', '元素展柜'],
+    ...(state.data?.achievements?.length ? [['sec-medals', '成就殿堂']] : []),
+    ['sec-rhythm', '作息节律'],
   ];
   const cur = state.activeSection || 'kpi-bar';
-  const curWin = Number(state.windowDays || 0);
+  const collapsedCnt = (state.collapsedSections || []).length;
   return `
     <nav class="cockpit-nav" aria-label="驾驶舱快速导航">
       <div class="cockpit-pills" data-seg-id="cockpit-nav" role="tablist" aria-label="板块导航">
@@ -426,18 +484,8 @@ function renderCockpitNav() {
           )
           .join('')}
       </div>
-      <div class="cockpit-utils">
-        <button type="button" class="cockpit-util-btn expand-all-btn" id="btn-expand-all" style="${(state.collapsedSections || []).length ? '' : 'display:none'}" title="一键展开所有已收起模块">${uiIcon('layers', 12)} <span>展开全部(${(state.collapsedSections || []).length})</span></button>
-        <div class="range-switch win-switch" data-seg-id="global-win" role="tablist" aria-label="全局统计时间窗">
-          ${winOpts
-            .map(
-              ([wd, lbl]) =>
-                `<button type="button" class="range-btn ${curWin === wd ? 'active' : ''}" role="tab" aria-selected="${curWin === wd ? 'true' : 'false'}" data-win-days="${wd}">${escapeHtml(lbl)}</button>`
-            )
-            .join('')}
-        </div>
-        <button type="button" class="cockpit-util-btn" id="btn-open-cmdk" title="搜索任意对话、日期或工作区 (Ctrl+K)">${uiIcon('search', 12)} <span>搜战局</span> <kbd>⌘K</kbd></button>
-        <button type="button" class="cockpit-util-btn" id="btn-export-md" title="一键复制或导出 Markdown 研发战绩周报">${uiIcon('exportMd', 12)} <span>导出战报</span></button>
+      <div class="cockpit-utils" style="${collapsedCnt ? '' : 'display:none'}">
+        <button type="button" class="cockpit-util-btn expand-all-btn" id="btn-expand-all" style="${collapsedCnt ? '' : 'display:none'}" title="一键展开所有已收起模块">${uiIcon('layers', 12)} <span>展开全部(${collapsedCnt})</span></button>
       </div>
     </nav>
   `;
@@ -445,18 +493,7 @@ function renderCockpitNav() {
 
 let _bootPlayed = false;
 
-function render() {
-  const root = document.getElementById('app');
-  if (!root) return;
-
-  const data = state.data;
-  if (!data) {
-    root.innerHTML = `<div class="shell"><div class="empty">正在汇总历史对话日志…</div></div>`;
-    return;
-  }
-
-  const s = data.summary || {};
-  const effTheme = resolveEffectiveTheme();
+function updateButtonState(){
   const upd = state.updateInfo;
   const hasNew = Boolean(upd?.has_update && !upd?.restart_required);
   const restartReq = Boolean(upd?.restart_required);
@@ -478,6 +515,35 @@ function render() {
       ? uiIcon('check', 14)
       : uiIcon('update', 14);
 
+  return {updBtnCls,updTip,updInner};
+}
+function syncUpdateButton(){
+  const button=document.getElementById('btn-update');
+  if(!button)return;
+  const {updBtnCls,updTip,updInner}=updateButtonState();
+  if(button.className!==updBtnCls){
+    button.className=updBtnCls;
+    button.innerHTML=updInner;
+  }
+  button.dataset.tip=updTip;
+  button.setAttribute('aria-label',updTip);
+}
+
+function render() {
+  _rhythmCtrl?.dispose?.();
+  _rhythmCtrl = null;
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  const data = state.data;
+  if (!data) {
+    root.innerHTML = `<div class="shell"><div class="empty">正在汇总历史对话日志…</div></div>`;
+    return;
+  }
+
+  const s = data.summary || {};
+  const effTheme = resolveEffectiveTheme();
+  const {updBtnCls,updTip,updInner}=updateButtonState();
   root.innerHTML = `
     ${renderMedalDefsSprite()}
     <div class="shell">
@@ -516,16 +582,19 @@ function render() {
         ${renderPulseRadarSection(data, { state })}
 
         <div id="sec-heatmap-wrap">${renderHeatmapSection(data, { state })}</div>
+        <div id="sec-world-tree-wrap">${renderWorldTreeSection(data, { state })}</div>
         <div id="sec-insights-wrap">${renderInsightsFinopsSection(data, state, { fmtNum, escapeHtml })}</div>
         <div id="sec-arsenal-wrap">${renderArsenalSection(data, state, { fmtNum, escapeHtml })}</div>
-        ${renderEngineeringSection(data, { state })}
-        <div id="sec-autonomy-wrap">${renderAutonomySection(data, state, { fmtNum, escapeHtml })}</div>
-        ${renderLiveSection(data, state)}
+        ${renderLangDnaRibbon(data, { state })}
+        <div class="battle-live-cluster" id="sec-engineering">
+          <div id="sec-eng-convs-wrap">${renderBattlegroundsCard(data, { state, effectiveTheme: effTheme })}</div>
+          ${renderLiveSection(data, state)}
+        </div>
+        <div id="sec-eng-trends-wrap">${renderWeeklyTrendsCard(data, { state })}</div>
         <div id="sec-medals-wrap">${renderAchievementsSection(data, { state })}</div>
 
-        <div class="split-2" id="sec-rhythm">
+        <div id="sec-rhythm">
           ${renderHourlySection(data, { state })}
-          ${renderModelsSection(data, { state })}
         </div>
       </main>
     </div>
@@ -559,12 +628,16 @@ function showToast(msg) {
   }, 2600);
 }
 
+let posterPreview;
 function renderModals() {
+  posterPreview?.dispose();
+  posterPreview = null;
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
   const data = state.data;
   if (!data) {
     modalRoot.innerHTML = '';
+    setSceneModalBlocked(false);
     return;
   }
 
@@ -595,6 +668,7 @@ function renderModals() {
   `;
 
   bindModalEvents(data);
+  setSceneModalBlocked(Boolean(modalRoot.querySelector('.modal-backdrop')));
   upgradeNativeTooltips(modalRoot);
   syncModalTransitions(modalRoot);
   syncAllIndicators(modalRoot);
@@ -619,7 +693,8 @@ async function openConvDetail(data, cid, { revealed = true } = {}) {
   renderModals();
   try {
     const res = await app.callServerTool({ name: 'get_session_detail', arguments: { conv_id: cid } });
-    if (res?.structuredContent?.id) {
+    if (state.data !== data || state.selectedConvId !== cid) return;
+    if (res?.structuredContent?.id === cid) {
       data.convDetails = data.convDetails || {};
       data.convDetails[cid] = res.structuredContent;
     } else {
@@ -627,11 +702,14 @@ async function openConvDetail(data, cid, { revealed = true } = {}) {
       state.selectedConvId = null;
     }
   } catch {
+    if (state.data !== data || state.selectedConvId !== cid) return;
     showToast('加载对话明细失败，请稍后重试');
     state.selectedConvId = null;
   } finally {
-    state.loadingConvId = null;
-    renderModals();
+    if (state.data === data && state.loadingConvId === cid) {
+      state.loadingConvId = null;
+      renderModals();
+    }
   }
 }
 
@@ -656,26 +734,76 @@ function bindConvClicks(scope, data) {
 
 const _MOD_RENDERERS = {
   'sec-heatmap': (d) => rerenderSection('sec-heatmap-wrap', renderHeatmapSection(d, { state }), d, bindHeatmapEvents),
-  'sec-insights-finops': (d) => rerenderSection('sec-insights-wrap', renderInsightsFinopsSection(d, state, { fmtNum, escapeHtml }), d, bindConvClicks),
-  'sec-arsenal-proj': (d) => rerenderSection('sec-arsenal-wrap', renderArsenalSection(d, state, { fmtNum, escapeHtml }), d),
-  'sec-autonomy': (d) => rerenderSection('sec-autonomy-wrap', renderAutonomySection(d, state, { fmtNum, escapeHtml }), d),
-  'sec-eng-convs': (d) =>
-    rerenderSection('sec-engineering', renderEngineeringInner(d, { state }), d, (wrap, dd) => {
+  'sec-insights-brief': (d) =>
+    rerenderSection('sec-insights-wrap', renderInsightsFinopsSection(d, state, { fmtNum, escapeHtml }), d, (wrap, dd) => {
       bindConvClicks(wrap, dd);
-      bindBattlePileCanvas(wrap, dd, {
-        state,
-        effectiveTheme: resolveEffectiveTheme(),
-        onOpenConv: (cid, rev) => openConvDetail(dd, cid, { revealed: rev }),
-      });
+      bindCashCannonStage(wrap, dd, { state, effectiveTheme: resolveEffectiveTheme() });
+    }),
+  'sec-insights-finops': (d) =>
+    rerenderSection('sec-insights-wrap', renderInsightsFinopsSection(d, state, { fmtNum, escapeHtml }), d, (wrap, dd) => {
+      bindConvClicks(wrap, dd);
+      bindCashCannonStage(wrap, dd, { state, effectiveTheme: resolveEffectiveTheme() });
+    }),
+  'sec-arsenal': (d) => rerenderSection('sec-arsenal-wrap', renderArsenalSection(d, state, { fmtNum, escapeHtml }), d),
+  'sec-eng-convs': (d) =>
+    rerenderSection('sec-eng-convs-wrap', renderBattlegroundsCard(d, { state, effectiveTheme: resolveEffectiveTheme() }), d, (wrap, dd) => {
+      bindBattlegroundsEvents(wrap, dd, { playDrop: false });
+    }),
+  'sec-eng-trends': (d) =>
+    rerenderSection('sec-eng-trends-wrap', renderWeeklyTrendsCard(d, { state }), d, (wrap, dd) => {
+      bindElementTrendsEvents(wrap, dd, { state, onModeChange: () => _MOD_RENDERERS['sec-eng-trends'](dd) });
     }),
   'sec-live': (d) => d && rerenderSection('sec-live', renderLiveInner(d, state), d, bindLiveEvents),
 };
 
+// Start periodic work only for modules in the viewport. Keep existing
+// observers across partial renders so a poll cannot restart its own timer.
+let motionObserver;
+const tracked=new Set(),inView=new Set();
+function trackAnimationVisibility(){
+  if(!motionObserver){
+    motionObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        const node=entry.target;
+        if(!tracked.has(node))continue;
+        const seen=entry.isIntersecting&&entry.intersectionRatio>0;
+        if(seen)inView.add(node);else inView.delete(node);
+        node.classList.toggle('motion-asleep',!seen);
+        node.classList.toggle('motion-awake',seen);
+      }
+      syncPanelTimers();
+    },{threshold:[0,.001]});
+    document.addEventListener('visibilitychange',syncPanelTimers);
+  }
+  for(const el of tracked)if(!el.isConnected){
+    motionObserver.unobserve(el);tracked.delete(el);inView.delete(el);
+  }
+  for(const el of document.querySelectorAll('#sec-eng-trends,#sec-live,#sec-medals,#sec-rhythm,#kpi-bar')){
+    if(tracked.has(el))continue;
+    tracked.add(el);motionObserver.observe(el);
+  }
+  syncPanelTimers();
+}
+function syncPanelTimers(){
+  const shown=id=>!document.hidden&&inView.has(document.getElementById(id));
+  if(shown('kpi-bar')&&!document.getElementById('kpi-bar').classList.contains('is-collapsed'))startKpiTicker();
+  else{clearInterval(tickerTimer);tickerTimer=null}
+  if(shown('sec-live')&&!document.getElementById('sec-live').classList.contains('is-collapsed')&&state.livePollEnabled!==false)startLivePoller();
+  else{clearInterval(_livePollTimer);_livePollTimer=null}
+}
 function rerenderSection(id, html, data, bindExtra) {
   const wrap = document.getElementById(id);
   if (!wrap) return;
+  const prevQueue = id==='sec-live' && wrap.querySelector('.live-queue');
+  const prevScroll = prevQueue?.scrollTop;
+  const prevFirst = prevQueue?.firstElementChild?.dataset.liveSelect;
   wrap.innerHTML = html;
+  if (prevScroll) {
+    const queue = wrap.querySelector('.live-queue');
+    if (queue && queue.firstElementChild?.dataset.liveSelect===prevFirst) queue.scrollTop=prevScroll;
+  }
   if (bindExtra) bindExtra(wrap, data);
+  trackAnimationVisibility();
   bindEyeEvents(wrap, data);
   initCollapsibleModules(wrap);
   upgradeNativeTooltips(wrap);
@@ -699,33 +827,25 @@ function bindEyeEvents(scope, data) {
 }
 
 function selectDayPartial(data, dayKey) {
-  if (!dayKey) return;
-  state.selectedDate = dayKey;
-  document.querySelectorAll('.sq[data-day]').forEach((sq) => {
-    sq.classList.toggle('selected', sq.getAttribute('data-day') === dayKey);
-  });
-  const dayStrip = document.querySelector('.day-strip');
-  if (dayStrip) {
-    dayStrip.innerHTML = buildDayStripInnerHtml(data, dayKey, isModuleRevealed(state, 'sec-heatmap'));
-    dayStrip.querySelectorAll('.day-jump-btns [data-day]').forEach((btn) => {
-      btn.addEventListener('click', () => selectDayPartial(data, btn.getAttribute('data-day')));
-    });
-    bindConvClicks(dayStrip, data);
-    upgradeNativeTooltips(dayStrip);
-    hideSmartTooltip(true);
-  }
+  state.selectedDate = dayKey || null;
+  rerenderHeatmap(data);
 }
 
 function bindHeatmapEvents(scope, data) {
   if (!scope) return;
+  scope.querySelector('[data-close-day]')?.addEventListener('click',()=>selectDayPartial(data,null));
   scope.querySelectorAll('[data-day]').forEach((el) => {
-    el.addEventListener('click', () => selectDayPartial(data, el.getAttribute('data-day')));
+    el.addEventListener('click', () => {
+      const key=el.dataset.day;
+      selectDayPartial(data, el.matches('.sq') && state.selectedDate===key ? null : key);
+    });
   });
   scope.querySelectorAll('[data-hm-metric]').forEach((el) => {
     el.addEventListener('click', () => {
-      const m = el.getAttribute('data-hm-metric') || 'fresh';
+      const m = normalizeHeatmapMetric(el.getAttribute('data-hm-metric'));
       if (m === state.heatmapMetric) return;
       state.heatmapMetric = m;
+      writeLocalHeatmapMetric(m);
       rerenderHeatmap(data);
     });
   });
@@ -755,8 +875,7 @@ function bindHeatmapEvents(scope, data) {
 
 const rerenderHeatmap = (d) => _MOD_RENDERERS['sec-heatmap'](d);
 const rerenderInsights = (d) => _MOD_RENDERERS['sec-insights-finops'](d);
-const rerenderArsenal = (d) => _MOD_RENDERERS['sec-arsenal-proj'](d);
-const rerenderAutonomy = (d) => _MOD_RENDERERS['sec-autonomy'](d);
+const rerenderArsenal = (d) => _MOD_RENDERERS['sec-arsenal'](d);
 const rerenderEngineering = (d) => _MOD_RENDERERS['sec-eng-convs'](d);
 
 async function applyConvDomainTag(data, convId, nextTag) {
@@ -790,13 +909,15 @@ async function applyConvDomainTag(data, convId, nextTag) {
   renderModals();
 
   try {
-    const oldDetails = state.data?.convDetails || {};
+    const initial = state.data;
+    const oldDetails = initial?.convDetails || {};
     await app.callServerTool({ name: 'save_ui_prefs', arguments: { conv_tags: patchMap } });
+    if (state.data !== initial) return;
     const freshRes = await app.callServerTool({
       name: 'get_heatmap_data',
       arguments: { window_days: Number(state.windowDays || 0) },
     });
-    if (freshRes?.structuredContent?.days) {
+    if (state.data === initial && freshRes?.structuredContent?.days) {
       state.data = freshRes.structuredContent;
       const sid = state.selectedConvId;
       if (sid && oldDetails[sid]?.curve) {
@@ -836,35 +957,30 @@ async function applyConvDomainTag(data, convId, nextTag) {
   showToast(rawTxt ? '已更新对话领域标签' : '已恢复自动识别');
 }
 
-let _replayTimer = null;
+let replayAnimation;
 function stopCurveReplay() {
-  if (_replayTimer) {
-    clearInterval(_replayTimer);
-    _replayTimer = null;
-  }
-  state.liveReplayActive = false;
-  state.liveReplayFrac = null;
+  replayAnimation?.cancel();
+  replayAnimation=null;
+  state.liveReplayActive=false;
+  state.liveReplayFrac=null;
 }
-
 function toggleCurveReplay(data) {
-  if (state.liveReplayActive) {
-    stopCurveReplay();
-    rerenderLive(data);
-    return;
+  if(state.liveReplayActive){
+    stopCurveReplay();rerenderLiveStageOnly(data);return;
   }
-  state.liveReplayActive = true;
-  state.liveReplayFrac = 0.04;
-  rerenderLive(data);
-  const tStart = performance.now();
-  const durMs = 3000;
-  _replayTimer = setInterval(() => {
-    const prog = Math.min(1, (performance.now() - tStart) / durMs);
-    state.liveReplayFrac = 0.04 + prog * 0.96;
-    if (prog >= 1) {
-      stopCurveReplay();
-    }
-    rerenderLive(data);
-  }, 45);
+  state.liveReplayActive=true;
+  rerenderLiveStageOnly(data);
+  const graph=document.querySelector('#sec-live .live-curve-svg');
+  if(!graph){stopCurveReplay();return}
+  // Keep the full axes and one SVG in memory. Clip just the series as it grows.
+  const group=graph.querySelector('.curve-reveal')||graph;
+  const animation=group.animate([{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0% 0 0)'}],
+    {duration:3000,easing:'linear'});
+  replayAnimation=animation;
+  animation.onfinish=()=>{
+    if(replayAnimation!==animation)return;
+    stopCurveReplay();rerenderLiveStageOnly(state.data||data);
+  };
 }
 
 function getActiveLiveCurve(data) {
@@ -880,7 +996,7 @@ function focusPromptTurnZoom(data, turnId, startStep, endStep) {
   if (!tid || state.liveFocusTurnId === tid) {
     state.liveFocusTurnId = 0;
     state.liveZoomRange = [0, 1];
-    rerenderLive(data);
+    rerenderLiveStageOnly(data);
     return;
   }
   const curve = getActiveLiveCurve(data);
@@ -908,7 +1024,7 @@ function focusPromptTurnZoom(data, turnId, startStep, endStep) {
   const loF = Math.max(0, posFor(i0));
   const hiF = Math.min(1, Math.max(loF + 0.06, posFor(i1)));
   state.liveZoomRange = [loF, hiF];
-  rerenderLive(data);
+  rerenderLiveStageOnly(data);
 }
 
 async function fetchSingleCurve(data, cid, extra = {}) {
@@ -923,7 +1039,7 @@ async function fetchSingleCurve(data, cid, extra = {}) {
       },
     });
     const curve = res?.structuredContent;
-    if (curve?.id) {
+    if (state.data === data && curve?.id === cid) {
       state.liveCurveCache = state.liveCurveCache || {};
       state.liveCurveCache[curve.id] = curve;
       return curve;
@@ -937,33 +1053,44 @@ async function syncLiveSessions({ silent = false } = {}) {
   if (!data || state.liveBusy) return;
   state.liveBusy = true;
   try {
+    const scope = state.liveScope === 'running' ? 'running' : 'recent';
+    const sortBy = state.liveSort === 'fresh' ? 'fresh' : 'recent';
     const res = await app.callServerTool({
       name: 'get_live_sessions',
       arguments: {
-        scope: state.liveScope || 'running',
-        sort_by: 'fresh',
+        scope,
+        sort_by: sortBy,
         sort_dir: 'desc',
         include_subagents: true,
         selected_id: state.liveSelectedId || '',
-        pin_running: true,
+        pin_running: sortBy !== 'fresh',
+        exclude_archived: Boolean(state.liveExcludeArchived),
       },
     });
+    if (state.data !== data) return;
     const livePayload = res?.structuredContent;
     if (livePayload && Array.isArray(livePayload.sessions)) {
       data.liveSessions = livePayload;
       if (livePayload.selectedCurve?.id) {
         state.liveCurveCache = state.liveCurveCache || {};
         state.liveCurveCache[livePayload.selectedCurve.id] = livePayload.selectedCurve;
-        if (!state.liveSelectedId || !livePayload.sessions.some((s) => s.id === state.liveSelectedId)) {
+        if (!state.liveSelectedId) {
           state.liveSelectedId = livePayload.selectedCurve.id;
         }
       }
-      if (!silent || (!state.liveReplayActive && !state.cmdkOpen && !state.posterUrl && !state.storiesOpen)) {
+      const nextFp = buildLiveFingerprint(livePayload, state.liveSelectedId);
+      const changed = nextFp !== _lastLiveFingerprint;
+      _lastLiveFingerprint = nextFp;
+      if (changed && (!silent || (!state.liveReplayActive && !state.cmdkOpen && !state.posterCanvas && !state.storiesOpen))) {
         rerenderLive(data);
+        if (_battlePileCtrl && livePayload.sessions.some(s=>!_battlePileCtrl.has(s.id))) {
+          _MOD_RENDERERS['sec-eng-convs'](data);
+        }
+        syncBattleLinkedHighlight(state.liveSelectedId, { pulse: false });
       }
     }
   } catch (err) {
-    if (!silent) showToast(`实时刷新失败：${err?.message || err}`);
+    if (state.data === data && !silent) showToast(`实时刷新失败：${err?.message || err}`);
   } finally {
     state.liveBusy = false;
   }
@@ -971,85 +1098,113 @@ async function syncLiveSessions({ silent = false } = {}) {
 
 const rerenderLive = (d) => _MOD_RENDERERS['sec-live'](d);
 
-function bindLiveEvents(scope, data) {
-  if (!scope) return;
-  scope.querySelectorAll('[data-live-select]').forEach((el) => {
-    const pick = async () => {
-      const cid = el.getAttribute('data-live-select');
-      if (!cid) return;
-      stopCurveReplay();
-      state.liveSelectedId = cid;
-      state.liveZoomRange = [0, 1];
-      state.liveZoomCurve = null;
-      state.liveFocusTurnId = 0;
-      if (state.liveCompareId === cid) state.liveCompareId = '';
-      rerenderLive(data);
-      if (!state.liveCurveCache?.[cid] || data.liveSessions?.selectedCurve?.id !== cid) {
-        await fetchSingleCurve(data, cid);
-        rerenderLive(data);
-      }
-    };
-    el.addEventListener('click', (e) => {
-      if (e.target.closest('[data-live-compare]')) return;
-      pick();
-    });
-    el.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        pick();
-      }
-    });
+function rerenderLiveStageOnly(data) {
+  if(replayAnimation)stopCurveReplay();
+  const sec = document.getElementById('sec-live');
+  const stage = sec?.querySelector('.live-stage');
+  if (!sec || !stage) {
+    rerenderLive(data);
+    return;
+  }
+  const selId = state.liveSelectedId || data?.liveSessions?.selectedId || '';
+  const cmpId = state.liveCompareId && state.liveCompareId !== selId ? state.liveCompareId : '';
+  sec.querySelectorAll('.live-row[data-live-select]').forEach((row) => {
+    const rid = row.getAttribute('data-live-select');
+    row.classList.toggle('is-selected', Boolean(selId && rid === selId));
+    row.classList.toggle('is-compare', Boolean(cmpId && rid === cmpId));
   });
+  stage.innerHTML = renderLiveStageHtml(data, state);
+  bindLiveStageEvents(stage, data);
+  upgradeNativeTooltips(stage);
+  syncAllIndicators(stage);
+  hideSmartTooltip(true);
+}
 
-  scope.querySelectorAll('[data-live-compare]').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const cid = btn.getAttribute('data-live-compare') || '';
-      if (!cid) return;
-      state.liveCompareId = state.liveCompareId === cid ? '' : cid;
-      rerenderLive(data);
-      if (state.liveCompareId && !state.liveCurveCache?.[state.liveCompareId]) {
-        await fetchSingleCurve(data, state.liveCompareId);
-        rerenderLive(data);
-      }
-    });
+function syncBattleLinkedHighlight(cid, { pulse = false } = {}) {
+  _battlePileCtrl?.setSelectedId?.(cid || '', { pulse });
+}
+
+async function selectLinkedConversation(data, cid, { source = 'live' } = {}) {
+  if (!data || !cid) return;
+  stopCurveReplay();
+  state.liveSelectedId = cid;
+  state.liveZoomRange = [0, 1];
+  state.liveZoomCurve = null;
+  state.liveFocusTurnId = 0;
+  if (state.liveCompareId === cid) state.liveCompareId = '';
+
+  syncBattleLinkedHighlight(cid, { pulse: source === 'live' });
+
+  const hasCached = Boolean(state.liveCurveCache?.[cid] || data.liveSessions?.selectedCurve?.id === cid);
+  if (!hasCached) {
+    state.liveCurveLoadingId = cid;
+  }
+  rerenderLiveStageOnly(data);
+
+
+  if (!hasCached) {
+    await fetchSingleCurve(data, cid);
+    if (state.data !== data) return;
+    if (state.liveCurveLoadingId === cid) state.liveCurveLoadingId = '';
+    if (state.liveSelectedId === cid) {
+      rerenderLiveStageOnly(data);
+    }
+  }
+}
+
+function bindBattlegroundsEvents(wrap, data, { playDrop = false } = {}) {
+  if (!wrap || !data) return;
+  _battlePileCtrl = bindBattlePileCanvas(wrap, data, {
+    state,
+    effectiveTheme: resolveEffectiveTheme(),
+    selectedId: state.liveSelectedId || data?.liveSessions?.selectedId || '',
+    colorMode: state.pileColorMode === 'lifecycle' ? 'lifecycle' : state.pileColorMode === 'model' ? 'model' : 'cosmic',
+    onSelectConv: (cid) => selectLinkedConversation(data, cid, { source: 'battle' }),
+    onOpenConv: (cid, rev) => openConvDetail(data, cid, { revealed: rev }),
+    playDrop,
+    onDropPlayed: () => {
+      _playedPileDropSeq = state.pileDropSeq;
+    },
   });
-
-  scope.querySelectorAll('[data-live-scope]').forEach((btn) => {
+  wrap.querySelectorAll('[data-pile-color]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const nextScope = btn.getAttribute('data-live-scope') || 'running';
-      if (nextScope === state.liveScope) return;
-      stopCurveReplay();
-      state.liveScope = nextScope;
-      state.liveZoomRange = [0, 1];
-      state.liveFocusTurnId = 0;
+      const rawMode = btn.getAttribute('data-pile-color');
+      const mode = rawMode === 'lifecycle' ? 'lifecycle' : rawMode === 'model' ? 'model' : 'cosmic';
+      if (mode === (state.pileColorMode || 'cosmic')) return;
+      state.pileColorMode = mode;
       const sw = btn.closest('[data-seg-id]');
       if (sw) {
-        sw.querySelectorAll('[data-live-scope]').forEach((b) => {
+        sw.querySelectorAll('[data-pile-color]').forEach((b) => {
           const isAct = b === btn;
           b.classList.toggle('active', isAct);
           b.setAttribute('aria-selected', isAct ? 'true' : 'false');
         });
         syncSlidingIndicator(sw);
       }
-      syncLiveSessions();
+      _battlePileCtrl?.setColorMode?.(mode);
     });
   });
+}
 
-  scope.querySelector('#btn-live-poll')?.addEventListener('click', () => {
-    state.livePollEnabled = !(state.livePollEnabled !== false);
-    rerenderLive(data);
-    if (state.livePollEnabled) syncLiveSessions({ silent: true });
-  });
-
-  scope.querySelectorAll('[data-live-lens]').forEach((btn) => {
+function bindLiveStageEvents(stage, data) {
+  if (!stage) return;
+  stage.querySelectorAll('[data-live-lens]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.liveLens = btn.getAttribute('data-live-lens') === 'ctx' ? 'ctx' : 'cum';
-      rerenderLive(data);
+      const nextLens = btn.getAttribute('data-live-lens') === 'ctx' ? 'ctx' : 'cum';
+      if (nextLens === state.liveLens) return;
+      stopCurveReplay();
+      state.liveLens = nextLens;
+      rerenderLiveStageOnly(data);
     });
   });
 
+  const locate=stage.querySelector('[data-locate-planet]');
+  locate?.addEventListener('click',()=>{
+    syncBattleLinkedHighlight(locate.dataset.locatePlanet,{pulse:true});
+    document.querySelector('[data-battle-pile]')?.scrollIntoView({block:'center',behavior:prefersReducedMotion()?'instant':'smooth'});
+  });
   const stepZoom = (factor) => {
+    stopCurveReplay();
     const [lo, hi] = Array.isArray(state.liveZoomRange) ? state.liveZoomRange : [0, 1];
     const span = hi - lo;
     const nextSpan = Math.max(0.05, Math.min(1, span * factor));
@@ -1070,24 +1225,24 @@ function bindLiveEvents(scope, data) {
       }
       state.liveZoomRange = [Math.max(0, nLo), Math.min(1, nHi)];
     }
-    rerenderLive(data);
+    rerenderLiveStageOnly(data);
   };
 
-  scope.querySelector('#btn-curve-zoom-in')?.addEventListener('click', () => stepZoom(0.65));
-  scope.querySelector('#btn-curve-zoom-out')?.addEventListener('click', () => stepZoom(1.5));
-  scope.querySelector('#btn-curve-zoom-reset')?.addEventListener('click', () => {
+  stage.querySelector('#btn-curve-zoom-in')?.addEventListener('click', () => stepZoom(0.65));
+  stage.querySelector('#btn-curve-zoom-out')?.addEventListener('click', () => stepZoom(1.5));
+  stage.querySelector('#btn-curve-zoom-reset')?.addEventListener('click', () => {
     state.liveZoomRange = [0, 1];
     state.liveFocusTurnId = 0;
-    rerenderLive(data);
+    rerenderLiveStageOnly(data);
   });
-  scope.querySelector('#btn-curve-replay')?.addEventListener('click', () => toggleCurveReplay(data));
-  scope.querySelector('#btn-clear-turn-focus')?.addEventListener('click', () => {
+  stage.querySelector('#btn-curve-replay')?.addEventListener('click', () => toggleCurveReplay(data));
+  stage.querySelector('#btn-clear-turn-focus')?.addEventListener('click', () => {
     state.liveFocusTurnId = 0;
     state.liveZoomRange = [0, 1];
-    rerenderLive(data);
+    rerenderLiveStageOnly(data);
   });
 
-  scope.querySelectorAll('[data-focus-turn]').forEach((btn) => {
+  stage.querySelectorAll('[data-focus-turn]').forEach((btn) => {
     btn.addEventListener('click', () => {
       focusPromptTurnZoom(
         data,
@@ -1098,31 +1253,139 @@ function bindLiveEvents(scope, data) {
     });
   });
 
-  bindCurveInteractions(scope, {
+  bindCurveInteractions(stage, {
     onZoomChange: (nextRange) => {
       stopCurveReplay();
       state.liveZoomRange = nextRange;
       if (nextRange[0] <= 0.005 && nextRange[1] >= 0.995) {
         state.liveFocusTurnId = 0;
       }
-      rerenderLive(data);
+      rerenderLiveStageOnly(data);
     },
   });
-  bindConvClicks(scope, data);
+  bindConvClicks(stage, data);
 }
 
-function selectHourPartial(data, hr) {
+function bindLiveEvents(scope, data) {
+  if (!scope) return;
+  scope.querySelectorAll('[data-live-select]').forEach((el) => {
+    const pick = () => {
+      const cid = el.getAttribute('data-live-select');
+      if (cid) selectLinkedConversation(data, cid, { source: 'live' });
+    };
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-live-compare]')) return;
+      pick();
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pick();
+      }
+    });
+  });
+
+  scope.querySelectorAll('[data-live-compare]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const cid = btn.getAttribute('data-live-compare') || '';
+      if (!cid) return;
+      state.liveCompareId = state.liveCompareId === cid ? '' : cid;
+      rerenderLiveStageOnly(data);
+      if (state.liveCompareId && !state.liveCurveCache?.[state.liveCompareId]) {
+        await fetchSingleCurve(data, state.liveCompareId);
+        if (state.data !== data) return;
+        rerenderLiveStageOnly(data);
+      }
+    });
+  });
+
+  scope.querySelectorAll('[data-live-sort]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextSort = btn.getAttribute('data-live-sort') === 'fresh' ? 'fresh' : 'recent';
+      if (nextSort === state.liveSort) return;
+      state.liveSort = nextSort;
+      state.livePage = 0;
+      const sw = btn.closest('[data-seg-id]');
+      if (sw) {
+        sw.querySelectorAll('[data-live-sort]').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
+        syncSlidingIndicator(sw);
+      }
+      rerenderLive(data);
+      syncLiveSessions({ silent: true });
+    });
+  });
+
+  scope.querySelectorAll('[data-live-scope]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextScope = btn.getAttribute('data-live-scope') === 'running' ? 'running' : 'recent';
+      if (nextScope === state.liveScope) return;
+      stopCurveReplay();
+      state.liveScope = nextScope;
+      state.livePage = 0;
+      state.liveZoomRange = [0, 1];
+      state.liveFocusTurnId = 0;
+      const sw = btn.closest('[data-seg-id]');
+      if (sw) {
+        sw.querySelectorAll('[data-live-scope]').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-selected', isAct ? 'true' : 'false');
+        });
+        syncSlidingIndicator(sw);
+      }
+      rerenderLive(data);
+      syncLiveSessions();
+    });
+  });
+
+  scope.querySelector('#btn-live-poll')?.addEventListener('click', () => {
+    state.livePollEnabled = !(state.livePollEnabled !== false);
+    rerenderLive(data);
+    if (state.livePollEnabled) syncLiveSessions({ silent: true });
+  });
+
+  scope.querySelector('#btn-live-no-arch')?.addEventListener('click', () => {
+    state.liveExcludeArchived = !state.liveExcludeArchived;
+    state.livePage = 0;
+    rerenderLive(data);
+    syncLiveSessions({ silent: true });
+  });
+
+  scope.querySelectorAll('[data-live-page]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextPage = Math.max(0, Number(btn.getAttribute('data-live-page') || 0));
+      if (nextPage === Number(state.livePage || 0)) return;
+      state.livePage = nextPage;
+      rerenderLive(data);
+    });
+  });
+
+  bindLiveStageEvents(scope.querySelector('.live-stage') || scope, data);
+}
+
+function selectHourPartial(data, hr, { force = false } = {}) {
   const chrono = data.chronotype || {};
   const hourlyCalls = Array.isArray(chrono.hourlyCalls) ? chrono.hourlyCalls : new Array(24).fill(0);
   const hourlyFresh = Array.isArray(chrono.hourlyFresh) ? chrono.hourlyFresh : new Array(24).fill(0);
   const peakHr = hourlyCalls.indexOf(Math.max(...hourlyCalls));
 
-  state.selectedHour = state.selectedHour === hr ? null : hr;
+  state.selectedHour = !force && state.selectedHour === hr ? null : hr;
   const focusHr = state.selectedHour !== null && state.selectedHour !== undefined ? state.selectedHour : peakHr;
 
   document.querySelectorAll('.hr-col[data-hour]').forEach((col) => {
     col.classList.toggle('active', Number(col.getAttribute('data-hour')) === focusHr);
   });
+  document.querySelectorAll('.rhythm-phases .phase-pod').forEach((btn, idx) => {
+    const ranges = [[0, 5], [6, 11], [12, 18], [19, 23]];
+    const [lo, hi] = ranges[idx] || [0, 23];
+    btn.classList.toggle('is-active', focusHr >= lo && focusHr <= hi);
+  });
+  _rhythmCtrl?.syncFocus?.();
   const focusBar = document.getElementById('hourly-focus-bar');
   if (focusBar) {
     focusBar.innerHTML = buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh);
@@ -1143,9 +1406,19 @@ function rerenderMedals(data) {
 
 function bindMedalEvents(scope, data) {
   if (!scope) return;
-  scope.querySelector('#btn-medals-expand')?.addEventListener('click', () => {
+  const toggleExpand = () => {
     state.medalsExpanded = !state.medalsExpanded;
     rerenderMedals(data);
+  };
+  scope.querySelector('#btn-medals-expand')?.addEventListener('click', toggleExpand);
+  scope.querySelector('#btn-medals-expand-foot')?.addEventListener('click', toggleExpand);
+  scope.querySelectorAll('[data-medal-cat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cat = btn.getAttribute('data-medal-cat') || 'all';
+      if (cat === (state.medalCategory || 'all')) return;
+      state.medalCategory = cat;
+      rerenderMedals(data);
+    });
   });
   scope.querySelectorAll('[data-badge-id]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1184,10 +1457,7 @@ function bindEvents(data) {
   });
   document.getElementById('btn-export-png')?.addEventListener('click', () => {
     try {
-      state.posterUrl = generatePosterDataUrl(data, { state });
-      state.posterStatus = '';
-      state.posterError = '';
-      state.posterCopied = false;
+      state.posterCanvas = generatePosterCanvas(data, { state });
       renderModals();
     } catch (e) {
       state.errorMsg = `生成海报失败：${e?.message || e}`;
@@ -1202,15 +1472,27 @@ function bindEvents(data) {
     });
   });
 
+  trackAnimationVisibility();
+  const effTheme = resolveEffectiveTheme();
+  bindWorldTreeCanvas(document.getElementById('sec-world-tree-wrap'), data, { state, effectiveTheme: effTheme, app });
   bindConvClicks(document.getElementById('sec-insights-wrap'), data);
-  const engEl = document.getElementById('sec-engineering');
-  bindConvClicks(engEl, data);
-  bindBattlePileCanvas(engEl, data, {
+  bindCashCannonStage(document.getElementById('sec-insights-wrap'), data, { state, effectiveTheme: effTheme });
+  const engConvsEl = document.getElementById('sec-eng-convs-wrap');
+  const shouldDropPile = state.pileDropSeq !== _playedPileDropSeq;
+  bindBattlegroundsEvents(engConvsEl, data, { playDrop: shouldDropPile });
+  bindElementTrendsEvents(document.getElementById('sec-eng-trends-wrap'), data, {
     state,
-    effectiveTheme: resolveEffectiveTheme(),
-    onOpenConv: (cid, rev) => openConvDetail(data, cid, { revealed: rev }),
+    onModeChange: () => _MOD_RENDERERS['sec-eng-trends'](data),
   });
   bindLiveEvents(document.getElementById('sec-live'), data);
+  _rhythmCtrl = bindRhythmStages(document.getElementById('sec-rhythm'), data, {
+    state,
+    onSelectHour: (hr, opts) => selectHourPartial(data, hr, opts),
+  });
+  bindLanguageZoo(document);
+  if (data?.liveSessions) {
+    _lastLiveFingerprint = buildLiveFingerprint(data.liveSessions, state.liveSelectedId || data.liveSessions.selectedId || '');
+  }
 
   const bindLangRibbonToggle = (scope) => {
     (scope || document).querySelectorAll('[data-toggle-all-langs]').forEach((btn) => {
@@ -1232,6 +1514,7 @@ function bindEvents(data) {
             upgradeNativeTooltips(nextSec);
             initCollapsibleModules(nextSec);
             bindLangRibbonToggle(nextSec);
+            bindLanguageZoo(document);
             if (opening) {
               const drawer = nextSec.querySelector('.lang-all-drawer');
               if (drawer) animateDrawerReveal(drawer, true);
@@ -1254,23 +1537,6 @@ function bindEvents(data) {
   };
   bindLangRibbonToggle(document);
 
-  document.querySelectorAll('[data-win-days]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const wd = Number(btn.getAttribute('data-win-days') || 0);
-      if (wd === Number(state.windowDays || 0)) return;
-      const sw = btn.closest('[data-seg-id]');
-      if (sw) {
-        sw.querySelectorAll('[data-win-days]').forEach((b) => {
-          const isAct = b === btn;
-          b.classList.toggle('active', isAct);
-          b.setAttribute('aria-selected', isAct ? 'true' : 'false');
-        });
-        syncSlidingIndicator(sw);
-      }
-      refresh(wd);
-    });
-  });
-
   document.getElementById('btn-expand-all')?.addEventListener('click', () => {
     persistCollapsedSections([]);
     initCollapsibleModules(document.getElementById('app'));
@@ -1282,43 +1548,8 @@ function bindEvents(data) {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-nav-sec');
       if (!id) return;
-      jumpToSection(id, btn);
+      jumpToSection(id);
     });
-  });
-
-  document.getElementById('btn-open-cmdk')?.addEventListener('click', () => {
-    state.cmdkOpen = true;
-    state.cmdkQuery = '';
-    state.cmdkIdx = 0;
-    state.cmdkRevealed = true;
-    renderModals();
-    setTimeout(() => document.getElementById('cmdk-input')?.focus(), 20);
-  });
-
-  document.getElementById('btn-export-md')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const md = buildMarkdownReport(data, fmtNum);
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(md);
-        flashButtonStatus(btn, { iconHtml: uiIcon('check', 12), label: '已复制' });
-        showToast('已复制 Markdown 战绩报告到剪贴板！');
-        return;
-      }
-    } catch {}
-    try {
-      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.download = `antigravity-report-${data.today || 'summary'}.md`;
-      a.href = url;
-      a.click();
-      URL.revokeObjectURL(url);
-      flashButtonStatus(btn, { iconHtml: uiIcon('check', 12), label: '已导出' });
-      showToast('已导出 Markdown 战绩报告 (.md)！');
-    } catch {
-      showToast('报告生成完成，请重试复制');
-    }
   });
 
   const updateRadarInspector = (key) => {
@@ -1458,99 +1689,14 @@ function bindModalEvents(data) {
     });
   });
 
-  document.querySelectorAll('[data-poster-layout]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.posterLayout = el.getAttribute('data-poster-layout') || 'portrait';
-      state.posterStatus = '';
-      state.posterError = '';
-      state.posterUrl = generatePosterDataUrl(data, { state });
-      renderModals();
-    });
-  });
-  document.querySelectorAll('[data-poster-theme]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.posterTheme = el.getAttribute('data-poster-theme') || 'dark';
-      state.posterStatus = '';
-      state.posterError = '';
-      state.posterUrl = generatePosterDataUrl(data, { state });
-      renderModals();
-    });
-  });
-  document.querySelectorAll('[data-poster-privacy]').forEach((el) => {
-    el.addEventListener('click', () => {
-      state.posterPrivacy = el.getAttribute('data-poster-privacy') !== 'show';
-      state.posterStatus = '';
-      state.posterError = '';
-      state.posterUrl = generatePosterDataUrl(data, { state });
-      renderModals();
-    });
-  });
-  document.getElementById('btn-poster-annual')?.addEventListener('click', () => {
-    state.posterAnnual = !state.posterAnnual;
-    state.posterStatus = '';
-    state.posterError = '';
-    state.posterUrl = generatePosterDataUrl(data, { state });
-    renderModals();
-  });
-  const closePoster = () =>
-    closeModalWithMotion('poster-backdrop', () => {
-      state.posterUrl = '';
-      renderModals();
-    });
-  document.getElementById('btn-modal-close')?.addEventListener('click', closePoster);
-  document.getElementById('poster-backdrop')?.addEventListener('click', (e) => {
-    if (e.target && e.target.id === 'poster-backdrop') closePoster();
-  });
-  document.getElementById('btn-poster-copy')?.addEventListener('click', () => copyPosterImage());
-
-  document.getElementById('btn-poster-save-local')?.addEventListener('click', async () => {
-    state.posterStatus = '';
-    state.posterError = '';
-    renderModals();
-    try {
-      const res = await app.callServerTool({
-        name: 'save_poster_png',
-        arguments: { data_url: state.posterUrl },
-      });
-      if (res?.isError) {
-        state.posterError = res.content?.[0]?.text || '保存失败';
-      } else {
-        const p = res?.structuredContent?.savedPath || '';
-        state.posterStatus = p ? `已保存到本地：${p}` : (res.content?.[0]?.text || '已保存');
-      }
-    } catch (e) {
-      state.posterError = `保存失败：${e?.message || e}`;
-    }
-    renderModals();
-  });
-
-  document.getElementById('btn-poster-download')?.addEventListener('click', async () => {
-    const fname = `antigravity-poster-${state.posterLayout || 'portrait'}-${data.today || 'keepsake'}.png`;
-    try {
-      const caps = app.getHostCapabilities?.();
-      if (caps?.downloadFile && state.posterUrl.includes(',')) {
-        const b64 = state.posterUrl.split(',', 2)[1];
-        const res = await app.downloadFile({
-          contents: [{ type: 'resource', resource: { uri: `file:///${fname}`, mimeType: 'image/png', blob: b64 } }],
-        });
-        if (!res?.isError) {
-          state.posterStatus = `已调用宿主另存 PNG：${fname}`;
-          state.posterError = '';
-          renderModals();
-          return;
-        }
-      }
-      const a = document.createElement('a');
-      a.download = fname;
-      a.href = state.posterUrl;
-      a.click();
-      state.posterStatus = '已触发 PNG 下载（如无反应可点「保存到图片目录」）。';
-      state.posterError = '';
-    } catch (e) {
-      state.posterError = String(e?.message || e);
-    }
-    renderModals();
-  });
+  if (state.posterCanvas) {
+    posterPreview = bindPosterPreview(state, data, app, generatePosterCanvas, () =>
+      closeModalWithMotion('poster-backdrop', () => {
+        state.posterCanvas = null;
+        renderModals();
+        document.getElementById('btn-export-png')?.focus({preventScroll:true});
+      }));
+  }
 
   const launchFlipbook = async (sharePublic) => {
     if (state.flipBusy) return;
@@ -1567,6 +1713,7 @@ function bindModalEvents(data) {
           open_browser: true,
         },
       });
+      if (state.data !== data) return;
       if (res?.isError || !res?.structuredContent?.filePath) {
         state.flipError = res?.content?.[0]?.text || '生成翻页 HTML 失败';
       } else {
@@ -1574,10 +1721,9 @@ function bindModalEvents(data) {
         showToast(sharePublic ? '已生成物理脱敏分享版 HTML 并在浏览器打开' : '已生成 3D 互动翻页战报并在浏览器打开');
       }
     } catch (e) {
-      state.flipError = String(e?.message || e);
+      if (state.data === data) state.flipError = String(e?.message || e);
     } finally {
-      state.flipBusy = false;
-      renderModals();
+      if (state.data === data) {state.flipBusy = false;renderModals()}
     }
   };
   const closeStories = () =>
@@ -1599,9 +1745,7 @@ function bindModalEvents(data) {
   document.getElementById('btn-flip-share')?.addEventListener('click', () => launchFlipbook(true));
   document.getElementById('btn-story-to-poster')?.addEventListener('click', () => {
     state.storiesOpen = false;
-    state.posterStatus = '';
-    state.posterError = '';
-    state.posterUrl = generatePosterDataUrl(data, { state });
+    state.posterCanvas = generatePosterCanvas(data, { state });
     renderModals();
   });
 
@@ -1727,6 +1871,7 @@ function bindModalEvents(data) {
 
 async function refresh(winDays = state.windowDays, { manual = false } = {}) {
   if (state.busy) return;
+  const initial = state.data;
   const targetWin = Number(winDays || 0);
   const winChanged = targetWin !== Number(state.windowDays || 0);
   state.windowDays = targetWin;
@@ -1746,7 +1891,9 @@ async function refresh(winDays = state.windowDays, { manual = false } = {}) {
   let ok = false;
   try {
     const res = await app.callServerTool({ name: 'get_heatmap_data', arguments: { window_days: targetWin } });
-    if (res?.structuredContent) {
+    if (state.data !== initial) return;
+    if (res?.structuredContent?.days) {
+      resetSnapshotState(res.structuredContent, false);
       state.data = res.structuredContent;
       if (state.data.server_version && state.data.server_version !== APP_VERSION && !state.updateInfo) {
         state.updateInfo = { ok: true, current_version: state.data.server_version, latest_version: APP_VERSION, has_update: false, restart_required: true, pending_restart_version: APP_VERSION };
@@ -1754,10 +1901,11 @@ async function refresh(winDays = state.windowDays, { manual = false } = {}) {
       state.windowDays = Number(res.structuredContent.windowDays ?? targetWin);
       hydratePrefsFromData(state.data);
       state.errorMsg = '';
+      state.pileDropSeq += 1;
       ok = true;
     }
   } catch (err) {
-    state.errorMsg = String(err?.message || err);
+    if (state.data === initial) state.errorMsg = String(err?.message || err);
   } finally {
     state.busy = false;
     render();
@@ -1768,9 +1916,32 @@ async function refresh(winDays = state.windowDays, { manual = false } = {}) {
   }
 }
 
+// The host can reuse a view for unrelated data with identical ids and totals.
+function resetSnapshotState(next, external) {
+  if (!state.data) return;
+  stopCurveReplay();
+  hideSmartTooltip(true);
+  _lastLiveFingerprint = '';
+  Object.assign(state, {
+    liveSelectedId:next.liveSessions?.selectedId || '', liveCurveCache:{}, liveCurveLoadingId:'',
+    liveCompareId:'', livePage:0, liveZoomRange:[0,1], liveZoomCurve:null, liveFocusTurnId:0,
+    selectedConvId:null, loadingConvId:null, editingConvId:null, selectedBadgeId:null,
+    posterCanvas:null, storiesOpen:false, flipBusy:false, flipError:'', flipResult:null,
+    cmdkOpen:false, cmdkQuery:'', cmdkIdx:0, toastMsg:'', modalCurveZoom:[0,1],
+  });
+  if (external) {
+    clearTimeout(prefsSaveTimer);
+    Object.assign(state,{selectedDate:null,selectedHour:null,rangeMode:'auto',wtProgress:1,langRibbonExpanded:false});
+    if (next.prefs?.saved) {
+      Object.assign(state,{prefsDirty:false,themeDirty:false,collapseDirty:false,pinnedDirty:false});
+    }
+  }
+}
+
 app.ontoolinput = () => render();
 app.ontoolresult = (r) => {
   if (r?.structuredContent?.days) {
+    resetSnapshotState(r.structuredContent, true);
     state.data = r.structuredContent;
     if (state.data.server_version && state.data.server_version !== APP_VERSION && !state.updateInfo) {
       state.updateInfo = { ok: true, current_version: state.data.server_version, latest_version: APP_VERSION, has_update: false, restart_required: true, pending_restart_version: APP_VERSION };
@@ -1778,6 +1949,7 @@ app.ontoolresult = (r) => {
     state.windowDays = Number(r.structuredContent.windowDays || 0);
     hydratePrefsFromData(state.data);
     state.errorMsg = '';
+    state.pileDropSeq += 1;
     render();
   }
 };
@@ -1787,15 +1959,19 @@ let tickerTimer = null;
 function startKpiTicker() {
   if (tickerTimer) return;
   tickerTimer = setInterval(() => {
+    const kpiBar = document.getElementById('kpi-bar');
     if (
       !state.data ||
-      state.posterUrl ||
+      !kpiBar ||
+      state.posterCanvas ||
       state.selectedBadgeId ||
       state.storiesOpen ||
       document.hidden ||
-      document.getElementById('kpi-bar')?.classList.contains('is-collapsed')
+      kpiBar.classList.contains('is-collapsed')
     )
       return;
+    const kr = kpiBar.getBoundingClientRect();
+    if (kr.bottom < 0 || kr.top > window.innerHeight) return;
     state.kpiStep += 1;
     const defs = buildKpiDefs(state.data);
     document.querySelectorAll('.kpi-cell[data-kpi-idx]').forEach((cell) => {
@@ -1816,68 +1992,12 @@ function startLivePoller() {
   if (_livePollTimer) return;
   _livePollTimer = setInterval(() => {
     if (!state.data || state.livePollEnabled === false || state.liveBusy || state.liveReplayActive || document.hidden) return;
-    if (state.posterUrl || state.selectedBadgeId || state.storiesOpen || state.cmdkOpen || state.updateModalOpen) return;
+    if (state.posterCanvas || state.selectedBadgeId || state.storiesOpen || state.cmdkOpen || state.updateModalOpen) return;
+    const panel=document.getElementById('sec-live');
+    if(!panel||!inView.has(panel)||panel.classList.contains('is-collapsed'))return;
     syncLiveSessions({ silent: true });
   }, 8000);
 }
-
-let _copyResetTimer = null;
-async function copyPosterImage() {
-  if (!state.posterUrl) return;
-  state.posterStatus = '正在复制高清海报到剪贴板…';
-  state.posterError = '';
-  state.posterCopied = false;
-  renderModals();
-
-  try {
-    if (navigator.clipboard && typeof window.ClipboardItem !== 'undefined') {
-      const resp = await fetch(state.posterUrl);
-      const blob = await resp.blob();
-      await navigator.clipboard.write([new window.ClipboardItem({ 'image/png': blob })]);
-      state.posterCopied = true;
-      state.posterStatus = '已复制高清海报到剪贴板，可直接 Ctrl+V 粘贴发送！';
-      state.posterError = '';
-      renderModals();
-      clearTimeout(_copyResetTimer);
-      _copyResetTimer = setTimeout(() => {
-        state.posterCopied = false;
-        if (state.posterUrl) renderModals();
-      }, 2400);
-      return;
-    }
-  } catch {}
-
-  try {
-    const res = await app.callServerTool({
-      name: 'copy_poster_clipboard',
-      arguments: { data_url: state.posterUrl },
-    });
-    if (res?.isError) {
-      state.posterStatus = '';
-      state.posterError = res.content?.[0]?.text || '复制图片失败，请尝试「保存到图片目录」';
-    } else {
-      state.posterCopied = true;
-      state.posterStatus = res?.content?.[0]?.text || '已复制高清海报到系统剪贴板，可直接 Ctrl+V 粘贴！';
-      state.posterError = '';
-      clearTimeout(_copyResetTimer);
-      _copyResetTimer = setTimeout(() => {
-        state.posterCopied = false;
-        if (state.posterUrl) renderModals();
-      }, 2400);
-    }
-  } catch (e) {
-    state.posterStatus = '';
-    state.posterError = `复制失败：${e?.message || e}`;
-  }
-  renderModals();
-}
-
-const fmtUpdErr = (err) => {
-  const s = String(err?.message || err || '');
-  return /not found on mcp server|permission_denied|unknown tool/i.test(s)
-    ? '后台 MCP 服务仍为旧版本，请在 Customizations 中重载插件或重启客户端后重试。'
-    : s;
-};
 
 async function checkPluginUpdate(force = false, silent = false) {
   if (state.updateChecking) return;
@@ -1897,16 +2017,8 @@ async function checkPluginUpdate(force = false, silent = false) {
     if (!silent) state.updateErr = fmtUpdErr(err);
   } finally {
     state.updateChecking = false;
-    const anyModal = Boolean(
-      state.selectedConvId ||
-        state.cmdkOpen ||
-        state.selectedBadgeId ||
-        state.posterUrl ||
-        state.storiesOpen ||
-        state.updateModalOpen
-    );
-    if (!anyModal && state.data) render();
-    else renderModals();
+    syncUpdateButton();
+    if(state.updateModalOpen)renderModals();
   }
 }
 
@@ -1930,6 +2042,7 @@ async function applyPluginUpdateNow() {
     state.updateErr = fmtUpdErr(err);
   } finally {
     state.updateApplying = false;
+    syncUpdateButton();
     renderModals();
   }
 }
@@ -1970,11 +2083,11 @@ async function boot() {
       }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && state.posterUrl) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && state.posterCanvas) {
       const sel = window.getSelection?.()?.toString?.() || '';
       if (!sel) {
         e.preventDefault();
-        copyPosterImage();
+        posterPreview?.copy();
         return;
       }
     }
@@ -1982,7 +2095,7 @@ async function boot() {
     state.selectedConvId ||
       state.cmdkOpen ||
       state.selectedBadgeId ||
-      state.posterUrl ||
+      state.posterCanvas ||
       state.storiesOpen ||
       state.updateModalOpen ||
       state.editingConvId !== null
@@ -2000,7 +2113,7 @@ async function boot() {
         state.selectedConvId = null;
         state.cmdkOpen = false;
         state.selectedBadgeId = null;
-        state.posterUrl = '';
+        state.posterCanvas = null;
         state.storiesOpen = false;
         state.updateModalOpen = false;
         renderModals();
@@ -2033,9 +2146,9 @@ async function boot() {
   syncThemeToDom(false);
   initSmartTooltips();
   render();
-  startKpiTicker();
-  startLivePoller();
   await app.connect();
+  const hostCaps = app.getHostCapabilities?.() || {};
+  setSceneHostSurface(hostCaps.message || hostCaps.updateModelContext ? 'pane' : 'global');
   applyTheme(app.getHostContext());
   if (!state.data) {
     await refresh();
@@ -2065,7 +2178,7 @@ async function boot() {
           return;
         }
         clearNavScrollLock();
-        const ids = ['kpi-bar', 'sec-heatmap', 'sec-insights', 'sec-arsenal', 'sec-engineering', 'sec-autonomy', 'sec-live', 'sec-medals', 'sec-rhythm'];
+        const ids = ['kpi-bar', 'sec-heatmap', 'sec-world-tree', 'sec-insights', 'sec-arsenal', 'sec-lang-dna', 'sec-engineering', 'sec-eng-trends-wrap', 'sec-medals', 'sec-rhythm'];
         const atPageBottom = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 6;
         let activeId = ids[0];
         if (atPageBottom && window.scrollY > 40) {

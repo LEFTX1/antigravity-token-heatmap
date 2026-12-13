@@ -4,6 +4,18 @@ import { uiIcon, renderEyeBtn, renderGammaCurveSvg, renderTierGemSvg } from '../
 import { renderMedalSvg } from '../visual/medal_art.js';
 import { renderMedalCatArt, MEDAL_CAT_META } from '../visual/illustrations.js';
 
+/** 热力图指标维度：综合 = 输入 + 输出（净耗），吞吐 = 输入 + 缓存复用 + 输出。 */
+export const HEATMAP_METRICS = [
+  { id: 'fresh', label: '综合', desc: '输入 + 输出（净耗）' },
+  { id: 'input', label: '输入', desc: '新输入 Token（不含缓存复用）' },
+  { id: 'output', label: '输出', desc: '生成输出 Token' },
+  { id: 'total', label: '吞吐', desc: '输入 + 缓存复用 + 输出' },
+];
+
+export function normalizeHeatmapMetric(m) {
+  return HEATMAP_METRICS.some((x) => x.id === m) ? m : 'fresh';
+}
+
 export function applyLiveGranularityDom(data, metric, gVal) {
   const isLight = document.documentElement.dataset.theme === 'light';
   const scale = buildContinuousScale(data.days || {}, metric, gVal);
@@ -85,8 +97,11 @@ export function computeMonthLabels(weeks) {
   });
 }
 
-export function buildDayStripInnerHtml(data, selectedKey, revealed = false) {
+export function buildDayStripInnerHtml(data, selectedKey, revealed = false, metric = 'fresh') {
+  const activeMetric = normalizeHeatmapMetric(metric);
+  const pillCls = (id) => `stat-pill${activeMetric === id ? ' accent' : ''}`;
   const daysMap = data.days || {};
+  const close = '<button type="button" class="mini-jump" data-close-day>收起详情 ↑</button>';
   const selectedDay = daysMap[selectedKey] || null;
   const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const selWeekday = selectedKey ? dayWeekdays[parseLocalDate(selectedKey).getDay()] : '';
@@ -97,33 +112,22 @@ export function buildDayStripInnerHtml(data, selectedKey, revealed = false) {
       : 1;
 
   if (!selectedDay) {
-    return `<div class="day-strip-top"><span class="muted">${escapeHtml(selectedKey)} ${selWeekday} · 0</span></div>`;
+    return `<div class="day-strip-top"><span class="muted">${escapeHtml(selectedKey)} ${selWeekday} · 0</span>${close}</div>`;
   }
-  return `<div class="day-strip-top"><div class="day-strip-date"><strong>${escapeHtml(selectedDay.date)}</strong><span class="sec-chip">${selWeekday}</span><span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${selectedDay.calls.toLocaleString()} 次</span><span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs} 场</span></div><div class="day-jump-btns">${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}</div></div><div class="day-strip-pills"><span class="stat-pill accent" title="净耗 Token">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">净耗</em></span><span class="stat-pill" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span><span class="stat-pill" title="总吞吐">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span><span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span></div>${selectedDay.topConvs && selectedDay.topConvs.length ? `<div class="day-convs">${selectedDay.topConvs.slice(0, 4).map((tc, idx) => { const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100)); const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]); const dispTitle = revealed ? tc.title : `保密对话 #${idx + 1}`; return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${canInspect ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"` : ''}><div class="day-conv-row"><span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(dispTitle)}</span><span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span></div><div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div></div>`; }).join('')}</div>` : ''}`;
+  return `<div class="day-strip-top"><div class="day-strip-date"><strong>${escapeHtml(selectedDay.date)}</strong><span class="sec-chip">${selWeekday}</span><span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${Number(selectedDay.calls||0).toLocaleString()} 次</span><span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs??0} 场</span></div><div class="day-jump-btns">${close}${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}</div></div><div class="day-strip-pills"><span class="${pillCls('fresh')}" title="综合 = 输入 + 输出">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">综合</em></span><span class="${pillCls('input')}" title="新输入（不含缓存复用）">${uiIcon('download', 11)} ${fmtNum(selectedDay.input)} <em class="pill-k">输入</em></span><span class="${pillCls('output')}" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span><span class="${pillCls('total')}" title="吞吐 = 输入 + 缓存复用 + 输出">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span><span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span></div>${selectedDay.topConvs && selectedDay.topConvs.length ? `<div class="day-convs">${selectedDay.topConvs.slice(0, 4).map((tc, idx) => { const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100)); const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]); const dispTitle = revealed ? tc.title : `保密对话 #${idx + 1}`; return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${canInspect ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"` : ''}><div class="day-conv-row"><span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(dispTitle)}</span><span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span></div><div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div></div>`; }).join('')}</div>` : ''}`;
 }
 
 export function renderHeatmapSection(data, { state }) {
   const daysMap = data.days || {};
-  const metric = ['fresh', 'output', 'calls'].includes(state.heatmapMetric) ? state.heatmapMetric : 'fresh';
-  const metricLabel = metric === 'output' ? '输出' : metric === 'calls' ? '轮次' : '净耗';
+  const metric = normalizeHeatmapMetric(state.heatmapMetric);
+  const metricLabel = HEATMAP_METRICS.find((x) => x.id === metric).label;
   const isLight = document.documentElement.dataset.theme === 'light';
   const scale = buildContinuousScale(daysMap, metric, state.granularity);
   const mode = state.rangeMode || 'auto';
   const { weeks, targetWeeks, autoWeeks } = buildWeekMatrix(data, mode);
-  const selectedKey = state.selectedDate || (data.peakDay && data.peakDay.date) || data.lastDate;
-  const isCompact = targetWeeks <= 18;
-  const isDense = targetWeeks > 30;
+  const selectedKey = state.selectedDate;
   const monthLabels = computeMonthLabels(weeks);
-
-  const gridTemplate = isCompact
-    ? `24px repeat(${targetWeeks}, minmax(0, ${targetWeeks <= 11 ? '38px' : '28px'}))`
-    : `28px repeat(${targetWeeks}, minmax(0, 1fr))`;
-
-  const metricOptions = [
-    ['fresh', '净耗'],
-    ['output', '输出'],
-    ['calls', '轮次'],
-  ];
+  const metricOptions = HEATMAP_METRICS.map((x) => [x.id, x.label, x.desc]);
   const rangeOptions = [
     ['auto', `${autoWeeks}W`],
     ...(autoWeeks !== 13 ? [['3m', '3M']] : []),
@@ -133,20 +137,20 @@ export function renderHeatmapSection(data, { state }) {
 
   const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const dowTotals = [0, 0, 0, 0, 0, 0, 0];
-  Object.values(daysMap).forEach((d) => {
-    dowTotals[parseLocalDate(d.date).getDay()] += Number(d[metric] || 0);
+  Object.entries(daysMap).forEach(([key,d]) => {
+    dowTotals[parseLocalDate(d.date||key).getDay()] += Number(d[metric] || 0);
   });
   const topDow = dowTotals.indexOf(Math.max(...dowTotals));
 
   const matrixHtml = `
     <div class="heatmap-left">
-      <div class="matrix-shell ${isCompact ? 'is-compact' : ''}">
-        <div class="matrix-header ${isCompact ? 'is-compact' : ''}" style="grid-template-columns: ${gridTemplate};">
+      <div class="matrix-shell" style="--weeks:${targetWeeks}">
+        <div class="matrix-header">
           <div></div>
           ${monthLabels.map((lbl) => `<div class="month-lbl">${escapeHtml(lbl)}</div>`).join('')}
         </div>
 
-        <div class="matrix-body ${isCompact ? 'is-compact' : ''}" style="grid-template-columns: ${gridTemplate};">
+        <div class="matrix-body">
           <div class="dow-col">
             <span></span><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span>
           </div>
@@ -160,15 +164,15 @@ export function renderHeatmapSection(data, { state }) {
                     const colSpec = val > 0 ? scale.colorFor(val, isLight) : null;
                     const selCls = c.key === selectedKey ? 'selected' : '';
                     const tip = c.info
-                      ? `${c.key} · 净耗 ${fmtNum(c.info.fresh)} · 输出 ${fmtNum(c.info.output)} · ${c.info.calls}次`
+                      ? `${c.key} · 综合 ${fmtNum(c.info.fresh)} · 输入 ${fmtNum(c.info.input)} · 输出 ${fmtNum(c.info.output)} · 吞吐 ${fmtNum(c.info.total)} · ${c.info.calls}次`
                       : `${c.key} · 无记录`;
                     const inlineStyle = colSpec
                       ? `background:${colSpec.bg};border-color:${colSpec.border};color:${colSpec.fg};${colSpec.glow ? `--sq-glow:${colSpec.glow};` : ''}`
                       : '';
-                    return `<button type="button" class="sq ${colSpec ? 'active-sq' : 'lv0'} ${selCls} ${isDense ? 'dense' : ''}" data-day="${c.key}" ${
+                    return `<button type="button" class="sq ${colSpec ? 'active-sq' : 'lv0'} ${selCls}" aria-expanded="${Boolean(selCls)}" data-day="${c.key}" ${
                       val > 0 ? `data-val="${val}"` : ''
                     } ${inlineStyle ? `style="${inlineStyle}"` : ''} data-tip="${escapeHtml(tip)}" data-tip-color="#3de066" data-tip-hint="点击查看当日明细" aria-label="${escapeHtml(tip)}">${
-                      !isDense && val > 0 ? `<span class="sq-num">${c.dayNum}</span>` : ''
+                      val > 0 ? `<span class="sq-num">${c.dayNum}</span>` : ''
                     }</button>`;
                   })
                   .join('')}
@@ -209,9 +213,9 @@ export function renderHeatmapSection(data, { state }) {
   `;
 
   const revealed = isModuleRevealed(state, 'sec-heatmap');
-  const dayHtml = `
-    <div class="day-strip ${isCompact ? 'is-side' : ''}">
-      ${buildDayStripInnerHtml(data, selectedKey, revealed)}
+  const dayHtml = !selectedKey ? '' : `
+    <div class="day-strip">
+      ${buildDayStripInnerHtml(data, selectedKey, revealed, metric)}
     </div>
   `;
 
@@ -235,8 +239,8 @@ export function renderHeatmapSection(data, { state }) {
           <div class="range-switch" data-seg-id="hm-metric" role="tablist" aria-label="热力图指标维度">
             ${metricOptions
               .map(
-                ([id, lbl]) =>
-                  `<button type="button" class="range-btn ${metric === id ? 'active' : ''}" role="tab" aria-selected="${metric === id ? 'true' : 'false'}" data-hm-metric="${id}">${escapeHtml(lbl)}</button>`
+                ([id, lbl, desc]) =>
+                  `<button type="button" class="range-btn ${metric === id ? 'active' : ''}" role="tab" aria-selected="${metric === id ? 'true' : 'false'}" data-hm-metric="${id}" title="${escapeHtml(`${lbl}：${desc}`)}">${escapeHtml(lbl)}</button>`
               )
               .join('')}
           </div>
@@ -251,7 +255,7 @@ export function renderHeatmapSection(data, { state }) {
         </div>
       </div>
 
-      <div class="heatmap-split ${isCompact ? 'is-compact' : ''}">
+      <div class="heatmap-split">
         ${matrixHtml}
         ${dayHtml}
       </div>
@@ -292,75 +296,32 @@ export function renderAchievementsSection(data, { state }) {
   const rank = resolveHallRank(totalStars, maxStars);
   const pinnedIds = Array.isArray(state.pinnedBadges) ? state.pinnedBadges : [];
   const pinnedSet = new Set(pinnedIds);
-  const showcase = getShowcaseMedals(badges, pinnedIds, 3);
+  const showcase = getShowcaseMedals(badges, pinnedIds, 6);
   const sprints = [...badges]
     .filter((b) => Number(b.level || 0) < Number(b.maxLevel || 10) && Number(b.pct || 0) >= 80)
     .sort((a, b) => Number(b.pct || 0) - Number(a.pct || 0) || Number(b.level || 0) - Number(a.level || 0))
-    .slice(0, 3);
+    .slice(0, 2);
 
+  const expanded = Boolean(state.medalsExpanded);
+  const activeCat = state.medalCategory || 'all';
   const ordered = getFilteredSortedMedals(badges, pinnedIds);
-  const showAll = Boolean(state.medalsExpanded) || ordered.length <= 12;
-  const visible = showAll ? ordered : ordered.slice(0, 12);
+  const filtered = activeCat === 'all' ? ordered : ordered.filter((b) => b.category === activeCat);
 
-  return `
-    <section class="surface" id="sec-medals" data-mod-id="sec-medals">
-      <div class="section-head">
-        <div class="medal-title-row">
-          <h2 class="section-title">${uiIcon('crown', 17)} <span>成就殿堂</span></h2>
-          <span class="star-total-pill" title="总星级">★ ${totalStars}/${maxStars}</span>
-          <span class="sec-chip" title="已解锁">${unlockedCnt}/${badges.length} 已解锁</span>
-        </div>
-      </div>
+  const catKeys = ['all', ...Object.keys(MEDAL_CAT_META).filter((k) => badges.some((b) => b.category === k))];
+  const catFilterHtml = expanded
+    ? `<div class="medal-cat-tabs" role="tablist" aria-label="勋章分类筛选">${catKeys
+        .map((k) => {
+          const cnt = k === 'all' ? badges.length : badges.filter((b) => b.category === k).length;
+          const lbl = k === 'all' ? '全部' : (MEDAL_CAT_META[k]?.label || k);
+          const isAct = activeCat === k;
+          return `<button type="button" class="medal-cat-tab ${isAct ? 'active' : ''}" role="tab" aria-selected="${isAct ? 'true' : 'false'}" data-medal-cat="${escapeHtml(k)}">${escapeHtml(lbl)} <small>${cnt}</small></button>`;
+        })
+        .join('')}</div>`
+    : '';
 
-      <div class="medal-hall-hero">
-        <div class="hall-rank-card" style="--rk-c:${rank.color}">
-          <div class="hall-rank-top">
-            <span class="hall-rank-badge">${uiIcon('sparkles', 12)} 殿堂段位</span>
-            <span class="hall-rank-pct">${rank.pct}% 收集度</span>
-          </div>
-          <div class="hall-rank-title">${escapeHtml(rank.title)}</div>
-          <div class="hall-rank-bar"><div class="hall-rank-fill" style="width:${rank.pct}%"></div></div>
-          <div class="hall-rank-sub">${
-            rank.nextTitle
-              ? `再点亮 <b>${rank.needStars} ★</b> 即可晋升「${escapeHtml(rank.nextTitle)}」`
-              : '已登顶最高殿堂段位，所有星辰为你加冕'
-          }</div>
-          ${
-            sprints.length
-              ? `<div class="hall-sprint-row"><span class="sprint-lbl">临门一脚</span>${sprints
-                  .map(
-                    (s) =>
-                      `<button type="button" class="sprint-chip" data-badge-id="${escapeHtml(s.id)}" data-tip="还差 ${escapeHtml(fmtDelta(s))}${escapeHtml(s.unit)} 晋级下一阶"><span>${escapeHtml(s.title)}</span><b>${s.pct}%</b></button>`
-                  )
-                  .join('')}</div>`
-              : ''
-          }
-        </div>
-
-        <div class="hall-pedestal-card">
-          <div class="pedestal-head">
-            <span class="pedestal-title">${uiIcon('star', 12)} 荣耀陈列台</span>
-            <span class="pedestal-hint">${pinnedIds.length ? `已置顶 ${pinnedIds.length}/3` : '点开勋章可置顶'}</span>
-          </div>
-          <div class="pedestal-slots">
-            ${showcase
-              .map((b, idx) => {
-                const lv = Number(b.level || 0);
-                const isPinned = pinnedSet.has(b.id);
-                return `<button type="button" class="pedestal-slot lv-tier-${lv}" data-badge-id="${escapeHtml(b.id)}" data-tip="${escapeHtml(b.title)} · Lv.${lv} ${escapeHtml(b.tier)} · ${escapeHtml(b.lore || b.desc)}">
-                  <span class="pedestal-rank">${isPinned ? '★' : `#${idx + 1}`}</span>
-                  ${renderMedalSvg(b, 52)}
-                  <span class="pedestal-name">${escapeHtml(b.title)}</span>
-                  <span class="tier-pill lv-${lv}">${lv === 0 ? '未解锁' : `Lv.${lv} ${escapeHtml(b.tier)}`}</span>
-                </button>`;
-              })
-              .join('')}
-          </div>
-        </div>
-      </div>
-
-      <div class="medal-grid">
-        ${visible
+  const gridHtml = expanded
+    ? `${catFilterHtml}<div class="medal-grid">
+        ${filtered
           .map((b) => {
             const lv = Number(b.level || 0);
             const maxLv = Number(b.maxLevel || 10);
@@ -381,7 +342,7 @@ export function renderAchievementsSection(data, { state }) {
               </div>
               ${isSprint ? '<span class="medal-sprint-tag">冲刺</span>' : isPinned ? '<span class="medal-pin-dot" title="已置顶荣耀陈列台">★</span>' : ''}
               <div class="medal-emblem-wrap ${lv >= 7 ? 'is-epic' : ''}">
-                ${renderMedalSvg(b, 80)}
+                ${renderMedalSvg(b, 84)}
               </div>
               <div class="medal-name">${escapeHtml(b.title)}</div>
               <div class="medal-desc">${escapeHtml(b.desc)}</div>
@@ -393,11 +354,70 @@ export function renderAchievementsSection(data, { state }) {
           })
           .join('')}
       </div>
-      ${
-        ordered.length > 12
-          ? `<div class="medal-more-wrap"><button type="button" class="btn subtle medal-more-btn" id="btn-medals-expand">${showAll ? '收起为精选高光 (12 枚) ▴' : `展开全部图鉴 (${ordered.length} 枚) ▾`}</button></div>`
-          : ''
-      }
+      <div class="medal-more-wrap"><button type="button" class="btn subtle medal-more-btn" id="btn-medals-expand-foot">收起为紧凑陈列栏 ▴</button></div>`
+    : '';
+
+  return `
+    <section class="surface ${expanded ? 'is-medals-open' : 'is-medals-compact'}" id="sec-medals" data-mod-id="sec-medals">
+      <div class="section-head">
+        <div class="medal-title-row">
+          <h2 class="section-title">${uiIcon('crown', 17)} <span>成就殿堂</span></h2>
+          <span class="star-total-pill" title="总星级">★ ${totalStars}/${maxStars}</span>
+          <span class="sec-chip" title="已解锁">${unlockedCnt}/${badges.length} 已解锁</span>
+        </div>
+        <div class="head-controls">
+          <button type="button" class="btn subtle medal-toggle-pill" id="btn-medals-expand" aria-expanded="${expanded ? 'true' : 'false'}">${expanded ? '收起图鉴 ▴' : `展开全部 ${badges.length} 枚 ▾`}</button>
+        </div>
+      </div>
+
+      <div class="medal-compact-bar">
+        <div class="hall-rank-card is-compact" style="--rk-c:${rank.color}">
+          <div class="hall-rank-top">
+            <span class="hall-rank-badge">${uiIcon('sparkles', 12)} 殿堂段位</span>
+            <span class="hall-rank-pct">${rank.pct}% 收集</span>
+          </div>
+          <div class="hall-rank-title">${escapeHtml(rank.title)}</div>
+          <div class="hall-rank-bar"><div class="hall-rank-fill" style="width:${rank.pct}%"></div></div>
+          <div class="hall-rank-sub">${
+            rank.nextTitle
+              ? `再点亮 <b>${rank.needStars} ★</b> 晋升「${escapeHtml(rank.nextTitle)}」`
+              : '已登顶最高殿堂段位，所有星辰为你加冕'
+          }</div>
+          ${
+            sprints.length
+              ? `<div class="hall-sprint-row"><span class="sprint-lbl">临门</span>${sprints
+                  .map(
+                    (s) =>
+                      `<button type="button" class="sprint-chip" data-badge-id="${escapeHtml(s.id)}" data-tip="还差 ${escapeHtml(fmtDelta(s))}${escapeHtml(s.unit)} 晋级下一阶"><span>${escapeHtml(s.title)}</span><b>${s.pct}%</b></button>`
+                  )
+                  .join('')}</div>`
+              : ''
+          }
+        </div>
+
+        <div class="hall-pedestal-card is-compact">
+          <div class="pedestal-head">
+            <span class="pedestal-title">${uiIcon('star', 12)} 荣耀陈列柜 · TOP 6</span>
+            <span class="pedestal-hint">${pinnedIds.length ? `已置顶 ${pinnedIds.length}/3 · 点开可检视` : '点击任意勋章检视与置顶'}</span>
+          </div>
+          <div class="pedestal-strip-6">
+            ${showcase
+              .map((b, idx) => {
+                const lv = Number(b.level || 0);
+                const isPinned = pinnedSet.has(b.id);
+                return `<button type="button" class="pedestal-slot is-compact lv-tier-${lv}" data-badge-id="${escapeHtml(b.id)}" data-tip="${escapeHtml(b.title)} · Lv.${lv} ${escapeHtml(b.tier)} · ${escapeHtml(b.lore || b.desc)}">
+                  <span class="pedestal-rank">${isPinned ? '★' : `#${idx + 1}`}</span>
+                  ${renderMedalSvg(b, 54)}
+                  <span class="pedestal-name">${escapeHtml(b.title)}</span>
+                  <span class="tier-pill lv-${lv}">${lv === 0 ? '未解锁' : `Lv.${lv}`}</span>
+                </button>`;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+
+      ${gridHtml}
     </section>
   `;
 }

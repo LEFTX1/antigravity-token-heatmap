@@ -213,7 +213,7 @@ function measureRelative(container, item) {
   };
 }
 
-export function syncSlidingIndicator(container, { immediate = false } = {}) {
+export function syncSlidingIndicator(container, { immediate = false, preMeasuredGeom = null } = {}) {
   if (!container || !container.isConnected) return;
   const segId = container.getAttribute('data-seg-id') || '';
   const active = container.querySelector('.active');
@@ -224,9 +224,8 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
     return;
   }
 
-  const cr = container.getBoundingClientRect();
-  const ir = active.getBoundingClientRect();
-  if (cr.width <= 0 || ir.width <= 0) return;
+  const geom = preMeasuredGeom || measureRelative(container, active);
+  if (geom.w <= 0) return;
 
   if (!pill) {
     pill = document.createElement('span');
@@ -237,7 +236,6 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
   container.classList.add('has-spring-pill');
 
   const isThumb = container.classList.contains('theme-pill');
-  const geom = measureRelative(container, active);
   const activeKey =
     active.getAttribute('data-nav-sec') ||
     active.getAttribute('data-win-days') ||
@@ -245,7 +243,9 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
     active.getAttribute('data-range') ||
     active.getAttribute('data-hm-metric') ||
     active.getAttribute('data-live-scope') ||
+    active.getAttribute('data-live-sort') ||
     active.getAttribute('data-live-lens') ||
+    active.getAttribute('data-pile-color') ||
     active.getAttribute('data-modal-clens') ||
     active.getAttribute('data-poster-layout') ||
     active.getAttribute('data-poster-theme') ||
@@ -280,7 +280,6 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
     _segControllers.set(container, ctrl);
   }
 
-  // First mount or reduced motion or unchanged key -> snap without initial flight
   if (immediate || !prev || prefersReducedMotion()) {
     ctrl.snap(geom);
   } else if (prev.key === activeKey && !ctrl.isRunning()) {
@@ -295,7 +294,6 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
     else _segCache.set(segId, { ...geom, key: activeKey });
   }
 
-  // Keep pill anchored if container resizes (window resize, collapse, font load)
   if (!_segObservers.has(container) && typeof ResizeObserver === 'function') {
     const ro = new ResizeObserver(() => {
       if (!container.isConnected) {
@@ -315,7 +313,17 @@ export function syncSlidingIndicator(container, { immediate = false } = {}) {
 
 export function syncAllIndicators(root = document, opts = {}) {
   if (!root || !root.querySelectorAll) return;
-  root.querySelectorAll('[data-seg-id]').forEach((el) => syncSlidingIndicator(el, opts));
+  const containers = Array.from(root.querySelectorAll('[data-seg-id]'));
+  if (!containers.length) return;
+  // Batched Read-Then-Write eliminates N*2 forced synchronous layouts across segmented controls!
+  const measured = containers.map((el) => {
+    const act = el.querySelector('.active');
+    return { el, geom: act ? measureRelative(el, act) : null };
+  });
+  for (let i = 0; i < measured.length; i++) {
+    const { el, geom } = measured[i];
+    syncSlidingIndicator(el, { ...opts, preMeasuredGeom: geom });
+  }
 }
 
 // ── KPI & Telemetry Smooth Number Interpolation ─────────────────────────────

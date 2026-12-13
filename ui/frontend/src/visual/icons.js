@@ -74,6 +74,10 @@ export function uiIcon(name, size = 15, cls = 'ui-ico') {
     eye: `<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>`,
     eyeOff: `<path d="M17.9 17.9A10.1 10.1 0 0 1 12 19c-6.4 0-10-7-10-7a18.5 18.5 0 0 1 5.1-5.9M9.9 4.2A9.1 9.1 0 0 1 12 4c6.4 0 10 7 10 7a18.5 18.5 0 0 1-2.2 3.2"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><line x1="2" y1="2" x2="22" y2="22"/>`,
     tag: `<path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7.5" cy="7.5" r="1.2"/>`,
+    expand: `<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>`,
+    shrink: `<polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>`,
+    worldTree: `<path d="M12 22v-6"/><path d="M12 16c-3.5 0-6-2.2-6-5.2 0-2 1.2-3.7 3-4.5C9.5 4 10.6 2.5 12 2.5s2.5 1.5 3 3.8c1.8.8 3 2.5 3 4.5 0 3-2.5 5.2-6 5.2z" fill="currentColor" fill-opacity="0.18"/><path d="M8 22h8"/>`,
+    pause: `<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" fill-opacity="0.22"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" fill-opacity="0.22"/>`,
   };
   return svgWrap(paths[name] || paths.bolt, size, cls);
 }
@@ -274,8 +278,8 @@ export function renderKpiWaveSvg(color = 'var(--accent)', seed = 0) {
 /**
  * Live Gamma Response Curve SVG (y = x^gamma) for the Heatmap Granularity Slider
  */
-export function renderGammaCurveSvg(gamma = 0.72) {
-  const g = Math.max(0.25, Math.min(2.2, Number(gamma || 0.72)));
+export function renderGammaCurveSvg(gamma = 0.50) {
+  const g = Math.max(0.25, Math.min(2.2, Number(gamma || 0.50)));
   const pts = [];
   for (let i = 0; i <= 12; i++) {
     const x = i / 12;

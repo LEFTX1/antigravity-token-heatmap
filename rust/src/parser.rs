@@ -108,21 +108,6 @@ pub fn json_int(v: Option<&Value>) -> i64 {
     0
 }
 
-#[allow(dead_code)]
-pub fn json_truthy(v: Option<&Value>) -> bool {
-    let Some(v) = v else {
-        return false;
-    };
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
 // ---------- Compact Typed Transcript Summary & Binary Codec ----------
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -282,6 +267,8 @@ pub struct ParsedTranscript {
     #[serde(default)]
     pub weekly_models: AHashMap<String, AHashMap<String, i64>>,
     #[serde(default)]
+    pub daily_models: AHashMap<String, AHashMap<String, i64>>,
+    #[serde(default)]
     pub models: AHashMap<String, [i64; 4]>,
     #[serde(default)]
     pub tools: AHashMap<String, i64>,
@@ -293,6 +280,10 @@ pub struct ParsedTranscript {
     pub cmd_bins: AHashMap<String, i64>,
     #[serde(default)]
     pub file_exts: AHashMap<String, i64>,
+    // Per extension: allocated output, write calls, writes missing usage.
+    // A separate, optional disk index keeps the v11 transcript format unchanged.
+    #[serde(default)]
+    pub language_growth: Option<AHashMap<String, [i64; 3]>>,
     #[serde(default)]
     pub file_rw: AHashMap<String, FileRwRow>,
     #[serde(default)]
@@ -339,7 +330,7 @@ impl ParsedTranscript {
 // ---------- Ultra-Fast Zero-Dependency Binary Cache Codec ----------
 
 const BIN_MAGIC: &[u8; 4] = b"THB9";
-const BIN_VERSION: u32 = 1;
+const BIN_VERSION: u32 = 2;
 
 struct BinWriter(Vec<u8>);
 
@@ -495,6 +486,11 @@ impl BinWriter {
         self.i64(p.conv_calls);
         self.i64(p.weekend_calls);
         self.i64(p.media_events);
+        self.u32(p.daily_models.len() as u32);
+        for (dk, dm) in &p.daily_models {
+            self.str(dk);
+            self.map_str_i64(dm);
+        }
     }
 }
 
@@ -559,7 +555,7 @@ impl<'a> BinReader<'a> {
         }
         Some(m)
     }
-    fn read_parsed(&mut self) -> Option<ParsedTranscript> {
+    fn read_parsed(&mut self, bin_ver: u32) -> Option<ParsedTranscript> {
         let mut p = ParsedTranscript::default();
         p.v9 = self.i64()?;
         p.mtime = self.f64()?;
@@ -687,6 +683,15 @@ impl<'a> BinReader<'a> {
         p.conv_calls = self.i64()?;
         p.weekend_calls = self.i64()?;
         p.media_events = self.i64()?;
+        if bin_ver >= 2 {
+            let dmn = self.u32()? as usize;
+            p.daily_models = AHashMap::with_capacity(dmn);
+            for _ in 0..dmn {
+                let dk = self.str()?;
+                let dm = self.map_str_i64()?;
+                p.daily_models.insert(dk, dm);
+            }
+        }
         Some(p)
     }
 }
@@ -708,7 +713,8 @@ pub fn decode_cache_bin(bytes: &[u8]) -> Option<AHashMap<String, std::sync::Arc<
         return None;
     }
     let mut r = BinReader { buf: bytes, pos: 4 };
-    if r.u32()? != BIN_VERSION {
+    let bin_ver = r.u32()?;
+    if bin_ver != 1 && bin_ver != BIN_VERSION {
         return None;
     }
     let count = r.u32()? as usize;
@@ -718,7 +724,7 @@ pub fn decode_cache_bin(bytes: &[u8]) -> Option<AHashMap<String, std::sync::Arc<
     let mut out = AHashMap::with_capacity(count);
     for _ in 0..count {
         let k = r.str()?;
-        let p = r.read_parsed()?;
+        let p = r.read_parsed(bin_ver)?;
         out.insert(k, std::sync::Arc::new(p));
     }
     if r.pos != bytes.len() {
@@ -1386,12 +1392,14 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
     let mut hourly_fresh = [0i64; 24];
     let mut punchcard = [[0i64; 24]; 7];
     let mut weekly_models: AHashMap<String, AHashMap<String, i64>> = AHashMap::new();
+    let mut daily_models: AHashMap<String, AHashMap<String, i64>> = AHashMap::new();
     let mut models: AHashMap<String, [i64; 4]> = AHashMap::new();
     let mut tools: AHashMap<String, i64> = AHashMap::new();
     let mut mcp_servers: AHashMap<String, i64> = AHashMap::new();
     let mut mcp_tools: AHashMap<String, i64> = AHashMap::new();
     let mut cmd_bins: AHashMap<String, i64> = AHashMap::new();
     let mut file_exts: AHashMap<String, i64> = AHashMap::new();
+    let mut language_growth: AHashMap<String, [i64; 3]> = AHashMap::new();
     let mut file_rw: AHashMap<String, FileRwRow> = AHashMap::new();
     let mut unique_files: AHashSet<String> = AHashSet::new();
     let mut err_api = 0i64;
@@ -1671,10 +1679,15 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
             if !run_head.is_empty() {
                 run_tools += tc_count;
             }
+            // Split one step's output among all named calls (including reads).
+            // Keep the remainder deterministic and never count the whole step twice.
+            let mut call_index = 0;
             for tc in &d.tool_calls {
                 let Some(nm) = tc.resolved_name() else {
                     continue;
                 };
+                let share = ou_t.max(0) / tc_count + i64::from(call_index < ou_t.max(0) % tc_count);
+                call_index += 1;
                 if let Some(v) = tools.get_mut(nm) {
                     *v += 1;
                 } else {
@@ -1708,6 +1721,12 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
                             entry.reads += 1;
                         } else {
                             entry.writes += 1;
+                            if !ext.is_empty() {
+                                let g = language_growth.entry(ext.to_ascii_lowercase()).or_default();
+                                g[0] += share;
+                                g[1] += 1;
+                                g[2] += i64::from(ou_t <= 0);
+                            }
                         }
                         if entry.ext.is_empty() && !ext.is_empty() {
                             entry.ext = ext;
@@ -1844,6 +1863,18 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
             wm.insert(model_str.to_string(), in_t + ou_t);
             weekly_models.insert(cached_wk_str.clone(), wm);
         }
+
+        if let Some(dm) = daily_models.get_mut(cached_day_str.as_str()) {
+            if let Some(v) = dm.get_mut(model_str) {
+                *v += in_t + ou_t;
+            } else {
+                dm.insert(model_str.to_string(), in_t + ou_t);
+            }
+        } else {
+            let mut dm = AHashMap::with_capacity(4);
+            dm.insert(model_str.to_string(), in_t + ou_t);
+            daily_models.insert(cached_day_str.clone(), dm);
+        }
     }
 
     flush_run(
@@ -1926,12 +1957,14 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         hourly_fresh,
         punchcard: punchcard_sparse,
         weekly_models,
+        daily_models,
         models,
         tools,
         mcp_servers,
         mcp_tools,
         cmd_bins,
         file_exts,
+        language_growth: Some(language_growth),
         file_rw,
         unique_files: uniq_sorted,
         thinking_calls,

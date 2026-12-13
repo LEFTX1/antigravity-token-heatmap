@@ -15,6 +15,7 @@ mod proxy;
 mod session_curve;
 mod storage;
 mod updater;
+mod weather;
 
 #[cfg(test)]
 mod tests;

@@ -1,12 +1,11 @@
-// Vector Data Visualization Modules: Tri-Rings, Hexagon Radar, Weekly Model Stream, Recent Trend Curve
-import { getModelBrandSpec } from './icons.js';
+// Vector Data Visualization Modules: Tri-Rings & Hexagon Radar
 
 let _chartUid = 0;
 
 export function renderTriRingsSvg(todayRing = {}, size = 116) {
   const fPct = Math.min(1, Number(todayRing.freshPct || 0) / 100);
   const cPct = Math.min(1, Number(todayRing.callsPct || 0) / 100);
-  const sPct = todayRing.streakActive ? 1 : 0.15;
+  const sPct = todayRing.streakActive ? 1 : 0;
   const uidPrefix = ++_chartUid;
 
   const rings = [
@@ -25,16 +24,21 @@ export function renderTriRingsSvg(todayRing = {}, size = 116) {
   const arcs = rings
     .map((rg) => {
       const circ = 2 * Math.PI * rg.r;
-      const fillLen = Math.max(2, circ * rg.pct);
+      const fillLen = Math.max(0, circ * rg.pct);
+      const theta=Math.PI*2*rg.pct;
+      const endX=60+rg.r*Math.sin(theta),endY=60-rg.r*Math.cos(theta);
       return `
         <circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="var(--border)" stroke-width="7.5" opacity="0.45"/>
+        <g opacity="${fillLen>0?1:0}">
         <circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="url(#${rg.id})" stroke-width="7.5" stroke-linecap="round"
-          stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 60 60)"/>`;
+          stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 60 60)"/>
+        <circle cx="${endX}" cy="${endY}" r="2.4" fill="#f4fffe" stroke="${rg.c2}" stroke-width="1.1"/></g>`;
     })
     .join('');
 
   return `<svg width="${size}" height="${size}" viewBox="0 0 120 120" class="tri-rings-svg" role="img" aria-label="今日三色闭环">
     <defs>${defs}</defs>
+    <circle cx="60" cy="60" r="56" stroke="var(--fg-muted)" stroke-dasharray=".84 6.49" stroke-width="2.6" fill="none" opacity=".45"/>
     ${arcs}
     <text x="60" y="56" text-anchor="middle" fill="var(--fg)" font-size="14" font-weight="900">${todayRing.freshPct || 0}%</text>
     ${
@@ -120,7 +124,7 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
           <circle class="kin-sonar" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isOver ? 7.5 : 6.5}" fill="${badgeCol}" opacity="${isOver ? 0.34 : 0.26}"/>
           <circle class="radar-dot" cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="${isOver ? 4.5 : 4}" fill="${badgeCol}" stroke="var(--surface)" stroke-width="1.6"/>
         </g>
-        <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" class="radar-axis-badge ${actCls}" data-radar-key="${ax.key}" tabindex="0" role="button" aria-label="查看${ax.label}计算公式">
+        <g transform="translate(${lx.toFixed(1)}, ${ly.toFixed(1)})" class="radar-axis-badge ${actCls}" data-radar-key="${ax.key}" tabindex="0" role="button" aria-label="查看${ax.label}详情">
           <rect class="radar-pill-bg" x="${(-halfW).toFixed(1)}" y="-12.5" width="${pw}" height="25" rx="9" fill="var(--surface-sub)" stroke="${badgeCol}" stroke-opacity="${isOver ? 0.78 : 0.48}" stroke-width="${isOver ? 1.4 : 1.15}"/>
           <g transform="translate(${(-halfW + 13).toFixed(1)}, 0)" fill="none" stroke="${badgeCol}" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">${meta.ico}</g>
           <text x="-2" y="3.5" text-anchor="middle" fill="var(--fg-muted)" font-size="10" font-weight="700" font-family="Microsoft YaHei,system-ui,sans-serif">${meta.short}</text>
@@ -144,6 +148,7 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
         <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
       </linearGradient>
     </defs>
+    <circle cx="${cx}" cy="${cy}" r="${maxR+3}" stroke="var(--fg-muted)" stroke-width="2.5" fill="none" stroke-dasharray=".8 6.635" opacity=".28"/>
     ${grids}
     ${baseline100Ring}
     ${spokes}
@@ -151,164 +156,7 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
       <path d="M${cx},${cy} L${cx},${cy - maxR} A${maxR},${maxR} 0 0,1 ${cx + Math.round(maxR * 0.72)},${cy - Math.round(maxR * 0.69)} Z" fill="url(#${beamId})"/>
     </g>
     <polygon class="radar-poly" points="${polyPts}" fill="url(#${fillId})" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="${cx}" cy="${cy}" r="2" fill="var(--accent)" pointer-events="none"/>
     ${nodesAndLabels}
-  </svg>`;
-}
-
-export function renderWeeklyModelsSvg(weeklyModels = [], fmtNumFn) {
-  const weeks = Array.isArray(weeklyModels) ? weeklyModels : [];
-  if (!weeks.length) return '<div class="muted">暂无周趋势数据</div>';
-
-  const maxW = Math.max(1, ...weeks.map((w) => Number(w.totalFresh || 0)));
-  const n = weeks.length;
-  const W = 460;
-  const H = 192;
-  const padL = 10;
-  const padR = 10;
-  const padT = 22;
-  const padB = 24;
-  const chartW = W - padL - padR;
-  const chartH = H - padT - padB;
-  const slotW = chartW / Math.max(1, n);
-  const barW = Math.min(30, Math.max(12, slotW * 0.56));
-
-  const gridLines = [0.33, 0.66, 1.0]
-    .map((f) => {
-      const y = (padT + chartH * (1 - f)).toFixed(1);
-      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-width="0.9" stroke-dasharray="3 4" opacity="0.65"/>`;
-    })
-    .join('');
-
-  const bars = weeks
-    .map((w, idx) => {
-      const cx = padL + idx * slotW + slotW / 2;
-      const bx = cx - barW / 2;
-      let yCursor = padT + chartH;
-      const segRects = (w.segments || [])
-        .map((seg) => {
-          const fr = Number(seg.fresh || 0);
-          const sh = (fr / maxW) * chartH;
-          if (sh < 1) return '';
-          yCursor -= sh;
-          const brand = getModelBrandSpec(seg.model);
-          const pct = Math.round((fr / Math.max(1, Number(w.totalFresh || 1))) * 100);
-          return `<rect class="ag-svg-tip-target" x="${bx.toFixed(1)}" y="${yCursor.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1.5, sh - 0.8).toFixed(1)}" rx="3" fill="${brand.color}" opacity="0.92" data-tip="${w.week} · 占比 ${pct}% · 模型 ${seg.model} · 净耗 ${fmtNumFn(fr)}" data-tip-color="${brand.color}"/>`;
-        })
-        .join('');
-
-      const totalH = (Number(w.totalFresh || 0) / maxW) * chartH;
-      const topY = Math.max(13, padT + chartH - totalH - 6);
-      const isPeak = Number(w.totalFresh || 0) >= maxW;
-      return `
-        ${segRects}
-        <text x="${cx.toFixed(1)}" y="${topY.toFixed(1)}" text-anchor="middle" fill="${isPeak ? 'var(--fg)' : 'var(--fg-muted)'}" font-size="9" font-weight="${isPeak ? 800 : 600}">${fmtNumFn(w.totalFresh)}</text>
-        <text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--fg-muted)" font-size="9.5" font-weight="600">${w.week}</text>`;
-    })
-    .join('');
-
-  return `<svg width="100%" viewBox="0 0 ${W} ${H}" class="weekly-models-svg" role="img" aria-label="周模型算力演进">
-    ${gridLines}
-    <line x1="${padL}" y1="${padT + chartH}" x2="${W - padR}" y2="${padT + chartH}" stroke="var(--border)" stroke-width="1"/>
-    ${bars}
-  </svg>`;
-}
-
-export function renderRecentTrendSvg(daysMap = {}, lastDateStr = '', fmtNumFn) {
-  const keys = Object.keys(daysMap || {}).sort();
-  if (!keys.length) return '<div class="muted">暂无近期趋势</div>';
-
-  const endStr = lastDateStr || keys[keys.length - 1];
-  const [ey, em, ed] = endStr.split('-').map(Number);
-  const endDt = new Date(ey, (em || 1) - 1, ed || 1);
-  const series = [];
-  for (let i = 13; i >= 0; i--) {
-    const dt = new Date(endDt);
-    dt.setDate(dt.getDate() - i);
-    const y = dt.getFullYear();
-    const m = String(dt.getMonth() + 1).padStart(2, '0');
-    const d = String(dt.getDate()).padStart(2, '0');
-    const k = `${y}-${m}-${d}`;
-    const info = daysMap[k] || null;
-    series.push({
-      key: k,
-      label: `${m}/${d}`,
-      fresh: Number(info?.fresh || 0),
-      calls: Number(info?.calls || 0),
-    });
-  }
-
-  const maxV = Math.max(1, ...series.map((p) => p.fresh));
-  const peakIdx = series.reduce((best, p, i) => (p.fresh > series[best].fresh ? i : best), 0);
-  const W = 460;
-  const H = 224;
-  const padL = 16;
-  const padR = 16;
-  const padT = 28;
-  const padB = 26;
-  const chartW = W - padL - padR;
-  const chartH = H - padT - padB;
-
-  const coords = series.map((p, i) => ({
-    ...p,
-    x: padL + (i / Math.max(1, series.length - 1)) * chartW,
-    y: padT + chartH - (p.fresh / maxV) * chartH,
-  }));
-
-  // Smooth monotone cubic Bezier path
-  let lineD = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
-  for (let i = 1; i < coords.length; i++) {
-    const p0 = coords[i - 1];
-    const p1 = coords[i];
-    const midX = ((p0.x + p1.x) / 2).toFixed(1);
-    lineD += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
-  }
-  const baseY = (padT + chartH).toFixed(1);
-  const areaD = `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${baseY} L ${coords[0].x.toFixed(1)} ${baseY} Z`;
-
-  const gridLines = [0.33, 0.66, 1.0]
-    .map((f) => {
-      const y = (padT + chartH * (1 - f)).toFixed(1);
-      return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--border)" stroke-width="0.9" stroke-dasharray="3 4" opacity="0.65"/>`;
-    })
-    .join('');
-
-  const dots = coords
-    .map((pt, i) => {
-      const isPeak = i === peakIdx && pt.fresh > 0;
-      const showLbl = i === 0 || i === 4 || i === 9 || i === coords.length - 1;
-      return `
-        ${isPeak ? `<circle class="kin-sonar" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="7" fill="#3de066" opacity="0.32"/>` : ''}
-        <circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isPeak ? 4.2 : pt.fresh > 0 ? 2.8 : 1.8}" fill="${isPeak ? '#3de066' : pt.fresh > 0 ? '#38bdf8' : 'var(--border)'}" stroke="var(--surface)" stroke-width="1.3"/>
-        <circle class="ag-svg-tip-target" cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="11" fill="transparent" data-tip="${pt.key}${isPeak ? ' · 14日巅峰' : ''} · 净耗 ${fmtNumFn(pt.fresh)} · 交互 ${pt.calls.toLocaleString()} 次" data-tip-color="${isPeak ? '#3de066' : '#38bdf8'}"/>
-        ${
-          isPeak
-            ? `<text x="${Math.min(W - 36, Math.max(36, pt.x)).toFixed(1)}" y="${Math.max(14, pt.y - 10).toFixed(1)}" text-anchor="middle" fill="var(--accent)" font-size="10" font-weight="800">${fmtNumFn(pt.fresh)}</text>`
-            : ''
-        }
-        ${
-          showLbl
-            ? `<text x="${pt.x.toFixed(1)}" y="${H - 7}" text-anchor="${i === 0 ? 'start' : i === coords.length - 1 ? 'end' : 'middle'}" fill="var(--fg-muted)" font-size="9.5" font-weight="600">${pt.label}</text>`
-            : ''
-        }`;
-    })
-    .join('');
-
-  return `<svg width="100%" viewBox="0 0 ${W} ${H}" class="trend-curve-svg" role="img" aria-label="近 14 天算力走势">
-    <defs>
-      <linearGradient id="trend-stroke" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#38bdf8"/>
-        <stop offset="65%" stop-color="#3de066"/>
-        <stop offset="100%" stop-color="#a3e635"/>
-      </linearGradient>
-      <linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#3de066" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02"/>
-      </linearGradient>
-    </defs>
-    ${gridLines}
-    <line x1="${padL}" y1="${baseY}" x2="${W - padR}" y2="${baseY}" stroke="var(--border)" stroke-width="1"/>
-    <path d="${areaD}" fill="url(#trend-fill)"/>
-    <path d="${lineD}" fill="none" stroke="url(#trend-stroke)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-    ${dots}
   </svg>`;
 }

@@ -1127,3 +1127,96 @@ fn test_lifecycle_active_archived_and_hard_deleted_retention() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn language_growth_keeps_only_writing_shares_and_survives_cache_reload() {
+    let tmp = make_temp_dir("language_growth");
+    let root = tmp.join("antigravity");
+    let dd = tmp.join("plugin_data");
+    fs::create_dir_all(&dd).unwrap();
+    let tr = root.join("brain/11111111-1111-1111-1111-111111111111/.system_generated/logs/transcript.jsonl");
+    let step = |out: i64, calls: Value| json!({
+        "source": "MODEL", "type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-high",
+        "created_at": "2026-12-01T09:03:00+08:00", "input_tokens": 2000, "output_tokens": out, "tool_calls": calls
+    });
+    write_jsonl(&tr, &[
+        step(300, json!([
+            {"name":"edit_file","args":{"Path":"C:/repo/core.py"}},
+            {"name":"read_file","args":{"Path":"C:/repo/index.html"}},
+            {"name":"write_to_file","args":{"TargetFile":"C:/repo/app.js"}}
+        ])),
+        step(1100, json!([{"name":"replace_file_content","args":{"TargetFile":"C:/repo/core.py"}}])),
+        step(0, json!([{"name":"write_file","args":{"Path":"C:/repo/more.mjs"}}])),
+        step(8000, json!([{"name":"view_file","args":{"AbsolutePath":"C:/repo/index.html"}}])),
+    ]);
+    let scan = || collect_heatmap_data_with_roots(std::slice::from_ref(&root), Some(&dd), 0, false);
+    let first = scan();
+    let g = &first["languageGrowth"];
+    assert_eq!(g["Python"], json!({"tokens":1200,"writes":2,"unmetered":0}));
+    assert_eq!(g["JavaScript"], json!({"tokens":100,"writes":2,"unmetered":1}));
+    assert!(g.get("HTML").is_none());
+    let disk = crate::storage::load_disk_cache(Some(&dd));
+    assert!(disk.values().any(|row| row.language_growth.is_some()));
+    let text = fs::read_to_string(dd.join("language_growth_v1.json")).unwrap();
+    assert!(!text.contains("repo") && !text.contains("core.py"));
+    crate::storage::clear_mem_cache();
+    assert_eq!(&scan()["languageGrowth"], g);
+    fs::remove_file(dd.join("language_growth_v1.json")).unwrap();
+    crate::storage::clear_mem_cache();
+    assert_eq!(&scan()["languageGrowth"], g);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_weather_wmo_geo_and_prefs_persistence() {
+    use crate::storage::save_weather_location;
+    use crate::weather::{build_geo_candidates, classify_wmo, rank_and_dedup_geo};
+
+    assert_eq!(classify_wmo(0), ("晴", "clear"));
+    assert_eq!(classify_wmo(48), ("冻雾", "rime_fog"));
+    assert_eq!(classify_wmo(63), ("中雨", "rain_mod"));
+    assert_eq!(classify_wmo(75), ("大雪", "snow_heavy"));
+    assert_eq!(classify_wmo(99), ("雷暴冰雹", "thunder_hail"));
+
+    let cands = build_geo_candidates("广东省深圳市南山区");
+    assert!(cands.iter().any(|s| s == "深圳" || s == "深圳市"));
+    assert!(cands.iter().any(|s| s == "南山" || s == "南山区"));
+
+    // Duplicate same-label towns in Yunnan must collapse into one while Shanghai Municipality ranks #1
+    let ranked = rank_and_dedup_geo(
+        vec![
+            json!({"name":"上海","admin":"云南","country":"中国","lat":25.1,"lon":101.2,"population":2000}),
+            json!({"name":"上海","admin":"云南","country":"中国","lat":24.3,"lon":102.8,"population":9000}),
+            json!({"name":"上海","admin":"上海市","country":"中国","lat":31.22,"lon":121.46,"population":24870000}),
+            json!({"name":"上海","admin":"浙江","country":"中国","lat":29.5,"lon":120.1,"population":5000}),
+        ],
+        "上海",
+    );
+    assert_eq!(ranked.len(), 3);
+    assert_eq!(ranked[0]["admin"], json!("上海市"));
+    let yunnan = ranked.iter().find(|r| r["admin"] == json!("云南")).unwrap();
+    assert_eq!(yunnan["population"], json!(9000));
+
+    let tmp = make_temp_dir("weather_prefs");
+    let dd = tmp.join("data");
+    fs::create_dir_all(&dd).unwrap();
+    let loc = json!({
+        "query": "上海",
+        "name": "上海",
+        "admin": "上海市",
+        "country": "中国",
+        "lat": 31.2222,
+        "lon": 121.4581,
+        "timezone": "Asia/Shanghai"
+    });
+    let saved = save_weather_location(Some(&dd), Some(&loc));
+    assert_eq!(saved["weatherLocation"]["name"], json!("上海"));
+    // Updating another pref must preserve weatherLocation
+    let saved2 = save_ui_prefs(Some(&dd), Some(42), None, None, None, None, None, None, None);
+    assert_eq!(saved2["granularity"], json!(42));
+    assert_eq!(saved2["weatherLocation"]["name"], json!("上海"));
+    // Clearing restores null
+    let cleared = save_weather_location(Some(&dd), None);
+    assert!(cleared["weatherLocation"].is_null());
+    let _ = fs::remove_dir_all(&tmp);
+}

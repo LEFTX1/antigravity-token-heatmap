@@ -1123,14 +1123,14 @@ pub fn collect_heatmap_data_with_roots(
                 let live = collect_live_sessions_with_roots(
                     roots,
                     Some(&dd),
-                    "running",
-                    "fresh",
+                    "recent",
+                    "recent",
                     "desc",
                     true,
                     "",
                     "",
                     true,
-                    40,
+                    16,
                     None,
                 );
                 if let Some(o) = out.as_object_mut() {
@@ -1171,7 +1171,7 @@ pub fn collect_heatmap_data_with_roots(
     for (idx, (_, fp, st_mtime, st_size)) in uniq_stat.iter().enumerate() {
         let fp_key = fp.to_string_lossy();
         if let Some(hit) = disk_cache_arc.get(fp_key.as_ref()) {
-            if hit.matches_stat(*st_mtime, *st_size) {
+            if hit.matches_stat(*st_mtime, *st_size) && hit.language_growth.is_some() && (!hit.daily_models.is_empty() || hit.daily.is_empty()) {
                 parsed_entries[idx] = Some(Arc::clone(hit));
                 continue;
             }
@@ -1303,6 +1303,7 @@ pub fn collect_heatmap_data_with_roots(
     let mut hourly_fresh = [0i64; 24];
     let mut punchcard_agg = [[0i64; 24]; 7];
     let mut weekly_models_agg: BTreeMap<String, HashMap<String, i64>> = BTreeMap::new();
+    let mut daily_models_agg: BTreeMap<String, HashMap<String, i64>> = BTreeMap::new();
     let mut models_agg: AHashMap<String, ModelAggRow> = AHashMap::new();
     let mut tools_agg: AHashMap<String, i64> = AHashMap::new();
     let mut mcp_servers_agg: AHashMap<String, i64> = AHashMap::new();
@@ -1311,6 +1312,7 @@ pub fn collect_heatmap_data_with_roots(
     // [reads, writes, ext, bn, folder_ctx, sample_p]
     let mut file_rw_agg: AHashMap<String, (i64, i64, String, String, String, String)> = AHashMap::new();
     let mut ext_agg: AHashMap<String, i64> = AHashMap::new();
+    let mut growth = HashMap::<&str, [i64; 3]>::new();
     let mut unique_files_agg: AHashSet<String> = AHashSet::new();
     let mut workspaces_agg: AHashMap<String, (i64, i64, i64, i64)> = AHashMap::new();
     let mut conv_rows: Vec<Value> = Vec::new();
@@ -1529,7 +1531,23 @@ pub fn collect_heatmap_data_with_roots(
             *ext_agg.entry(ext_k.clone()).or_insert(0) += ext_cnt;
         }
 
+        if let Some(feed) = &parsed.language_growth {
+            for (ext, counters) in feed {
+                if let Some((name, _)) = ext_lang(ext) {
+                    let g = growth.entry(name).or_default();
+                    for i in 0..3 { g[i] += counters[i]; }
+                }
+            }
+        }
         for (fpath_k, frw) in &parsed.file_rw {
+            // Old cache-only conversations can have writes but no per-step usage.
+            if parsed.language_growth.is_none() && frw.writes > 0 {
+                if let Some((name, _)) = ext_lang(&frw.ext) {
+                    let g = growth.entry(name).or_default();
+                    g[1] += frw.writes;
+                    g[2] += frw.writes;
+                }
+            }
             let sp_v = if frw.sample_path.is_empty() {
                 fpath_k.as_str()
             } else {
@@ -1580,6 +1598,49 @@ pub fn collect_heatmap_data_with_roots(
             for (mid, &fr) in wm_dict {
                 let (canon_id, _, _) = canonical_model(mid);
                 *wk_agg.entry(canon_id).or_insert(0) += fr;
+            }
+        }
+
+        if !parsed.daily_models.is_empty() {
+            for (dk, dm_dict) in &parsed.daily_models {
+                let d_agg = daily_models_agg.entry(dk.clone()).or_default();
+                for (mid, &fr) in dm_dict {
+                    if fr > 0 {
+                        let (canon_id, _, _) = canonical_model(mid);
+                        *d_agg.entry(canon_id).or_insert(0) += fr;
+                    }
+                }
+            }
+        } else if !parsed.daily.is_empty() && !parsed.models.is_empty() {
+            // Lossless fallback for deleted transcripts preserved only in v1 binary cache
+            let mut m_shares: Vec<(String, i64)> = parsed
+                .models
+                .iter()
+                .map(|(mid, arr)| (canonical_model(mid).0, arr[1] + arr[3]))
+                .filter(|(_, fr)| *fr > 0)
+                .collect();
+            let tot_m: i64 = m_shares.iter().map(|(_, fr)| *fr).sum();
+            if tot_m > 0 {
+                m_shares.sort_by(|a, b| b.1.cmp(&a.1));
+                for (dk, d_arr) in &parsed.daily {
+                    let day_fr = d_arr[1] + d_arr[3];
+                    if day_fr <= 0 {
+                        continue;
+                    }
+                    let d_agg = daily_models_agg.entry(dk.clone()).or_default();
+                    let mut rem = day_fr;
+                    for (idx, (cid_m, m_fr)) in m_shares.iter().enumerate() {
+                        let part = if idx + 1 == m_shares.len() {
+                            rem
+                        } else {
+                            ((day_fr as f64) * (*m_fr as f64 / tot_m as f64)).round() as i64
+                        };
+                        if part > 0 {
+                            *d_agg.entry(cid_m.clone()).or_insert(0) += part;
+                            rem -= part;
+                        }
+                    }
+                }
             }
         }
 
@@ -2102,6 +2163,9 @@ pub fn collect_heatmap_data_with_roots(
         + *tools_agg.get("update_focus").unwrap_or(&0);
     let img_gen_cnt = *tools_agg.get("generate_image").unwrap_or(&0);
 
+    let mut language_growth = Value::Object(growth.into_iter().map(|(name, [tokens, writes, missing])|
+        (name.to_string(), json!({"tokens":tokens, "writes":writes, "unmetered":missing}))
+    ).collect());
     let mut lang_map: HashMap<&'static str, (&'static str, i64)> = HashMap::new();
     for (ext_k, &cnt) in &ext_agg {
         if let Some((lname, lcol)) = ext_lang(ext_k) {
@@ -2289,6 +2353,32 @@ pub fn collect_heatmap_data_with_roots(
         "maxDepth": if sub_conv_count > 0 { meta.max_nesting.max(1) } else { 0 },
         "topParents": top_parents,
     });
+
+    let all_days_m: Vec<(&String, &HashMap<String, i64>)> = daily_models_agg.iter().collect();
+    let dm_start = all_days_m.len().saturating_sub(45);
+    let daily_models_out: Vec<Value> = all_days_m[dm_start..]
+        .iter()
+        .map(|(day_k, dm)| {
+            let mut segs: Vec<(&String, &i64)> = dm.iter().filter(|(_, &fr)| fr > 0).collect();
+            segs.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            let segs_json: Vec<Value> = segs
+                .into_iter()
+                .map(|(mid, &fr)| json!({"model": mid, "fresh": fr}))
+                .collect();
+            let day_lbl = if day_k.len() >= 10 {
+                day_k[5..10].replace('-', "/")
+            } else {
+                (*day_k).clone()
+            };
+            let tot_fr: i64 = dm.values().copied().filter(|&v| v > 0).sum();
+            json!({
+                "date": day_k,
+                "label": day_lbl,
+                "totalFresh": tot_fr,
+                "segments": segs_json,
+            })
+        })
+        .collect();
 
     let all_weeks: Vec<(&String, &HashMap<String, i64>)> = weekly_models_agg.iter().collect();
     let wk_start = all_weeks.len().saturating_sub(12);
@@ -2658,6 +2748,8 @@ pub fn collect_heatmap_data_with_roots(
         None
     };
     if let Some(ref fd_val) = full_data {
+        // Animals keep their lifetime size when switching the heatmap time window.
+        if let Some(all) = fd_val.get("languageGrowth") { language_growth = all.clone(); }
         cur_streak = v_i64(fd_val.get("summary").and_then(|s| s.get("currentStreak")));
         longest_streak = v_i64(fd_val.get("summary").and_then(|s| s.get("longestStreak")));
         if let Some(so) = summary.as_object_mut() {
@@ -3160,8 +3252,10 @@ pub fn collect_heatmap_data_with_roots(
         "apiEstimate": api_estimate,
         "punchcard": punchcard_agg,
         "weeklyModels": weekly_models_out,
+        "dailyModels": daily_models_out,
         "languages": languages_out,
         "allLanguages": all_languages_out,
+        "languageGrowth": language_growth,
         "workspaces": workspaces_out,
         "topConvs": top_convs_out,
         "swarm": swarm_stats,
@@ -3200,14 +3294,14 @@ pub fn collect_heatmap_data_with_roots(
         let live = collect_live_sessions_with_roots(
             roots,
             Some(&dd),
-            "running",
-            "fresh",
+            "recent",
+            "recent",
             "desc",
             true,
             "",
             "",
             true,
-            40,
+            16,
             None,
         );
         if let Some(o) = out.as_object_mut() {

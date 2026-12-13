@@ -43,16 +43,17 @@ const stops = (cols) => {
 export function renderMedalDefsSprite() {
   const tierDefs = MEDAL_PALETTES.map(
     (p, lv) =>
-      `<linearGradient id="mr-${lv}" gradientUnits="userSpaceOnUse" x1="18" y1="20" x2="94" y2="100">${stops(p.rim)}</linearGradient>` +
-      `<radialGradient id="mw-${lv}" gradientUnits="userSpaceOnUse" cx="56" cy="52" r="36">${stops(p.well)}</radialGradient>` +
-      `<linearGradient id="me-${lv}" gradientUnits="userSpaceOnUse" x1="36" y1="38" x2="76" y2="80">${stops(p.ink)}</linearGradient>` +
-      `<linearGradient id="mh-${lv}" gradientUnits="userSpaceOnUse" x1="36" y1="80" x2="76" y2="38">${stops(p.hi)}</linearGradient>`
+      `<linearGradient id="mr-${lv}" gradientUnits="userSpaceOnUse" x1="14" y1="16" x2="98" y2="104">${stops(p.rim)}</linearGradient>` +
+      `<linearGradient id="mrb-${lv}" gradientUnits="userSpaceOnUse" x1="96" y1="20" x2="16" y2="98">${stops([...p.rim].reverse())}</linearGradient>` +
+      `<radialGradient id="mw-${lv}" gradientUnits="userSpaceOnUse" cx="52" cy="46" r="38">${stops(p.well)}</radialGradient>` +
+      `<linearGradient id="me-${lv}" gradientUnits="userSpaceOnUse" x1="34" y1="36" x2="78" y2="82">${stops(p.ink)}</linearGradient>` +
+      `<linearGradient id="mh-${lv}" gradientUnits="userSpaceOnUse" x1="34" y1="82" x2="78" y2="36">${stops(p.hi)}</linearGradient>`
   ).join('');
   const ribDefs = Object.entries(CAT_RIBBONS)
-    .map(([k, cols]) => `<linearGradient id="rb-${k}" gradientUnits="userSpaceOnUse" x1="37" y1="3" x2="75" y2="21">${stops(cols)}</linearGradient>`)
+    .map(([k, cols]) => `<linearGradient id="rb-${k}" gradientUnits="userSpaceOnUse" x1="35" y1="3" x2="77" y2="23">${stops(cols)}</linearGradient>`)
     .join('');
 
-  return `<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>${tierDefs}${ribDefs}<linearGradient id="m-gloss" gradientUnits="userSpaceOnUse" x1="22" y1="22" x2="80" y2="88"><stop offset="0%" stop-color="rgba(255,255,255,0.42)"/><stop offset="46%" stop-color="rgba(255,255,255,0.08)"/><stop offset="100%" stop-color="rgba(255,255,255,0)"/></linearGradient><linearGradient id="m-bevel" gradientUnits="userSpaceOnUse" x1="56" y1="20" x2="56" y2="100"><stop offset="0%" stop-color="rgba(255,255,255,0.48)"/><stop offset="50%" stop-color="rgba(255,255,255,0)"/><stop offset="100%" stop-color="rgba(0,0,0,0.45)"/></linearGradient></defs></svg>`;
+  return `<svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs>${tierDefs}${ribDefs}<linearGradient id="m-gloss" gradientUnits="userSpaceOnUse" x1="20" y1="18" x2="82" y2="90"><stop offset="0%" stop-color="rgba(255,255,255,0.48)"/><stop offset="38%" stop-color="rgba(255,255,255,0.12)"/><stop offset="56%" stop-color="rgba(255,255,255,0)"/><stop offset="100%" stop-color="rgba(255,255,255,0.06)"/></linearGradient><linearGradient id="m-bevel" gradientUnits="userSpaceOnUse" x1="56" y1="18" x2="56" y2="102"><stop offset="0%" stop-color="rgba(255,255,255,0.58)"/><stop offset="48%" stop-color="rgba(255,255,255,0.04)"/><stop offset="100%" stop-color="rgba(0,0,0,0.55)"/></linearGradient><radialGradient id="m-well-vignette" gradientUnits="userSpaceOnUse" cx="56" cy="60" r="31"><stop offset="58%" stop-color="rgba(0,0,0,0)"/><stop offset="100%" stop-color="rgba(0,0,0,0.46)"/></radialGradient></defs></svg>`;
 }
 
 // Compact SVG primitive builders (centered in 112x120 medal canvas, center=(56,60))
@@ -84,54 +85,65 @@ function renderDialWatermark(shape, rim, lv) {
 
 function renderFrameLayers(shape, category, lv) {
   const rim = `url(#mr-${lv})`;
+  const rimRev = `url(#mrb-${lv})`;
   const well = `url(#mw-${lv})`;
   const hi = `url(#mh-${lv})`;
   const rib = lv === 0 ? '#1e293b' : `url(#rb-${category})`;
   const gemCol = CAT_RIBBONS[category]?.[0] || '#10b981';
 
-  // Swallowtail pleated ribbon + embossed metal clasp bar + category jewel rivet
-  const ribbon = `<g opacity="${lv === 0 ? 0.55 : 1}">` +
-    P('M37 3 H75 L70 21 L56 17 L42 21 Z', 'rgba(255,255,255,0.22)', 0.9, rib) +
-    P('M50.5 3 H61.5 V18.5 L56 17 L50.5 18.5 Z', '', 0, 'rgba(255,255,255,0.22)') +
-    P('M37 3 L42 21 L46 19.5 L42 3 Z', '', 0, 'rgba(0,0,0,0.25)') +
-    P('M75 3 L70 21 L66 19.5 L70 3 Z', '', 0, 'rgba(0,0,0,0.25)') +
-    R(40, 18, 32, 5.2, 2.5, rim, 'rgba(255,255,255,0.34)', 0.8) +
-    C(56, 20.6, 2.2, lv === 0 ? '#475569' : gemCol, '#fff', 0.6) +
-    C(56, 25.5, 4.2, 'none', rim, 2.2) +
+  // Sculpted swallowtail jacquard ribbon + metallic clasp bar + faceted jewel rivet + Lv.10 Sovereign Crown
+  const crown = lv >= 10
+    ? `<g>` +
+      G('43,19 46,8.5 51.5,14 56,5.5 60.5,14 66,8.5 69,19', rim, 'rgba(255,255,255,0.65)', 0.85) +
+      C(56, 5.5, 1.9, hi, '#fff', 0.6) + C(46, 8.5, 1.4, hi) + C(66, 8.5, 1.4, hi) +
+      `</g>`
+    : '';
+
+  const ribbon = `<g opacity="${lv === 0 ? 0.52 : 1}">` +
+    P('M36 3 H76 L70.5 21.5 L56 17.5 L41.5 21.5 Z', 'rgba(255,255,255,0.26)', 0.9, rib) +
+    P('M50 3 H62 V19 L56 17.5 L50 19 Z', '', 0, 'rgba(255,255,255,0.24)') +
+    P('M36 3 L41.5 21.5 L46 19.5 L41.5 3 Z', '', 0, 'rgba(0,0,0,0.28)') +
+    P('M76 3 L70.5 21.5 L66 19.5 L70.5 3 Z', '', 0, 'rgba(0,0,0,0.28)') +
+    R(38.5, 17.5, 35, 5.8, 2.8, rim, 'rgba(255,255,255,0.45)', 0.9) +
+    G('56,17.8 59.2,20.4 56,23 52.8,20.4', lv === 0 ? '#475569' : gemCol, '#fff', 0.65) +
+    C(56, 25.8, 4.4, 'none', rim, 2.3) +
+    crown +
     `</g>`;
 
-  // Tier-progressive side ornaments & celestial aura
+  // Tier-progressive celestial rays & heraldic jewel sparks (Zero idle CPU infinite loops)
   let aura = '';
   if (lv >= 9) {
-    aura = `<g stroke="${rim}" stroke-width="1.8" opacity="0.88" stroke-linecap="round">` +
-      L(56, 12, 56, 19, rim, 1.8) + L(56, 100, 56, 107, rim, 1.8) +
-      L(7, 60, 14, 60, rim, 1.8) + L(98, 60, 105, 60, rim, 1.8) +
-      L(16, 28, 23, 35, rim, 1.6) + L(96, 28, 89, 35, rim, 1.6) +
-      L(16, 92, 23, 85, rim, 1.6) + L(96, 92, 89, 85, rim, 1.6) +
+    aura = `<g stroke="${rim}" stroke-width="1.8" opacity="0.92" stroke-linecap="round">` +
+      L(56, 10, 56, 17, rim, 1.9) + L(56, 100, 56, 105.5, rim, 1.8) +
+      L(5, 60, 14, 60, rim, 1.9) + L(98, 60, 107, 60, rim, 1.9) +
+      L(13, 25, 22, 34, rim, 1.65) + L(99, 25, 90, 34, rim, 1.65) +
+      L(13, 94, 22, 85, rim, 1.65) + L(99, 94, 90, 85, rim, 1.65) +
       `</g>` +
-      `<g class="kin-twinkle">${G('56,6 58,10.5 62.5,11 58.5,13 56,17 53.5,13 49.5,11 54,10.5', hi)}` +
-      `${C(18, 38, 1.8, hi)}${C(94, 38, 1.8, hi)}</g>`;
+      G('17,37 19.2,40.5 23,41.2 19.2,42.4 17,46 14.8,42.4 11,41.2 14.8,40.5', hi, '#fff', 0.4) +
+      G('95,37 97.2,40.5 101,41.2 97.2,42.4 95,46 92.8,42.4 89,41.2 92.8,40.5', hi, '#fff', 0.4);
   } else if (lv >= 7) {
-    aura = `<g stroke="${rim}" stroke-width="1.5" opacity="0.72" stroke-linecap="round">` +
-      L(13, 36, 20, 42, rim, 1.5) + L(99, 36, 92, 42, rim, 1.5) +
-      L(13, 84, 20, 78, rim, 1.5) + L(99, 84, 92, 78, rim, 1.5) +
+    aura = `<g stroke="${rim}" stroke-width="1.5" opacity="0.78" stroke-linecap="round">` +
+      L(11, 35, 19.5, 42, rim, 1.6) + L(101, 35, 92.5, 42, rim, 1.6) +
+      L(11, 85, 19.5, 78, rim, 1.6) + L(101, 85, 92.5, 78, rim, 1.6) +
       `</g>` +
-      G('20,27 21.5,30 24.5,30.5 21.5,31.5 20,34.5 18.5,31.5 15.5,30.5 18.5,30', hi) +
-      G('92,27 93.5,30 96.5,30.5 93.5,31.5 92,34.5 90.5,31.5 87.5,30.5 90.5,30', hi);
+      G('19,27 20.8,30.2 24,30.8 20.8,31.8 19,35 17.2,31.8 14,30.8 17.2,30.2', hi) +
+      G('93,27 94.8,30.2 98,30.8 94.8,31.8 93,35 91.2,31.8 88,30.8 91.2,30.2', hi);
   }
 
+  // Sculpted laurel wreath fronds (Lv.5+) or forged heraldic side brackets (Lv.3-4)
   let wings = '';
   if (lv >= 5) {
-    const wSw = lv >= 8 ? 2 : 1.6;
-    wings = `<g fill="none" stroke="${rim}" stroke-width="${wSw}" stroke-linecap="round" opacity="${lv >= 8 ? 0.95 : 0.82}">` +
-      P('M15 74 C9 60 11 45 21 35', rim, wSw) +
-      P('M14 68 L19 64 M12 59 L17 57 M14 50 L19 49 M17 42 L22 42', rim, 1.5) +
-      P('M97 74 C103 60 101 45 91 35', rim, wSw) +
-      P('M98 68 L93 64 M100 59 L95 57 M98 50 L93 49 M95 42 L90 42', rim, 1.5) +
-      `</g>`;
+    const wSw = lv >= 8 ? 2.1 : 1.7;
+    wings = `<g fill="none" stroke="${rim}" stroke-width="${wSw}" stroke-linecap="round" opacity="${lv >= 8 ? 0.96 : 0.86}">` +
+      P('M17 79 C7.5 65 8.5 45 20.5 33.5', rim, wSw) +
+      P('M15 73 C10 70 9 67 11 64 M12.5 64 C7.5 61 7 57 9.5 54 M12 54 C8 51 8 47 11 44 M15 44 C12 41 13 38 16 36', rim, 1.45) +
+      P('M95 79 C104.5 65 103.5 45 91.5 33.5', rim, wSw) +
+      P('M97 73 C102 70 103 67 101 64 M99.5 64 C104.5 61 105 57 102.5 54 M100 54 C104 51 104 47 101 44 M97 44 C100 41 99 38 96 36', rim, 1.45) +
+      `</g>` +
+      (lv >= 7 ? C(10.5, 59, 1.5, hi) + C(101.5, 59, 1.5, hi) : '');
   } else if (lv >= 3) {
-    wings = `<g stroke="${rim}" stroke-width="1.5" opacity="0.55" fill="none">` +
-      P('M16 67 L13 60 L16 53 M96 67 L99 60 L96 53', rim, 1.5) + `</g>`;
+    wings = `<g stroke="${rim}" stroke-width="1.6" opacity="0.62" fill="none" stroke-linecap="round">` +
+      P('M16 69 L12 60 L16 51 M96 69 L100 60 L96 51', rim, 1.6) + `</g>`;
   }
 
   let outerPath = '';
@@ -194,14 +206,20 @@ function renderFrameLayers(shape, category, lv) {
       break;
   }
 
-  return `${ribbon}${aura}${wings}` +
-    P(outerPath, 'rgba(255,255,255,0.34)', 1.1, rim) +
-    P(outerPath, 'url(#m-bevel)', 0.9, 'none') +
-    P(midPath, 'rgba(0,0,0,0.45)', 1.1, 'none') +
-    P(wellPath, 'rgba(0,0,0,0.68)', 1.5, well) +
-    P(wellPath, rim, 0.95, 'none') +
+  const bevel = lv ? `<path d="${outerPath}" fill="#020617" transform="translate(0 3)" opacity=".85"/>
+    <path d="${outerPath}" stroke="${rimRev}" stroke-width="2.5" transform="translate(0 1.7)" fill="none"/>` : '';
+  return `${ribbon}${aura}${wings}${bevel}` +
+    P(outerPath, 'rgba(0,0,0,0.52)', 2.2, rim) +
+    P(outerPath, 'rgba(255,255,255,0.44)', 1.0, 'none') +
+    P(outerPath, 'url(#m-bevel)', 1.1, 'none') +
+    P(midPath, rimRev, 1.4, 'none') +
+    P(midPath, 'rgba(0,0,0,0.48)', 0.9, 'none') +
+    P(wellPath, 'rgba(0,0,0,0.72)', 1.7, well) +
+    P(wellPath, 'none', 0, 'url(#m-well-vignette)') +
+    P(wellPath, rim, 1.1, 'none') +
     renderDialWatermark(shape, rim, lv) +
-    (lv >= 2 ? `<g opacity="${lv >= 5 ? 0.9 : 0.6}">${bolts}</g>` : '') +
+    (lv>=5?`<path d="${wellPath}" stroke="${hi}" stroke-width=".8" fill="none" stroke-dasharray="1.6 4.2" transform="translate(3.36 3.6) scale(.94)" opacity=".6"/>`:'') +
+    (lv >= 2 ? `<g opacity="${lv >= 5 ? 0.95 : 0.68}">${bolts}</g>` : '') +
     `<path d="${glossPath}" fill="url(#m-gloss)" pointer-events="none"/>`;
 }
 
@@ -487,7 +505,8 @@ export function renderMedalSvg(badge, size = 78) {
   const ink = `url(#me-${lv})`;
   const hi = `url(#mh-${lv})`;
   const artFn = EMBLEM_ART[badge?.id] || EMBLEM_ART.out_total;
-  const art = `<g stroke-linecap="round" stroke-linejoin="round" opacity="${lv === 0 ? 0.48 : 1}">${artFn(ink, hi)}</g>`;
+  const shadowArt = lv > 0 ? `<g transform="translate(0,1.4)" stroke-linecap="round" stroke-linejoin="round" opacity="0.34">${artFn('#020617', '#020617')}</g>` : '';
+  const art = `${shadowArt}<g stroke-linecap="round" stroke-linejoin="round" opacity="${lv === 0 ? 0.46 : 1}">${artFn(ink, hi)}</g>`;
   const pips = renderRankPips(lv, Number(badge?.maxLevel || 10));
 
   return `<svg width="${size}" height="${Math.round(size * 1.07)}" viewBox="0 0 112 120" class="medal-svg lv-tier-${lv}" role="img" aria-label="${badge?.title || '勋章'}">${frame}${art}${pips}</svg>`;

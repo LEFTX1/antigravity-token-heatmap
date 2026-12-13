@@ -1,6 +1,7 @@
 // Birth-to-Now Session Token Curve, Surge Attribution, Zoom/Pan, Replay & Sparkline Engine
 import { escapeHtml, fmtNum } from '../utils/format.js';
 import { getModelBrandSpec } from './icons.js';
+import { bindLiveHoloBackdrop } from './live_stage3d.js';
 
 const _CS = new Map();
 let _cid = 0;
@@ -62,7 +63,7 @@ export function renderSparklineSvg(points = [], color = '#3de066', live = false)
     y: py + uh - (Math.max(0, Number(v || 0)) / maxV) * uh,
   }));
   const ld = smoothD(cs), by = f1(py + uh), last = cs[cs.length - 1], gid = `sp${++_cid}`;
-  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="live-spark-svg" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity=".34"/><stop offset="100%" stop-color="${color}" stop-opacity=".02"/></linearGradient></defs><line x1="${px}" y1="${by}" x2="${W - px}" y2="${by}" stroke="var(--border)" stroke-width=".8" stroke-dasharray="2 2"/><path d="${ld} L ${f1(last.x)} ${by} L ${f1(cs[0].x)} ${by} Z" fill="url(#${gid})"/><path d="${ld}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/><circle cx="${f1(cs[0].x)}" cy="${f1(cs[0].y)}" r="1.4" fill="var(--fg-muted)"/>${live ? `<circle class="kin-sonar" cx="${f1(last.x)}" cy="${f1(last.y)}" r="3.5" fill="${color}" opacity=".45"/>` : ''}<circle cx="${f1(last.x)}" cy="${f1(last.y)}" r="2" fill="${color}"/></svg>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="live-spark-svg" aria-hidden="true"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity=".29"/><stop offset="100%" stop-color="${color}" stop-opacity=".015"/></linearGradient></defs><line x1="${px}" y1="${by}" x2="${W - px}" y2="${by}" stroke="var(--border)" stroke-width=".8" stroke-dasharray="2 2"/><path d="${ld} L ${f1(last.x)} ${by} L ${f1(cs[0].x)} ${by} Z" fill="url(#${gid})"/><path d="${ld}" fill="none" stroke="${color}" stroke-width="1.5" stroke-linecap="round"/><circle cx="${f1(cs[0].x)}" cy="${f1(cs[0].y)}" r="1.4" fill="var(--fg-muted)"/>${live ? `<circle class="kin-sonar" cx="${f1(last.x)}" cy="${f1(last.y)}" r="3.5" fill="${color}" opacity=".45"/>` : ''}<circle cx="${f1(last.x)}" cy="${f1(last.y)}" r="2" fill="${color}"/></svg>`;
 }
 
 const mainVal = (pt, lens, cm, sub) =>
@@ -129,7 +130,8 @@ export function renderSessionCurveSvg(curve, opts = {}) {
   if (rf < 0.999 && vis.length > 2) vis = vis.slice(0, Math.max(2, Math.round(vis.length * rf)));
 
   const pts = vis.map((x) => x.pt);
-  const W = 640, H = opts.compact ? 202 : 240, padL = 44, padR = 16, padT = 22, padB = 26, cw = W - padL - padR, ch = H - padT - padB, baseY = padT + ch;
+  const narrow = typeof window !== 'undefined' && window.innerWidth < 600;
+  const W = narrow ? 326 : window.innerWidth<=1140 ? 516 : 640, H = narrow ? 184 : opts.compact ? 176 : 220, padL = narrow ? 45 : 54, padR = 16, padT = 18, padB = 22, cw = W - padL - padR, ch = H - padT - padB, baseY = padT + ch;
   const w0 = zoomed ? zLo : 0, wSpan = Math.max(1e-4, (zoomed ? zHi : 1) - w0);
 
   const vals = pts.map((p) => mainVal(p, lens, cm, sub));
@@ -138,11 +140,13 @@ export function renderSessionCurveSvg(curve, opts = {}) {
     const lo = Math.min(...vals), hi = Math.max(...vals);
     if (hi > lo && lo > 0) yMin = Math.max(0, lo - (hi - lo) * 0.12);
   }
-  const cMax = Number(curve.ctxMax || 0);
+  const rawCMax = Number(curve.ctxMax || 0);
+  const cMax = 512_000;
   let yMax = Math.max(yMin + 1, ...vals);
-  yMax = lens === 'ctx' && cMax > 0 && !zoomed
-    ? (yMax >= cMax * 0.35 ? Math.max(yMax * 1.06, cMax * 1.04) : Math.max(yMax * 1.18, Number(curve.ctxBirth || 0) * 1.5, 1000))
+  yMax = lens === 'ctx' && !zoomed
+    ? (yMax >= cMax * 0.35 ? Math.max(yMax * 1.07, cMax * 1.05) : Math.max(yMax * 1.22, Number(curve.ctxBirth || 0) * 1.5, cMax * 0.42))
     : Math.max(yMin + 1, yMax + (yMax - yMin) * 0.1);
+  void rawCMax;
 
   const mapY = (v) => baseY - Math.max(0, Math.min(1, (v - yMin) / Math.max(1e-9, yMax - yMin))) * ch;
   const coords = vis.map((it, i) => {
@@ -162,23 +166,23 @@ export function renderSessionCurveSvg(curve, opts = {}) {
   const grid = [0, 0.33, 0.66, 1].map((f) => {
     const y = baseY - f * ch, rv = yMin + (yMax - yMin) * f;
     const lb = rv === 0 ? '0' : lens === 'rate' ? `${fmtNum(Math.round(rv))}/m` : fmtNum(Math.round(rv));
-    return `${lSvg(padL, y, W - padR, y, f === 0 ? 'var(--fg-muted)' : 'var(--border)', f === 0 ? 1.1 : .85, f === 0 ? '4 3' : '3 4', f === 0 ? .65 : .6)}<text x="${padL - 6}" y="${f1(y + 3)}" text-anchor="end" fill="var(--fg-muted)" font-size="9.5" font-weight="600">${lb}</text>`;
+    return `${lSvg(padL, y, W - padR, y, f === 0 ? 'var(--fg-muted)' : 'var(--border)', f === 0 ? 1.1 : .85, f === 0 ? '4 3' : '3 4', f === 0 ? .65 : .6)}<text x="${padL - 6}" y="${f1(y + 3)}" text-anchor="end" fill="var(--fg-muted)" font-size="10.8" font-weight="600">${lb}</text>`;
   }).join('');
 
   const birthLine = !zoomed || v0 === 0
-    ? `${lSvg(padL, padT, padL, baseY, 'var(--accent)', 1.1, '3 3', .55)}<text x="${padL + 6}" y="${padT + 10}" fill="var(--accent)" font-size="9" font-weight="800">初始线 0 · 诞生 ${fmtBirthDateTime(birthTs)}</text>`
-    : `<text x="${padL + 6}" y="${padT + 10}" fill="var(--blue)" font-size="9" font-weight="700">放大 #${pts[0].s} → #${pts[pts.length - 1].s}</text>`;
+    ? `${lSvg(padL, padT, padL, baseY, 'var(--accent)', 1.1, '3 3', .55)}<text x="${padL + 6}" y="${padT + 10}" fill="var(--accent)" font-size="10" font-weight="800">初始线 0 · 诞生 ${fmtBirthDateTime(birthTs)}</text>`
+    : `<text x="${padL + 6}" y="${padT + 10}" fill="var(--blue)" font-size="10" font-weight="700">放大 #${pts[0].s} → #${pts[pts.length - 1].s}</text>`;
 
   let ref = '';
   if (lens === 'ctx') {
     const cb = Number(curve.ctxBirth || 0);
     if (cb > yMin && cb < yMax) {
       const by = mapY(cb);
-      ref += `${lSvg(padL, by, W - padR, by, '#38bdf8', 1, '5 3', .72)}<text x="${W - padR - 4}" y="${f1(by - 4)}" text-anchor="end" fill="#38bdf8" font-size="9" font-weight="700">首轮基线 ${fmtNum(cb)}</text>`;
+      ref += `${lSvg(padL, by, W - padR, by, '#38bdf8', 1, '5 3', .72)}<text x="${W - padR - 4}" y="${f1(by - 4)}" text-anchor="end" fill="#38bdf8" font-size="10" font-weight="700">首轮基线 ${fmtNum(cb)}</text>`;
     }
     if (cMax > yMin && cMax <= yMax * 1.05) {
       const cy = Math.max(padT + 2, mapY(cMax)), wy = mapY(cMax * 0.8);
-      ref += `<rect x="${padL}" y="${f1(cy)}" width="${cw}" height="${f1(Math.max(0, wy - cy))}" fill="#fb923c" opacity=".06"/>${lSvg(padL, cy, W - padR, cy, '#fb923c', 1.1, '4 3', .8)}<text x="${W - padR - 4}" y="${f1(Math.max(padT + 10, cy - 4))}" text-anchor="end" fill="#fb923c" font-size="9" font-weight="800">上限 ${fmtNum(cMax)}</text>`;
+      ref += `<rect x="${padL}" y="${f1(cy)}" width="${cw}" height="${f1(Math.max(0, wy - cy))}" fill="#fb923c" opacity=".06"/>${lSvg(padL, cy, W - padR, cy, '#fb923c', 1.1, '4 3', .84)}<text x="${W - padR - 14}" y="${f1(Math.max(padT + 10, cy - 5))}" text-anchor="end" fill="#fb923c" font-size="10" font-weight="800">上限 512k</text>`;
     }
   }
 
@@ -205,10 +209,13 @@ export function renderSessionCurveSvg(curve, opts = {}) {
     }).join('');
   } else {
     const ld = smoothD(coords), ad = `${ld} L ${f1(coords[coords.length - 1].x)} ${baseY} L ${f1(coords[0].x)} ${baseY} Z`;
+    const depthCoords = coords.map((c) => ({ x: c.x + 3.5, y: Math.min(baseY, c.y + 6.5) }));
+    const ldDepth = smoothD(depthCoords);
     let ov = '';
     if (lens === 'cum' && cm === 'cf' && sub && curve.hasSubagents) ov = `<path d="${smoothD(coords.map((c) => ({ x: c.x, y: c.mY })))}" fill="none" stroke="#2dd4bf" stroke-width="1.4" stroke-dasharray="4 3" opacity=".82"/>`;
     else if (lens === 'rate') ov = `<path d="${smoothD(coords.map((c) => ({ x: c.x, y: c.uY })))}" fill="none" stroke="#3de066" stroke-width="1.5" stroke-dasharray="4 3" opacity=".82"/>`;
-    ser = `<path d="${ad}" fill="url(#${gid})"/>${ov}<path d="${ld}" fill="none" stroke="${acc}" stroke-width="2.2" stroke-linecap="round"/>`;
+    // 3D holographic extruded ribbon: depth shadow ridge + volumetric vertical curtain + wide outer laser aura + crisp ridge + specular top glint
+    ser = `<path d="${ldDepth}" fill="none" stroke="${acc}" stroke-width="3.2" opacity=".16" stroke-linecap="round"/><path d="${ad}" fill="url(#${gid})"/>${ov}<path d="${ld}" fill="none" stroke="${acc}" stroke-width="7" opacity=".15" stroke-linecap="round"/><path d="${ld}" fill="none" class="orbit-trace" stroke="${acc}" stroke-width="2.4" stroke-linecap="round"/><path d="${ld}" fill="none" stroke="#ecfdf5" stroke-width=".85" opacity=".58" stroke-linecap="round"/>`;
   }
 
   let cmp = '';
@@ -222,11 +229,12 @@ export function renderSessionCurveSvg(curve, opts = {}) {
     const ti = pmap[String(c.pt.tid ?? 0)] || {};
     const tip = `🔥 ${c.pt.sWhy || '急升'}${c.pt.sMult ? ` (${c.pt.sMult}×)` : ''} · ${ti.p ? `指令：「${ti.p}」` : '峰值'} · 本轮 ${fmtNum(ti.f || c.pt.in + c.pt.out)} (${ti.pct || 0}%)`;
     const cx = f1(c.x), cy = f1(c.y);
-    return `<g class="surge-pin ag-svg-tip-target" data-tip="${escapeHtml(tip)}" data-tip-color="#fb7185">${lSvg(c.x, c.y, c.x, Math.max(padT + 8, c.y - 16), '#fb7185', 1, '2 2', .8)}${cSvg(c.x, c.y, 6.5, '#fb7185', 'class="kin-sonar" opacity=".34"')}<polygon points="${cx},${f1(c.y - 5)} ${f1(c.x + 5)},${cy} ${cx},${f1(c.y + 5)} ${f1(c.x - 5)},${cy}" fill="#fb7185" stroke="var(--surface)" stroke-width="1.2"/>${cSvg(c.x, c.y, 11, 'transparent')}</g>`;
+    return `<g class="surge-pin ag-svg-tip-target" data-tip="${escapeHtml(tip)}" data-tip-color="#fb7185">${lSvg(c.x, c.y + 5, c.x, baseY, '#fb7185', 1.2, '2 3', .32)}<ellipse cx="${cx}" cy="${f1(baseY)}" rx="5.5" ry="1.8" fill="#fb7185" opacity=".32"/>${lSvg(c.x, c.y, c.x, Math.max(padT + 8, c.y - 16), '#fb7185', 1.1, '2 2', .82)}${cSvg(c.x, c.y, 7.5, '#fb7185', 'class="kin-sonar" opacity=".34"')}<polygon points="${cx},${f1(c.y - 6)} ${f1(c.x + 5.5)},${cy} ${cx},${f1(c.y + 6)} ${f1(c.x - 5.5)},${cy}" fill="#fb7185" stroke="#ffe4e6" stroke-width="1.1"/><polygon points="${cx},${f1(c.y - 6)} ${f1(c.x - 5.5)},${cy} ${cx},${f1(c.y + 1)}" fill="#fff1f2" opacity=".42"/>${cSvg(c.x, c.y, 12, 'transparent')}</g>`;
   }).join('');
 
   const p0 = coords[0], pN = coords[coords.length - 1], seenX = new Set();
-  const xLbls = [0, Math.floor((coords.length - 1) * 0.33), Math.floor((coords.length - 1) * 0.66), coords.length - 1].map((idx, k) => {
+  const ticks = narrow ? [0, Math.floor((coords.length-1)/2), coords.length-1] : [0, Math.floor((coords.length - 1) * 0.33), Math.floor((coords.length - 1) * 0.66), coords.length - 1];
+  const xLbls = ticks.map((idx, k) => {
     const c = coords[idx];
     if (!c) return '';
     const xk = Math.round(c.x / 30);
@@ -235,7 +243,7 @@ export function renderSessionCurveSvg(curve, opts = {}) {
     const lb = idx === 0 && (!zoomed || v0 === 0) ? `诞生 ${fmtClockTime(c.pt.t).slice(0, 5)}` : idx === coords.length - 1 && !zoomed && live ? 'LIVE' : `#${c.pt.s} ${fmtClockTime(c.pt.t).slice(0, 5)}`;
     const anc = k === 0 ? 'start' : idx === coords.length - 1 ? 'end' : 'middle';
     const col = idx === coords.length - 1 && !zoomed && live ? 'var(--accent)' : 'var(--fg-muted)';
-    return `<text x="${f1(c.x)}" y="${H - 6}" text-anchor="${anc}" fill="${col}" font-size="9.5" font-weight="${idx === coords.length - 1 && live ? 800 : 600}">${lb}</text>`;
+    return `<text x="${f1(c.x)}" y="${H - 6}" text-anchor="${anc}" fill="${col}" font-size="10.8" font-weight="${idx === coords.length - 1 && live ? 800 : 600}">${lb}</text>`;
   }).join('');
 
   _CS.set(id, { coords, birthTs, lens, cm, sub, pmap, W, padL, padR, padT, cw, ch, baseY, zLo, zHi, zoomed });
@@ -243,7 +251,7 @@ export function renderSessionCurveSvg(curve, opts = {}) {
 
   return {
     chartId: id,
-    html: `<svg width="100%" viewBox="0 0 ${W} ${H}" class="live-curve-svg ${zoomed ? 'is-zoomed' : ''}" data-curve-id="${id}" role="img" aria-label="Token 消耗曲线"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${acc}" stop-opacity=".34"/><stop offset="100%" stop-color="${acc}" stop-opacity=".02"/></linearGradient></defs>${grid}${spot}${birthLine}${ref}${ckpts}${cmp}${ser}${cSvg(p0.x, p0.y, 3.4, 'var(--surface)', 'stroke="var(--accent)" stroke-width="1.8"')}${live && !zoomed ? cSvg(pN.x, pN.y, 7, acc, 'class="kin-sonar" opacity=".36"') : ''}${cSvg(pN.x, pN.y, 4, acc, 'stroke="var(--surface)" stroke-width="1.6"')}${surges}${xLbls}<rect class="lc-brush-box" x="0" y="${padT}" width="0" height="${ch}" fill="rgba(56,189,248,.16)" stroke="#38bdf8" stroke-width="1" opacity="0"/>${lSvg(0, padT, 0, baseY, 'var(--fg-muted)', 1, '3 3', 0).replace('<line ', '<line class="lc-crosshair" ')}${cSvg(0, 0, 4.5, acc, 'class="lc-focus-dot" stroke="var(--surface)" stroke-width="1.8" opacity="0"')}<rect class="lc-hit-layer" x="${padL}" y="${padT}" width="${cw}" height="${ch}" fill="transparent"/></svg>`,
+    html: `<svg width="100%" viewBox="0 0 ${W} ${H}" class="live-curve-svg ${zoomed ? 'is-zoomed' : ''}" data-curve-id="${id}" role="img" aria-label="Token 消耗曲线"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${acc}" stop-opacity=".29"/><stop offset="100%" stop-color="${acc}" stop-opacity=".015"/></linearGradient></defs><rect x="${padL}" y="${padT}" width="${cw}" height="${ch}" rx="6" fill="${acc}" opacity=".025"/>${grid}${spot}${birthLine}${ref}${ckpts}<g class="curve-reveal">${cmp}${ser}${cSvg(p0.x, p0.y, 3.4, 'var(--surface)', 'stroke="var(--accent)" stroke-width="1.8"')}${live && !zoomed ? cSvg(pN.x, pN.y, 7, acc, 'class="kin-sonar" opacity=".36"') : ''}${cSvg(pN.x,pN.y,7,acc,'opacity=".14"')}${cSvg(pN.x, pN.y, 4, acc, 'stroke="var(--surface)" stroke-width="1.6"')}${surges}</g>${xLbls}<rect class="lc-brush-box" x="0" y="${padT}" width="0" height="${ch}" fill="rgba(56,189,248,.16)" stroke="#38bdf8" stroke-width="1" opacity="0"/>${lSvg(0, padT, 0, baseY, 'var(--fg-muted)', 1, '3 3', 0).replace('<line ', '<line class="lc-crosshair" ')}${cSvg(0, 0, 4.5, acc, 'class="lc-focus-dot" stroke="var(--surface)" stroke-width="1.8" opacity="0"')}<rect class="lc-hit-layer" x="${padL}" y="${padT}" width="${cw}" height="${ch}" fill="transparent"/></svg>`,
     hudHtml: formatScrubHudHtml(pN.pt, birthTs, lens, cm, sub, pmap),
     zoomInfo: { isZoomed: zoomed, zLo, zHi, startStep: Number(pts[0]?.s || 0), endStep: Number(pts[pts.length - 1]?.s || 0), pct: Math.round((zHi - zLo) * 100) },
   };
@@ -251,6 +259,13 @@ export function renderSessionCurveSvg(curve, opts = {}) {
 
 export function bindCurveInteractions(scopeEl, { onZoomChange } = {}) {
   if (!scopeEl) return;
+  const holo = scopeEl.querySelector('[data-live-holo]');
+  if (holo) {
+    bindLiveHoloBackdrop(scopeEl, {
+      lens: holo.getAttribute('data-lens') || 'cum',
+      isRunning: holo.getAttribute('data-live-run') === '1',
+    });
+  }
   scopeEl.querySelectorAll('svg[data-curve-id]').forEach((svg) => {
     const id = svg.getAttribute('data-curve-id');
     const m = _CS.get(id);
@@ -312,7 +327,7 @@ export function bindCurveInteractions(scopeEl, { onZoomChange } = {}) {
     hit.addEventListener('pointerup', endDrag);
     hit.addEventListener('pointercancel', endDrag);
     hit.addEventListener('wheel', (e) => {
-      if (!onZoomChange) return;
+      if (!onZoomChange || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       const piv = Math.max(0, Math.min(1, (toSvgX(e.clientX) - m.padL) / m.cw));
       const span = m.zHi - m.zLo, next = Math.max(0.04, Math.min(1, span * (e.deltaY < 0 ? 0.72 : 1.38)));

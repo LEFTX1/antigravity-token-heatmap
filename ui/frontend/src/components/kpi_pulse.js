@@ -1,9 +1,6 @@
 import {
   uiIcon,
   renderChronoEmblem,
-  renderModelLogo,
-  getModelBrandSpec,
-  renderMiniRingSvg,
   renderKpiWaveSvg,
 } from '../visual/icons.js';
 import { renderTriRingsSvg, renderHexRadarSvg, RADAR_AXIS_META } from '../visual/charts.js';
@@ -15,12 +12,21 @@ import {
   renderRingRowArt,
   renderKpiArt,
 } from '../visual/illustrations.js';
-import { escapeHtml, fmtNum, parseLocalDate } from '../utils/format.js';
+import { readWeek } from '../visual/week_score.js';
+import { escapeHtml, fmtNum } from '../utils/format.js';
 
 function eqSlide(prefix, highlight, tail = '') {
   return `<span class="kpi-eq">${escapeHtml(prefix)}</span> <span class="kpi-hl">${escapeHtml(highlight)}</span>${
     tail ? ` <span class="kpi-tail">${escapeHtml(tail)}</span>` : ''
   }`;
+}
+
+/** 近 7 日 vs 前 7 日输入环比（fresh = 输入 + 输出，与后端 pct_delta 口径一致）。 */
+function calcInputDeltaPct(mom = {}) {
+  const cur = Number(mom.cur7Fresh || 0) - Number(mom.cur7Output || 0);
+  const prev = Number(mom.prev7Fresh || 0) - Number(mom.prev7Output || 0);
+  if (!(prev > 0)) return null;
+  return Math.max(-99, Math.min(999, Math.round(((cur - prev) / prev) * 100)));
 }
 
 export function buildKpiDefs(data) {
@@ -29,8 +35,12 @@ export function buildKpiDefs(data) {
   const lev = data.leverage || {};
   const peak = data.peakDay || {};
   const mom = data.momentum || {};
-  const ch = data.contextHealth || {};
   const totalOut = Number(s.totalOutput || 0);
+  const totalIn = Number(s.totalInput || 0);
+  const totalAll = Number(s.totalProcessed || 0);
+  const ch = data.contextHealth || {};
+  const cur7In = Math.max(0, Number(mom.cur7Fresh || 0) - Number(mom.cur7Output || 0));
+  const inputDeltaPct = calcInputDeltaPct(mom);
   const thinkingChars = Number(s.thinkingChars || 0);
   const thinkingCalls = Number(s.thinkingCalls || 0);
   const thinkingWan = Math.round(thinkingChars / 10000);
@@ -57,6 +67,24 @@ export function buildKpiDefs(data) {
 
   return [
     {
+      icon: 'input',
+      color: 'var(--blue)',
+      label: '累计输入',
+      valHtml: `<span class="kpi-num" data-num-key="kpi-in" data-num-val="${totalIn}" data-num-fmt="fmtNum">${fmtNum(totalIn)}</span><span class="kpi-val-desc">输入 Token</span>`,
+      slides: [
+        eqSlide('日均输入', `${fmtNum(Math.round(totalIn / activeDays))}`, 'Input/天'),
+        eqSlide('单轮均入', `${Math.round(totalIn / totalCalls).toLocaleString()}`, 'Tokens/轮'),
+        eqSlide(
+          '近7日入',
+          `${fmtNum(cur7In)}`,
+          `环比 ${inputDeltaPct === null ? '—' : `${inputDeltaPct >= 0 ? '+' : ''}${inputDeltaPct}%`}`
+        ),
+        eqSlide('单对话均', `${fmtNum(Math.round(totalIn / mainConvs))}`, 'Input/场'),
+        eqSlide('入出比率', `${(totalIn / Math.max(1, totalOut)).toFixed(1)} : 1`, '输入/输出'),
+        eqSlide('峰值单日', `${fmtNum(peak.input || 0)}`, peak.date ? peak.date.slice(5) : ''),
+      ],
+    },
+    {
       icon: 'output',
       color: 'var(--accent)',
       label: '累计输出',
@@ -77,16 +105,20 @@ export function buildKpiDefs(data) {
     },
     {
       icon: 'throughput',
-      color: 'var(--blue)',
+      color: '#38bdf8',
       label: '总吞吐',
-      valHtml: `<span class="kpi-num" data-num-key="kpi-tp" data-num-val="${Number(s.totalProcessed || 0)}" data-num-fmt="fmtNum">${fmtNum(s.totalProcessed)}</span><span class="kpi-val-desc">总吞吐量</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-tp" data-num-val="${totalAll}" data-num-fmt="fmtNum">${fmtNum(totalAll)}</span><span class="kpi-val-desc">总吞吐量</span>`,
       slides: [
         eqSlide('缓存命中', `${s.cacheHitRate || 0}%`, `省 ${fmtNum(s.totalCache)}`),
-        eqSlide('新输入共', `${fmtNum(s.totalInput)}`, `日均 ${fmtNum(s.avgDailyFresh)}`),
-        eqSlide('读写比率', `${(Number(s.totalInput || 0) / Math.max(1, totalOut)).toFixed(1)} : 1`, '输入/输出'),
-        eqSlide('单对话均', `${fmtNum(Math.round(Number(s.totalProcessed || 0) / mainConvs))}`, '总吞吐'),
+        eqSlide('日均吞吐', `${fmtNum(Math.round(totalAll / activeDays))}`, '含缓存复用'),
+        eqSlide('单对话均', `${fmtNum(Math.round(totalAll / mainConvs))}`, '总吞吐'),
         eqSlide('峰值窗长', `${fmtNum(ch.maxCtx || 0)}`, `P90 ${fmtNum(ch.p90PeakCtx || 0)}`),
-        eqSlide('免重算量', `${fmtNum(s.totalCache)}`, '前缀缓存'),
+        ...(peak.date
+          ? [
+              eqSlide('巅峰单日', peak.date.slice(5), `净耗 ${fmtNum(peak.fresh)}`),
+              eqSlide('巅峰达日均', `${peakMult} 倍`, `${(peak.calls || 0).toLocaleString()} 轮`),
+            ]
+          : []),
       ],
     },
     {
@@ -170,21 +202,6 @@ export function buildKpiDefs(data) {
         eqSlide('勋章进度', `${unlockedCnt}/${totalBadges} 枚`, '点击可查详情'),
       ],
     },
-    {
-      icon: 'peak',
-      color: '#f472b6',
-      label: '巅峰单日',
-      valHtml: `${peak.date ? escapeHtml(peak.date.slice(5)) : '—'}<span class="kpi-val-desc">最高算力日</span>`,
-      slides: peak.date
-        ? [
-            eqSlide('达日均', `${peakMult} 倍`, fmtNum(peak.fresh)),
-            eqSlide('当日交互', `${peak.calls.toLocaleString()} 轮`, `${peak.convs || 0} 场对话`),
-            eqSlide('当日输出', `${fmtNum(peak.output)}`, `省 ${fmtNum(peak.cache)}`),
-            eqSlide('占历史净耗', `${s.totalFresh ? ((peak.fresh / s.totalFresh) * 100).toFixed(1) : '0'}%`),
-            eqSlide('当日净输入', `${fmtNum(peak.input)}`),
-          ]
-        : [eqSlide('等待首日', '')],
-    },
   ];
 }
 
@@ -215,7 +232,8 @@ export function transitionKpiCell(cell, slideHtml) {
 
 const KPI_ART_META = {
   output: { title: '输出', desc: '历史所有对话中 AI 生成的代码与文本总 Output Tokens', w1: '#10b981', w2: '#0ea5e9', dark1: '#6ee7b7', dark2: '#38bdf8' },
-  throughput: { title: '吞吐', desc: '全周期处理总量（含新输入 + Prompt 缓存复用 + 生成输出）', w1: '#0284c7', w2: '#6366f1', dark1: '#7dd3fc', dark2: '#818cf8' },
+  throughput: { title: '吞吐', desc: '全周期处理总量（含新输入 + Prompt 缓存复用 + 生成输出），并轮播巅峰单日纪录', w1: '#0ea5e9', w2: '#14b8a6', dark1: '#7dd3fc', dark2: '#5eead4' },
+  input: { title: '输入', desc: '历史所有对话中发送给模型的新输入 Tokens（不含 Prompt 缓存复用部分）', w1: '#0284c7', w2: '#6366f1', dark1: '#7dd3fc', dark2: '#818cf8' },
   brain: { title: '深思', desc: '驱动大模型执行长链推理与架构推演累计产出的思考字数', w1: '#9333ea', w2: '#ec4899', dark1: '#e879f9', dark2: '#f472b6' },
   code: { title: '落盘', desc: '实际调用代码写入/编辑工具修改与新建落盘的累计操作次数（非估算行数）', w1: '#d97706', w2: '#ea580c', dark1: '#fde047', dark2: '#fb923c' },
   terminal: { title: '工具', desc: 'AI 自主执行终端命令、文件读写与代码搜索的端到端工具总调用', w1: '#4f46e5', w2: '#0ea5e9', dark1: '#a5b4fc', dark2: '#38bdf8' },
@@ -229,13 +247,14 @@ export function renderKpiSection(data, { state, effectiveTheme }) {
   const mom = data.momentum || {};
   const deltaMap = {
     output: mom.outputDeltaPct,
+    input: calcInputDeltaPct(mom),
     throughput: mom.freshDeltaPct,
     brain: mom.thinkingDeltaPct,
     terminal: mom.toolsDeltaPct,
     fire: mom.callsDeltaPct,
   };
   const isLight = effectiveTheme === 'light';
-  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slides.length, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; return `<div class="kpi-cell" data-kpi-idx="${idx}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 28)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slides[slideIdx]}</div></div></div>`; }).join('')}</section>`;
+  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip">输入 ${fmtNum(data.summary?.totalInput)}</span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slides.length, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; return `<div class="kpi-cell" data-kpi-idx="${idx}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 28)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slides[slideIdx]}</div></div></div>`; }).join('')}</section>`;
 }
 
 export function buildRadarInspectorHtml(radar, activeKey) {
@@ -244,15 +263,13 @@ export function buildRadarInspectorHtml(radar, activeKey) {
   if (activeKey === '__avg__') {
     const sum = list.reduce((a, x) => a + Number(x.score || 0), 0);
     const avg = Math.round(sum / list.length);
-    const expr = list.map((x) => x.score).join(' + ');
     const overTag = avg > 100 ? '超限突破' : '基准 100 · 无上限';
     return `
       <div class="ri-head">
         <span class="ri-title"><i class="ri-dot" style="background:${avg > 100 ? '#fbbf24' : 'var(--accent)'}"></i><strong>六维综合评定</strong></span>
         <span class="ri-score" style="color:${avg > 100 ? '#fbbf24' : 'var(--accent)'}">${avg} <small>${overTag}</small></span>
       </div>
-      <div class="ri-desc">基于代码、推演、终端、侦察、集群与耐力 6 项实战维度等权计算（满格基准 100，突破即超限无上限）</div>
-      <div class="ri-formula"><span>公式</span><code>round((${expr}) / 6) = ${avg}</code></div>`;
+      <div class="ri-desc">汇总代码、推演、终端、侦察、集群与耐力六项表现。</div>`;
   }
   const ax = list.find((x) => x.key === activeKey) || [...list].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0];
   const meta = RADAR_AXIS_META[ax.key] || { color: 'var(--accent)' };
@@ -264,8 +281,7 @@ export function buildRadarInspectorHtml(radar, activeKey) {
       <span class="ri-score" style="color:${scoreCol}">${sc} <small>${sc > 100 ? '超限突破' : '基准 100 · 无上限'}</small></span>
     </div>
     <div class="ri-desc">${escapeHtml(ax.desc || '')}</div>
-    <div class="ri-detail"><span>实测</span><strong>${escapeHtml(ax.detail || String(ax.raw || 0))}</strong></div>
-    <div class="ri-formula"><span>公式</span><code>${escapeHtml(ax.formula || '')}</code></div>`;
+    <div class="ri-detail"><span>实测</span><strong>${escapeHtml(ax.detail || String(ax.raw || 0))}</strong></div>`;
 }
 
 export function renderPulseRadarSection(data, { state }) {
@@ -364,7 +380,7 @@ export function renderPulseRadarSection(data, { state }) {
         <div class="section-head">
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>六维雷达</span></h2>
-            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合分公式"><span data-num-key="radar-avg" data-num-val="${avgScore}" data-num-fmt="int">${avgScore}</span></span>
+            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合表现"><span data-num-key="radar-avg" data-num-val="${avgScore}" data-num-fmt="int">${avgScore}</span></span>
           </div>
         </div>
         <div class="hex-radar-wrap">
@@ -391,10 +407,8 @@ export function buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh) 
 
 export function renderHourlySection(data, { state }) {
   const chrono = data.chronotype || {};
-  const hourlyCalls = Array.isArray(chrono.hourlyCalls) ? chrono.hourlyCalls : new Array(24).fill(0);
-  const hourlyFresh = Array.isArray(chrono.hourlyFresh) ? chrono.hourlyFresh : new Array(24).fill(0);
+  const {baseCalls:hourlyCalls,baseFresh:hourlyFresh,wdTotals}=readWeek(data);
   const hourly = hourlyCalls;
-  const maxVal = Math.max(1, ...hourly);
   const totalVal = Math.max(1, hourly.reduce((a, b) => a + Number(b || 0), 0));
   const peakHr = hourly.indexOf(Math.max(...hourly));
   const focusHr = state.selectedHour !== null && state.selectedHour !== undefined ? state.selectedHour : peakHr;
@@ -402,39 +416,51 @@ export function renderHourlySection(data, { state }) {
   const pctRange = (from, to) => {
     let s = 0;
     for (let h = from; h < to; h++) s += Number(hourly[h] || 0);
-    return ((s / totalVal) * 100).toFixed(1);
+    return Number(((s / totalVal) * 100).toFixed(1));
+  };
+  const peakInRange = (from, to) => {
+    let best = from, bestV = -1;
+    for (let h = from; h < to; h++) {
+      const v = Number(hourly[h] || 0);
+      if (v > bestV) { bestV = v; best = h; }
+    }
+    return best;
   };
 
-  const wdNames = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  const wdTotals = [0, 0, 0, 0, 0, 0, 0];
-  const pc = Array.isArray(data.punchcard) ? data.punchcard : [];
-  for (let d = 0; d < 7; d++) {
-    const row = pc[d];
-    if (Array.isArray(row)) {
-      wdTotals[d] = row.reduce((a, b) => a + Number(b || 0), 0);
-    }
-  }
-  if (wdTotals.reduce((a, b) => a + b, 0) === 0) {
-    Object.values(data.days || {}).forEach((d) => {
-      const idx = (parseLocalDate(d.date).getDay() + 6) % 7;
-      wdTotals[idx] += Number(d.calls || 0);
-    });
-  }
+  const periods = [
+    { key: 'dawn', ico: 'moon', lbl: '凌晨', range: '00–05', pct: pctRange(0, 6), col: '#a3e635', peak: peakInRange(0, 6) },
+    { key: 'morn', ico: 'sunrise', lbl: '上午', range: '06–11', pct: pctRange(6, 12), col: '#fbbf24', peak: peakInRange(6, 12) },
+    { key: 'aft', ico: 'sun', lbl: '下午', range: '12–18', pct: pctRange(12, 19), col: '#38bdf8', peak: peakInRange(12, 19) },
+    { key: 'eve', ico: 'evening', lbl: '夜晚', range: '19–24', pct: pctRange(19, 24), col: '#c084fc', peak: peakInRange(19, 24) },
+  ];
+
   const wdTotalSafe = Math.max(1, wdTotals.reduce((a, b) => a + b, 0));
-  const wdMax = Math.max(1, ...wdTotals);
-  const topWd = wdTotals.indexOf(wdMax);
   const workPct = Math.round((wdTotals.slice(0, 5).reduce((a, b) => a + b, 0) / wdTotalSafe) * 100);
-  const endPct = Math.max(0, 100 - workPct);
+  const endPct = wdTotals.some(Boolean) ? Math.max(0, 100 - workPct) : 0;
 
-  return `<section class="surface hourly-surface" data-mod-id="sec-hourly"><div class="section-head"><div class="chrono-head-row" title="${escapeHtml(chrono.desc || '')}">${renderChronoEmblem(chrono.icon || 'owl', 32)}<div class="sec-title-line"><h2 class="section-title">${escapeHtml(chrono.title || '24H 作息')}</h2><span class="sec-chip accent">${String(peakHr).padStart(2, '0')}:00 峰值</span></div></div></div><div class="hourly-focus-bar" id="hourly-focus-bar">${buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh)}</div><div class="hourly-chart">${hourly.map((cnt, hr) => { const hPct = cnt > 0 ? Math.max(6, Math.round((cnt / maxVal) * 100)) : 3; const ratio = cnt / maxVal; const cls = ratio >= 0.85 ? 'lv5' : ratio >= 0.6 ? 'lv4' : ratio >= 0.35 ? 'lv3' : ratio > 0 ? 'lv2' : 'lv0'; return `<button type="button" class="hr-col ${hr === focusHr ? 'active' : ''}" data-hour="${hr}" title="${String(hr).padStart(2, '0')}:00 · ${hourlyCalls[hr].toLocaleString()}次 · ${fmtNum(hourlyFresh[hr])}"><div class="hr-bar-wrap"><div class="hr-bar ${cls}" style="height:${hPct}%"></div></div><div class="hr-lbl">${hr % 3 === 0 ? String(hr).padStart(2, '0') : ''}</div></button>`; }).join('')}</div><div class="period-chips"><span class="period-chip" title="凌晨 00–05">${uiIcon('moon', 12)} <em>凌晨</em><strong>${pctRange(0, 6)}%</strong></span><span class="period-chip" title="上午 06–11">${uiIcon('sunrise', 12)} <em>上午</em><strong>${pctRange(6, 12)}%</strong></span><span class="period-chip" title="下午 12–18">${uiIcon('sun', 12)} <em>下午</em><strong>${pctRange(12, 19)}%</strong></span><span class="period-chip" title="夜晚 19–24">${uiIcon('evening', 12)} <em>夜晚</em><strong>${pctRange(19, 24)}%</strong></span></div><div class="weekday-rhythm"><div class="wd-head"><span class="wd-title">${uiIcon('calendar', 12)} <span>每周作息节奏</span></span><span class="wd-split"><span class="wd-pill">工作日 ${workPct}%</span><span class="wd-pill wknd">周末 ${endPct}%</span></span></div><div class="wd-bars">${wdTotals.map((v, i) => { const hPct = v > 0 ? Math.max(12, Math.round((v / wdMax) * 100)) : 8; const share = Math.round((v / wdTotalSafe) * 100); const isPeak = i === topWd && v > 0; const isWknd = i >= 5; return `<div class="wd-col ${isPeak ? 'is-peak' : ''} ${isWknd ? 'is-wknd' : ''}" data-tip="${wdNames[i]} · 交互 ${v.toLocaleString()} 次 · 占比 ${share}%" data-tip-color="${isPeak ? '#3de066' : isWknd ? '#fb923c' : '#38bdf8'}"><span class="wd-val">${share}%</span><div class="wd-track"><div class="wd-fill" style="height:${hPct}%"></div></div><span class="wd-lbl">${wdNames[i]}</span></div>`; }).join('')}</div></div></section>`;
-}
-
-export function renderModelsSection(data) {
-  const models = Array.isArray(data.models) ? data.models : [];
-  if (!models.length) return '';
-  const sorted = [...models].sort((a, b) => Number(b.fresh || 0) - Number(a.fresh || 0));
-  const maxVal = Math.max(1, Number(sorted[0].fresh || 1));
-  const topList = sorted.slice(0, 6);
-
-  return `<section class="surface" data-mod-id="sec-models"><div class="section-head"><div class="sec-title-line"><h2 class="section-title">${uiIcon('orbit', 17)} <span>主力模型</span></h2><span class="sec-chip">${models.length} 款</span></div></div><div class="model-list visual-models">${topList.map((m) => { const val = Number(m.fresh || 0); const barW = Math.max(5, Math.round(Math.pow(val / maxVal, 0.52) * 100)); const brand = getModelBrandSpec(m.model); const cachePct = Number(m.cacheHitRate || 0); const cacheColor = cachePct >= 90 ? '#3de066' : cachePct >= 70 ? '#38bdf8' : '#fb923c'; const fullTip = `${m.displayName || m.model} · 占比 ${m.sharePct}% · 缓存 ${cachePct}% · 调用 ${(m.calls || 0).toLocaleString()} · 输出 ${fmtNum(m.output)}`; return `<div class="model-row-vis" data-tip="${escapeHtml(fullTip)}" data-tip-color="${brand.color}"><div class="model-logo-cell">${renderModelLogo(m.model, 28, true)}</div><span class="model-vis-name">${escapeHtml(m.displayName || m.model)}</span><div class="model-bar-cell"><div class="model-vis-track"><div class="model-vis-fill" style="width:${barW}%;background:linear-gradient(90deg, ${brand.grad[0]}, ${brand.grad[1]})"></div></div></div><strong class="model-share-num" style="color:${brand.color}">${m.sharePct}%</strong><div class="model-gauges"><span class="ring-metric" title="缓存命中率 ${cachePct}%">${renderMiniRingSvg(cachePct, cacheColor, 18)}<span>${Math.round(cachePct)}%</span></span><span class="ic-num" title="调用 ${(m.calls || 0).toLocaleString()} 次 · 输出 ${fmtNum(m.output)}">${uiIcon('bolt', 11)} ${fmtNum(m.calls)}</span></div></div>`; }).join('')}</div></section>`;
+  return `<section class="surface hourly-surface rhythm-3d-card" data-mod-id="sec-hourly">
+    <div class="section-head">
+      <div class="chrono-head-row" title="${escapeHtml(chrono.desc || '')}">
+        ${renderChronoEmblem(chrono.icon || 'owl', 32)}
+        <div class="sec-title-line">
+          <h2 class="section-title">${escapeHtml(chrono.title || '24H 作息')}</h2>
+          <span class="sec-chip accent">${hourly.some(Boolean) ? String(peakHr).padStart(2, '0')+':00 峰值' : '暂无小时数据'}</span>
+        </div>
+      </div>
+    </div>
+    <div class="hourly-focus-bar" id="hourly-focus-bar">${buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh)}</div>
+    <div class="rhythm-24h-stage">
+      <canvas class="rhythm-24h-canvas" data-rhythm-24h="1" tabindex="0" aria-label="24 小时昼夜天穹 3D 能量均衡器，悬停或拖动实时看数据，点击锁定"></canvas>
+    </div>
+    <div class="period-chips rhythm-phases">${periods.map((p, idx) => `<button type="button" class="period-chip phase-pod" data-phase-idx="${idx}" style="--ph-col:${p.col}" title="悬停或点击高亮整个${p.lbl}时段 (${p.range})"><span class="phase-top"><span class="phase-ico">${uiIcon(p.ico, 12)}</span><em>${p.lbl}</em><small class="phase-rng">${p.range}</small><strong>${p.pct.toFixed(1)}%</strong></span><span class="phase-bar"><i style="width:${Math.max(4, Math.min(100, p.pct))}%"></i></span></button>`).join('')}</div>
+    <div class="weekday-rhythm rhythm-week-deck">
+      <div class="wd-head">
+        <span class="wd-title">${uiIcon('calendar', 12)} <span>每周作息节奏</span><small class="rhythm-wd-hint" data-rhythm-wd-chip="1">点击任意星期柱，切换上方 24H 分布</small></span>
+        <span class="wd-split"><span class="wd-pill">工作日 ${workPct}%</span><span class="wd-pill wknd">周末 ${endPct}%</span></span>
+      </div>
+      <div class="rhythm-week-stage">
+        <canvas class="rhythm-week-canvas" data-rhythm-week="1" aria-label="周一至周日 3D 能量柱，点击联动筛选上方 24H 分布"></canvas>
+      </div>
+    </div>
+  </section>`;
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = resolve(__dirname, '..');
-const CSS_ORDER = ['tokens.css', 'layout.css', 'modules.css', 'modals.css'];
+const CSS_ORDER = ['tokens.css', 'layout.css', 'modules.css', 'modals.css', 'scenes.css'];
 
 async function main() {
   const jsResult = await build({

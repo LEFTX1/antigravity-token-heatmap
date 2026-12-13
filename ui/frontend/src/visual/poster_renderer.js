@@ -4,13 +4,14 @@
 import { interpolatePalette } from '../utils/color_scale.js';
 import { getShowcaseMedals, resolveHallRank } from '../utils/format.js';
 import { getModelBrandSpec, GEMINI_SPARK_D, CLAUDE_BURST_D } from './icons.js';
-import {
-  collectBattleSpheres,
-  buildSpherePileLayout,
-  drawSpherePileStage,
-  drawMiniOrbBullet,
-  resolveSphereColor,
-} from './sphere_pile.js';
+import { drawCosmicUniverseBackdrop } from './sphere_pile.js';
+import { worlds, space, disk } from './observatory.js';
+import { glow, random, tau } from './scene.js';
+import { surface } from './planet_art.js';
+import { tokensToMeters, formatAltitude, resolveAltitudeStage } from './world_tree.js';
+import { vaultMetrics } from './cash_cannon.js';
+import { LY, AU, UNIVERSE } from './growth.js';
+import { getModelElementSpec } from './element_artifacts.js';
 
 const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
 const MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
@@ -109,13 +110,14 @@ function drawClampedText(ctx, text, x, y, maxW, align = 'left') {
     return;
   }
   let lo = 0;
-  let hi = raw.length;
+  const chars = Array.from(raw);
+  let hi = chars.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (ctx.measureText(raw.slice(0, mid) + '…').width <= maxW) lo = mid;
+    if (ctx.measureText(chars.slice(0, mid).join('') + '…').width <= maxW) lo = mid;
     else hi = mid - 1;
   }
-  ctx.fillText(raw.slice(0, Math.max(1, lo)) + '…', x, y);
+  ctx.fillText(chars.slice(0, lo).join('') + '…', x, y);
   ctx.textAlign = 'left';
 }
 
@@ -165,9 +167,9 @@ function getPalette(theme) {
       glowC: 'rgba(245, 158, 11, 0.11)',
       dotGrid: 'rgba(251, 191, 36, 0.085)',
       ringLine: 'rgba(251, 191, 36, 0.08)',
-      card: 'rgba(18, 14, 9, 0.91)',
-      cardSub: 'rgba(11, 9, 6, 0.95)',
-      cardBorder: 'rgba(245, 158, 11, 0.32)',
+      card: 'rgba(15, 11, 7, 0.72)',
+      cardSub: 'rgba(10, 8, 5, 0.78)',
+      cardBorder: 'rgba(251, 191, 36, 0.36)',
       hairline: 'rgba(245, 158, 11, 0.22)',
       fg: '#fefce8',
       fgSub: '#e7e5e4',
@@ -200,9 +202,9 @@ function getPalette(theme) {
       glowC: 'rgba(180, 83, 9, 0.08)',
       dotGrid: 'rgba(28, 25, 23, 0.06)',
       ringLine: 'rgba(15, 23, 42, 0.05)',
-      card: 'rgba(255, 253, 249, 0.96)',
-      cardSub: '#f3eee2',
-      cardBorder: '#dbd2bf',
+      card: 'rgba(255, 253, 249, 0.80)',
+      cardSub: 'rgba(245, 240, 230, 0.84)',
+      cardBorder: 'rgba(176, 165, 144, 0.56)',
       hairline: 'rgba(15, 23, 42, 0.11)',
       fg: '#0f172a',
       fgSub: '#334155',
@@ -234,9 +236,9 @@ function getPalette(theme) {
     glowC: 'rgba(168, 85, 247, 0.12)',
     dotGrid: 'rgba(148, 163, 184, 0.08)',
     ringLine: 'rgba(148, 163, 184, 0.065)',
-    card: 'rgba(13, 20, 35, 0.90)',
-    cardSub: 'rgba(9, 14, 25, 0.94)',
-    cardBorder: 'rgba(71, 85, 105, 0.52)',
+    card: 'rgba(10, 17, 32, 0.71)',
+    cardSub: 'rgba(7, 12, 23, 0.76)',
+    cardBorder: 'rgba(100, 124, 158, 0.44)',
     hairline: 'rgba(148, 163, 184, 0.17)',
     fg: '#f8fafc',
     fgSub: '#cbd5e1',
@@ -259,43 +261,8 @@ function getPalette(theme) {
   };
 }
 
-function drawAtmosphericCanvas(ctx, W, H, pal, focalX, focalY) {
-  const bg = ctx.createLinearGradient(0, 0, W * 0.45, H);
-  bg.addColorStop(0, pal.bg0);
-  bg.addColorStop(1, pal.bg1);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-
-  [
-    [W * 0.84, H * 0.14, Math.max(W, H) * 0.44, pal.glowA],
-    [W * 0.14, H * 0.48, Math.max(W, H) * 0.38, pal.glowB],
-    [W * 0.78, H * 0.84, Math.max(W, H) * 0.40, pal.glowC],
-  ].forEach(([cx, cy, r, col]) => {
-    const g = ctx.createRadialGradient(cx, cy, 16, cx, cy, r);
-    g.addColorStop(0, col);
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-  });
-
-  ctx.save();
-  ctx.strokeStyle = pal.ringLine;
-  ctx.lineWidth = 1;
-  [180, 310, 460].forEach((rr, idx) => {
-    ctx.beginPath();
-    ctx.setLineDash(idx === 1 ? [4, 8] : []);
-    ctx.arc(focalX, focalY, rr, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-  ctx.restore();
-
-  ctx.fillStyle = pal.dotGrid;
-  const step = 36;
-  for (let x = step; x < W; x += step) {
-    for (let y = step; y < H; y += step) {
-      ctx.fillRect(x, y, 1.4, 1.4);
-    }
-  }
+function drawAtmosphericCanvas(ctx, W, H, pal, focalX, focalY, spheresList = []) {
+  drawCosmicUniverseBackdrop(ctx, W, H, pal, spheresList, focalX, focalY);
 }
 
 function drawEditorialTicketFrame(ctx, W, H, margin, notchY, pal) {
@@ -374,6 +341,17 @@ function drawCardBox(ctx, x, y, w, h, r, pal, accentTop = null, borderOverride =
   ctx.strokeStyle = borderOverride || pal.cardBorder;
   ctx.lineWidth = 1.25;
   ctx.stroke();
+
+  // Frosted observatory glass top specular sheen
+  ctx.save();
+  roundRect(ctx, x + 1, y + 1, w - 2, h - 2, Math.max(2, r - 1));
+  ctx.clip();
+  const sheen = ctx.createLinearGradient(x, y, x, y + Math.min(72, h * 0.32));
+  sheen.addColorStop(0, pal.isLight ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.065)');
+  sheen.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, Math.min(72, h * 0.32));
+  ctx.restore();
 
   ctx.save();
   roundRect(ctx, x, y, w, h, r);
@@ -534,9 +512,11 @@ function drawCanvasModelBadge(ctx, modelId, x, cy, sz, pal) {
 
 // 24-Hour Polar Sunburst Clock (High-Contrast Readable Typography)
 function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc = '') {
+  const safeCalls = Array.isArray(hourlyCalls) && hourlyCalls.length === 24 ? hourlyCalls : new Array(24).fill(0);
   const innerR = outerR * 0.46;
-  const maxBar = Math.max(1, ...hourlyCalls);
-  const peakHr = hourlyCalls.indexOf(Math.max(...hourlyCalls));
+  const rawMax = Math.max(0, ...safeCalls);
+  const maxBar = Math.max(1, rawMax);
+  const peakHr = rawMax > 0 ? safeCalls.indexOf(rawMax) : -1;
 
   const aura = ctx.createRadialGradient(cx, cy, innerR * 0.4, cx, cy, outerR * 1.16);
   aura.addColorStop(0, pal.accentSoft);
@@ -558,7 +538,7 @@ function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc 
 
   for (let h = 0; h < 24; h++) {
     const angle = (h / 24) * Math.PI * 2 - Math.PI / 2;
-    const ratio = (hourlyCalls[h] || 0) / maxBar;
+    const ratio = (safeCalls[h] || 0) / maxBar;
     const len = innerR + (outerR - innerR) * (0.12 + 0.88 * ratio);
     const x1 = cx + Math.cos(angle) * innerR;
     const y1 = cy + Math.sin(angle) * innerR;
@@ -610,7 +590,7 @@ function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc 
   ctx.fillText('峰值时刻', cx, cy - 14);
   ctx.fillStyle = pal.fg;
   ctx.font = `bold 26px ${FONT}`;
-  ctx.fillText(`${String(peakHr).padStart(2, '0')}:00`, cx, cy + 13);
+  ctx.fillText(peakHr >= 0 ? `${String(peakHr).padStart(2, '0')}:00` : '--:--', cx, cy + 13);
   if (chronoDesc) {
     ctx.fillStyle = pal.fgSub;
     ctx.font = `bold 14.5px ${FONT}`;
@@ -623,7 +603,7 @@ function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc 
 // 6-Axis Capability Radar (Large Readable Axis Pills)
 function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
   const axes = Array.isArray(radarStats) && radarStats.length === 6 ? radarStats : [];
-  if (!axes.length) return;
+  if (!axes.length) return emptyPanel(ctx,cx-100,cy-54,200,60,pal,'暂无六维数据');
   const shortMap = pal.theme === 'gold'
     ? {
         code: ['代码', '#fde047'],
@@ -736,7 +716,7 @@ function drawCanvasHexRadar(ctx, radarStats, cx, cy, r, pal) {
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    const lr = r + (i === 0 || i === 3 ? 28 : 46);
+    const lr = r + (i === 0 || i === 3 ? 20 : 46);
     const lx = cx + Math.cos(a) * lr;
     const ly = cy + Math.sin(a) * lr;
     const pillTxt = `${shortLbl} ${ax.score}`;
@@ -1073,14 +1053,11 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
 // Heatmap Constellation (Larger Labels & Clean 2-End Spectrum Legend)
 function drawHeatmapConstellation(ctx, weeks, monthLabels, scale, pal, x, y, maxW, maxH, peakDate = '') {
   const cols = Math.max(1, weeks.length);
-  const gap = cols > 30 ? 3.5 : cols > 18 ? 4.5 : 6;
+  const gap = cols > 30 ? 2 : 4;
   const labelW = 24;
-  const sqByW = Math.floor((maxW - labelW - (cols - 1) * gap) / cols);
-  const sqByH = Math.floor((maxH - 54 - 6 * gap) / 7);
-  const sq = Math.max(8, Math.min(34, sqByW, sqByH));
-
-  const gridW = labelW + cols * sq + (cols - 1) * gap;
-  const startX = x + Math.round((maxW - gridW) / 2);
+  const cw = (maxW-labelW-(cols-1)*gap)/cols;
+  const ch = (maxH-54-6*gap)/7;
+  const gridW = maxW, startX = x;
   const gridLeft = startX + labelW;
   const gridTop = y + 22;
 
@@ -1088,7 +1065,7 @@ function drawHeatmapConstellation(ctx, weeks, monthLabels, scale, pal, x, y, max
   ctx.font = `bold 14px ${FONT}`;
   weeks.forEach((_, wi) => {
     if (monthLabels[wi]) {
-      ctx.fillText(monthLabels[wi], gridLeft + wi * (sq + gap), gridTop - 7);
+      ctx.fillText(monthLabels[wi], Math.min(x+maxW-ctx.measureText(monthLabels[wi]).width,gridLeft + wi * (cw + gap)), gridTop - 7);
     }
   });
 
@@ -1096,46 +1073,36 @@ function drawHeatmapConstellation(ctx, weeks, monthLabels, scale, pal, x, y, max
     if (!lbl) return;
     ctx.fillStyle = pal.fgMuted;
     ctx.font = `bold 13.5px ${FONT}`;
-    ctx.fillText(lbl, startX, gridTop + ri * (sq + gap) + sq * 0.68);
+    ctx.fillText(lbl, startX, gridTop + ri * (ch + gap) + ch * 0.74);
   });
 
-  const rad = Math.max(2.5, Math.round(sq * 0.24));
+  const rad = Math.max(2.5, Math.min(cw,ch) * 0.23);
   weeks.forEach((col, wi) => {
     col.forEach((cell, ri) => {
       if (cell.isFuture) return;
-      const sx = gridLeft + wi * (sq + gap);
-      const sy = gridTop + ri * (sq + gap);
+      const sx = gridLeft + wi * (cw + gap);
+      const sy = gridTop + ri * (ch + gap);
       const val = cell.info ? Number(cell.info.fresh || 0) : 0;
       const isPeak = peakDate && cell.key === peakDate && val > 0;
       const ratio = val > 0 ? scale.ratioFor(val) : 0;
       const colSpec = val > 0 ? themeColorForRatio(ratio, pal) : null;
 
-      if (!colSpec) {
-        roundRect(ctx, sx, sy, sq, sq, rad);
-        ctx.fillStyle = pal.ramp0;
-        ctx.fill();
-      } else if (isPeak || colSpec.t >= 0.88) {
-        ctx.save();
-        ctx.shadowColor = isPeak ? pal.gold : colSpec.bg;
-        ctx.shadowBlur = isPeak ? 12 : 9;
-        roundRect(ctx, sx, sy, sq, sq, rad);
-        ctx.fillStyle = colSpec.bg;
-        ctx.fill();
-        ctx.restore();
-        roundRect(ctx, sx, sy, sq, sq, rad);
-        ctx.strokeStyle = isPeak ? pal.gold : pal.peakStroke;
-        ctx.lineWidth = isPeak ? 2 : 1.3;
-        ctx.stroke();
-      } else {
-        roundRect(ctx, sx, sy, sq, sq, rad);
-        ctx.fillStyle = colSpec.bg;
-        ctx.fill();
+      roundRect(ctx,sx,sy,cw,ch,rad);
+      ctx.fillStyle=colSpec?.bg || pal.ramp0;
+      ctx.fill();
+      if (isPeak) {ctx.lineWidth=2;ctx.strokeStyle=pal.gold;ctx.stroke();}
+      if (colSpec && cw>=18 && ch>=12) {
+        ctx.fillStyle=colSpec.fg || '#261900';
+        ctx.font='bold '+Math.min(13,ch*.8)+'px '+FONT;
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.fillText(String(Number(cell.key.slice(-2))),sx+cw/2,sy+ch/2);
+        ctx.textAlign='left';ctx.textBaseline='alphabetic';
       }
     });
   });
 
   // Clean, readable 2-end spectrum legend (no ant-sized 10px numbers)
-  const legendY = gridTop + 7 * (sq + gap) + 12;
+  const legendY = y + maxH - 18;
   const barW = Math.min(230, Math.max(120, gridW - 104));
   const peakLbl = `峰值 ${fmtNum(scale.dataMax || 0)}`;
   ctx.font = `bold 13.5px ${FONT}`;
@@ -1181,49 +1148,63 @@ function drawHeroStage(ctx, data, pal, x, y, w, h, annualMode = false) {
   ctx.font = `bold 14.5px ${MONO}`;
   ctx.fillText(annualMode ? `01 // ANNUAL SCALE · ${yr} 年度协同总结` : '01 // CREATIVE SCALE · 累计 AI 协同规模', ix, y + 16);
 
-  const heroVal = fmtNum(s.totalOutput);
-  ctx.font = `bold 86px ${FONT}`;
+  const heroVal = fmtNum(s.totalFresh || s.totalOutput);
+  ctx.font = `bold 78px ${FONT}`;
+  const fontSize = Math.min(78,78*(iw-252)/Math.max(1,ctx.measureText(heroVal).width));
+  ctx.font = `bold ${fontSize}px ${FONT}`;
   const hvW = ctx.measureText(heroVal).width;
   const heroGrad = ctx.createLinearGradient(ix, y + 24, ix + Math.min(iw, hvW + 40), y + 114);
   heroGrad.addColorStop(0, pal.heroGrad[0]);
   heroGrad.addColorStop(0.52, pal.heroGrad[1]);
   heroGrad.addColorStop(1, pal.heroGrad[2]);
 
+  // Subtle luminous gallery spotlight behind hero numeral
+  if (!pal.isLight) {
+    const spot = ctx.createRadialGradient(ix + Math.min(iw * 0.4, hvW * 0.48), y + 70, 8, ix + Math.min(iw * 0.4, hvW * 0.48), y + 70, 170);
+    spot.addColorStop(0, rgba(pal.accent, 0.16));
+    spot.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = spot;
+    ctx.fillRect(ix - 20, y + 8, Math.min(iw + 20, hvW + 140), 120);
+  }
+
   ctx.save();
   if (!pal.isLight) {
-    ctx.shadowColor = rgba(pal.accent, 0.30);
-    ctx.shadowBlur = 24;
+    ctx.shadowColor = rgba(pal.accent, 0.34);
+    ctx.shadowBlur = 26;
   }
   ctx.fillStyle = heroGrad;
   ctx.fillText(heroVal, ix - 3, y + 102);
   ctx.restore();
 
   if (hvW + 160 < iw) {
-    const ux = ix + hvW + 15;
-    const uMaxW = iw - hvW - 17;
+    const ux = ix + hvW + 16;
+    const uMaxW = iw - hvW - 18;
     ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 14.5px ${MONO}`;
-    drawClampedText(ctx, `OUTPUT · 日均 ${fmtNum(Math.round((s.totalOutput || 0) / Math.max(1, s.activeDays || 1)))}`, ux, y + 51, uMaxW);
+    ctx.font = `bold 14px ${MONO}`;
+    drawClampedText(ctx, `输入 ${fmtNum(s.totalInput || 0)} / 输出 ${fmtNum(s.totalOutput || 0)}`, ux, y + 51, uMaxW);
     ctx.fillStyle = pal.fg;
     ctx.font = `bold 16px ${FONT}`;
-    drawClampedText(ctx, `总吞吐 ${fmtNum(s.totalProcessed)} · 净耗 ${fmtNum(s.totalFresh)}`, ux, y + 78, uMaxW);
+    drawClampedText(ctx, `总吞吐 ${fmtNum(s.totalProcessed)}`, ux, y + 78, uMaxW);
     ctx.fillStyle = pal.sky;
     ctx.font = `bold 15.5px ${FONT}`;
-    drawClampedText(ctx, `${(s.totalCalls || 0).toLocaleString()} 轮交互 · 缓存 ${s.cacheHitRate || 0}%`, ux, y + 102, uMaxW);
+    drawClampedText(ctx, `${(s.totalCalls || 0).toLocaleString()} 轮 · 命中 ${s.cacheHitRate || 0}%`, ux, y + 102, uMaxW);
   }
 
+  const treeMeters = tokensToMeters(s.totalFresh || s.totalOutput || 0);
+  const treeSt = resolveAltitudeStage(treeMeters);
   const outWan = Math.round(Number(lev.outChars || 0) / 10000);
   const books = Number(s.threeBodyBooks || 0);
-  const dy = Number(s.devYears || 0);
-  const impactPills = [[
-    outWan >= 1
-      ? `共著 ${outWan.toLocaleString()} 万字${books >= 0.5 ? ` · ${books} 部《三体》` : ''}`
-      : `共著 ${Number(lev.outChars || 0).toLocaleString()} 字 · ${s.a4Pages || 0} 页`,
-    pal.accent,
-  ]];
-  if (dy >= 0.2) impactPills.push([`独抵 ${dy} 年人工作业`, pal.gold]);
+  const impactPills = [
+    [`世界树 ${formatAltitude(treeMeters)} · ${treeSt.badge}`, pal.accent],
+    [
+      outWan >= 1
+        ? `共著 ${outWan.toLocaleString()} 万字${books >= 0.5 ? ` · ${books} 部《三体》` : ''}`
+        : `共著 ${Number(lev.outChars || 0).toLocaleString()} 字`,
+      pal.gold,
+    ],
+  ];
   if (savedUsd >= 1) impactPills.push([`缓存省 $${savedUsd.toLocaleString()}`, pal.sky]);
-  else if (Number(s.paperHeightMeters || 0) >= 0.1) impactPills.push([`A4 叠高 ${s.paperHeightMeters}m`, pal.sky]);
+  else if (Number(s.devYears || 0) >= 0.2) impactPills.push([`独抵 ${s.devYears} 年人工作业`, pal.sky]);
 
   let px = ix;
   const py = y + 121;
@@ -1366,170 +1347,80 @@ function drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, x, y, w, h, 
   drawClampedText(ctx, leftMeta, x + 20, fy, Math.max(80, w - 40 - rightMetaW));
 }
 
-// 2.5D / 3D Packed Sphere Mound Card (ALL Active + Archived + Deleted Conversations!)
-function drawBattlegroundsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false) {
-  drawCardBox(ctx, x, y, w, h, 18, pal, pal.orange);
-  const s = data.summary || {};
-  const compact = w < 445;
-  const { items: spheresList, counts } = collectBattleSpheres(data);
-  const theme = pal.theme || (pal.isLight ? 'light' : 'dark');
-
-  const titleTxt = maskPrivate
-    ? (annualMode ? '年度算力球堆' : '全战局算力球堆')
-    : (annualMode ? '年度代表战局' : '高耗代表战局');
-  const hdrMetrics = `${fmtNum(s.totalFresh || 0)} · ${counts.total || spheresList.length} 球`;
-  drawSectionHeader(ctx, x, y, w, '04', titleTxt, hdrMetrics, maskPrivate ? pal.accent : pal.fgMuted, pal);
-
-  const innerX = x + 18;
-  const innerW = w - 36;
-  const contentTop = y + 52;
-  const contentH = h - 64;
-
-  if (!spheresList.length) {
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 16px ${FONT}`;
-    ctx.fillText('暂无作战记录', innerX, contentTop + 32);
-    return;
+// Reuse the same identity, artwork and rank as the live constellation.
+function drawBattlegroundsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false, tag = '04') {
+  const stars = data.posterStars;
+  drawCardBox(ctx,x,y,w,h,18,pal,pal.orange);
+  drawSectionHeader(ctx,x,y,w,tag,annualMode?'年度对话星系':'对话星系',stars.length.toLocaleString()+' 颗星体',pal.gold,pal);
+  if (!stars.length) return emptyPanel(ctx,x,y,w,h,pal,'暂无对话记录');
+  const left = x+18, top = y+52, sw = Math.floor((w-36)*.60), sh = h-68;
+  const cx = left+sw*.5, cy = top+sh*.5;
+  ctx.save();
+  roundRect(ctx,left,top,sw,sh,12);
+  ctx.clip();
+  ctx.drawImage(space(sw,sh,true),left,top,sw,sh);
+  glow(ctx,cx,cy,sw*.27,'#e57037',.24);
+  const point = (angle,dist) => [cx+Math.cos(angle)*dist*sw*.47,cy+Math.sin(angle)*dist*sh*.39-Math.cos(angle)*dist*sh*.13];
+  for (const d of [.38,.61,.82,1]) {
+    ctx.beginPath();
+    for(let k=0;k<=96;k++)ctx.lineTo(...point(k*tau/96,d));
+    ctx.strokeStyle='#88beea42';ctx.lineWidth=.85;ctx.stroke();
   }
-
-  const isWideShort = w >= 480 && h < 275;
-  const topShow = spheresList.slice(0, 4);
-  const topDomains = (data.workDomains || data.projectDomains || [])
-    .filter((d) => Number(d.pct || 0) > 0 && d.key !== 'general_dev')
-    .slice(0, 4);
-
-  const lifecycleTxt = isWideShort
-    ? `全计 ${counts.total} 场 · 存${counts.active} / 归${counts.archived} / 删${counts.deleted}`
-    : `全计 ${counts.total} 场 · 现存 ${counts.active} · 归档 ${counts.archived} · 已删 ${counts.deleted}`;
-
-  if (isWideShort) {
-    // Editorial Split: Left 57% 2.5D/3D Sphere Mound | Right 43% Top-4 Flagship Legend + Lifecycle Badge
-    const stageW = Math.round(innerW * 0.56);
-    const stageH = contentH;
-    const layout = buildSpherePileLayout(spheresList, stageW, stageH, {
-      padX: 7,
-      padTop: 6,
-      padBottom: 8,
-      maxRadius: Math.min(36, stageH * 0.27),
-    });
-    drawSpherePileStage(ctx, layout, pal, innerX, contentTop, { showLabels: true });
-
-    const legX = innerX + stageW + 14;
-    const legW = innerW - stageW - 14;
-    const footH = 26;
-    const rowsH = stageH - footH - 4;
-    const legendRows = maskPrivate && topDomains.length
-      ? topDomains.map((d, idx) => ({
-          rank: idx + 1,
-          label: d.label,
-          valTxt: `${fmtNum(d.fresh)} · ${d.pct}%`,
-          color: d.color || resolveSphereColor({}, idx, theme),
-          lifecycle: 'active',
-        }))
-      : topShow.map((c, idx) => ({
-          rank: idx + 1,
-          label: maskPrivate ? `核心战役 #${idx + 1}` : c.title,
-          valTxt: `${fmtNum(c.fresh)} · ${c.pct}%`,
-          color: resolveSphereColor(c, idx, theme),
-          lifecycle: c.lifecycle,
-        }));
-
-    const rowStep = Math.min(36, Math.floor(rowsH / Math.max(1, legendRows.length)));
-    legendRows.forEach((row, idx) => {
-      const ry = contentTop + 4 + idx * rowStep;
-      const midY = ry + rowStep * 0.44;
-      if (idx === 0) {
-        roundRect(ctx, legX - 6, ry - 2, legW + 10, Math.max(30, rowStep - 3), 9);
-        ctx.fillStyle = rgba(row.color.startsWith('#') ? row.color : '#fb923c', pal.isLight ? 0.08 : 0.12);
-        ctx.fill();
-      }
-      drawMiniOrbBullet(ctx, legX + 7, midY, 6.5, row.color, pal, row.lifecycle);
-
-      ctx.font = `bold 13.5px ${FONT}`;
-      const valW = ctx.measureText(row.valTxt).width + 8;
-      ctx.fillStyle = idx === 0 ? row.color : pal.fgSub;
-      ctx.textAlign = 'right';
-      ctx.fillText(row.valTxt, legX + legW, midY + 4.5);
-      ctx.textAlign = 'left';
-
-      ctx.fillStyle = pal.fg;
-      ctx.font = `bold 14.5px ${FONT}`;
-      drawClampedText(ctx, `${row.label}`, legX + 19, midY + 4.5, Math.max(54, legW - valW - 22));
-    });
-
-    // Bottom lifecycle summary bar
-    const fy = contentTop + stageH - 22;
-    roundRect(ctx, legX - 4, fy, legW + 8, 22, 8);
-    ctx.fillStyle = pal.cardSub;
-    ctx.fill();
-    ctx.strokeStyle = pal.hairline;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 12.5px ${FONT}`;
-    drawClampedText(ctx, lifecycleTxt, legX + 6, fy + 15.5, legW - 4);
-  } else {
-    // Tall Box: Full-Width 2.5D/3D Sphere Mound on Top + Crisp Legend & Lifecycle Footer Below
-    const footerH = compact ? 76 : 82;
-    const stageH = Math.max(110, contentH - footerH - 8);
-    const layout = buildSpherePileLayout(spheresList, innerW, stageH, {
-      padX: 8,
-      padTop: 7,
-      padBottom: 9,
-      maxRadius: Math.min(40, stageH * 0.27),
-    });
-    drawSpherePileStage(ctx, layout, pal, innerX, contentTop, { showLabels: true });
-
-    const legTop = contentTop + stageH + 10;
-    const legendRows = maskPrivate && topDomains.length
-      ? topDomains.map((d, idx) => ({
-          label: d.label,
-          valTxt: `${fmtNum(d.fresh)} ${d.pct}%`,
-          color: d.color || resolveSphereColor({}, idx, theme),
-          lifecycle: 'active',
-        }))
-      : topShow.map((c, idx) => ({
-          label: maskPrivate ? `核心战役 #${idx + 1}` : c.title,
-          valTxt: `${fmtNum(c.fresh)}`,
-          color: resolveSphereColor(c, idx, theme),
-          lifecycle: c.lifecycle,
-        }));
-
-    // 2x2 grid when roomy, else compact 2-row list
-    const cols = innerW >= 340 ? 2 : 1;
-    const showCnt = cols === 2 ? Math.min(4, legendRows.length) : Math.min(2, legendRows.length);
-    const colGap = 12;
-    const colW = cols === 2 ? (innerW - colGap) / 2 : innerW;
-
-    for (let idx = 0; idx < showCnt; idx++) {
-      const row = legendRows[idx];
-      const cIdx = cols === 2 ? idx % 2 : 0;
-      const rIdx = cols === 2 ? Math.floor(idx / 2) : idx;
-      const rx = innerX + cIdx * (colW + colGap);
-      const ry = legTop + rIdx * 26;
-      drawMiniOrbBullet(ctx, rx + 7, ry + 8, 6, row.color, pal, row.lifecycle);
-
-      ctx.font = `bold 13.5px ${FONT}`;
-      const valW = ctx.measureText(row.valTxt).width + 6;
-      ctx.fillStyle = idx === 0 ? row.color : pal.fgSub;
-      ctx.textAlign = 'right';
-      ctx.fillText(row.valTxt, rx + colW, ry + 12.5);
-      ctx.textAlign = 'left';
-
-      ctx.fillStyle = pal.fg;
-      ctx.font = `bold 14px ${FONT}`;
-      drawClampedText(ctx, row.label, rx + 18, ry + 12.5, Math.max(46, colW - valW - 20));
+  const slots=[[3.49,.58],[.33,.61],[2.3,.82],[5.34,.82],[.99,.82],[4.29,.82],[2.99,.88]];
+  const leadFresh = Math.max(1, Number(stars[0]?.fresh || 0));
+  const big = stars.slice(0,slots.length).filter(p=>p.fresh>0 && p.fresh>=leadFresh*.058);
+  const step=Math.max(1,Math.ceil((stars.length-big.length)/2400));
+  for(let i=big.length;i<stars.length;i+=step){
+    const p=stars[i], rng=random(p.seed);
+    const [px,py]=point(rng()*tau,.25+Math.sqrt(rng())*.85);
+    const r=.35+1.35*rng()**2;
+    ctx.globalAlpha=(.3+rng()*.67)*Math.min(1,Math.sqrt(550/stars.length));
+    ctx.fillStyle=['#a4eeff','#ffce85','#bed4ff','#ff9872','#dda4ff','#fffad4'][p.type];
+    ctx.beginPath();ctx.arc(px,py,r,0,tau);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  glow(ctx,cx,cy,sh*.22,'#ff9f40',.8);
+  glow(ctx,cx,cy,sh*.105,'#ffce63');
+  ctx.fillStyle='#fff7ce';ctx.beginPath();ctx.arc(cx,cy,sh*.045,0,tau);ctx.fill();
+  big.forEach((p,i)=>{
+    const [px,py]=point(...slots[i]);
+    const r=Math.max(4,Math.min(sw*.078,sh*.15)*(.32+.68*Math.sqrt(Math.max(0,p.fresh)/leadFresh))*(p.type===4?.8:1));
+    glow(ctx,px,py,r*1.44,'#729cff',.44);
+    disk(ctx,surface(p,Math.max(24,Math.ceil(4*r))),p,px,py,r);
+  });
+  ctx.restore();
+  const lx=left+sw+15,lw=x+w-18-lx;
+  const n=Math.min(stars.length,5,Math.max(1,Math.floor(sh/(maskPrivate?34:48))));
+  const rh=sh/n;
+  stars.slice(0,n).forEach((p,i)=>{
+    const mid=top+rh*(i+.5);
+    const accent=i===0?pal.gold:pal.sky;
+    if(i===0){
+      roundRect(ctx,lx,top,lw,rh-2,10);ctx.fillStyle=pal.accentSoft;ctx.fill();
+    }else{
+      ctx.fillStyle=pal.hairline;ctx.fillRect(lx+6,top+i*rh,lw-12,1);
     }
-
-    // Lifecycle count pill at bottom
-    const pillY = y + h - 28;
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 13px ${FONT}`;
-    drawClampedText(ctx, `${lifecycleTxt} · 球径 = Token 规模`, innerX, pillY + 13, innerW);
-  }
+    ctx.fillStyle=accent;ctx.font='bold 14px '+MONO;
+    ctx.fillText('0'+(i+1),lx+9,mid+5);
+    const amount=fmtNum(p.fresh);
+    ctx.font='bold 16px '+MONO;
+    ctx.fillText(amount,lx+lw-8-ctx.measureText(amount).width,mid+5);
+    const avail=lw-55-ctx.measureText(amount).width;
+    ctx.font='bold 16px '+FONT;ctx.fillStyle=pal.fg;
+    const line2=(!maskPrivate||rh>=45);
+    drawClampedText(ctx,line2?p.name:p.name.split(' · ')[0],lx+36,mid+(line2?-3:5),avail);
+    if(line2){
+      ctx.font='14px '+FONT;ctx.fillStyle=pal.fgSub;
+      drawClampedText(ctx,maskPrivate?p.kind:(p.title||p.kind),lx+36,mid+15,avail);
+    }
+  });
 }
 
-// Card: Model Fleet & Language DNA (With Model Token + Turns + Share% + Language Count)
+function emptyPanel(ctx,x,y,w,h,pal,text){
+  ctx.save();ctx.font='bold 17px '+FONT;ctx.textAlign='center';ctx.fillStyle=pal.fgMuted;
+  ctx.fillText(text,x+w/2,y+(h+48)/2);ctx.restore();
+}
+
 function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.sky);
   const s = data.summary || {};
@@ -1554,16 +1445,35 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
   const rowStartY = y + 60;
   const rowStep = topM.length > 1 ? Math.min(52, Math.max(40, Math.floor(availH / topM.length))) : 48;
 
+  if (!topM.length) emptyPanel(ctx,x,y,w,h-bottomReserve,pal,'暂无模型记录');
+  const total=Number(s.totalFresh)||models.reduce((a,m)=>a+Number(m.fresh||0),0);
   topM.forEach((m, idx) => {
     const ry = rowStartY + idx * rowStep;
     const brand = getModelBrandSpec(m.model);
+    const elSpec = getModelElementSpec(m.model, m.displayName || m.model);
     drawCanvasModelBadge(ctx, m.model, innerX, ry + 18, 32, pal);
+    // Element atomic stamp micro-badge on bottom-right corner of model emblem
+    if (elSpec?.symbol) {
+      roundRect(ctx, innerX + 18, ry + 22, 16, 12, 4);
+      ctx.fillStyle = pal.isLight ? '#0f172a' : '#050b16';
+      ctx.fill();
+      ctx.strokeStyle = elSpec.color || brand.color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = `bold 8.5px ${MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(elSpec.symbol, innerX + 26, ry + 28.5);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'alphabetic';
+    }
 
     const txtX = innerX + 42;
     const barW = innerW - 42;
     const compactRow = barW < 390;
-    const pctTxt = `${m.sharePct}%`;
-    const statTxt = `${fmtNum(m.fresh || 0)} · ${fmtTurns(m.calls || 0, compactRow)}`;
+    const pctTxt = `${m.sharePct ?? (total ? +(100*(m.fresh||0)/total).toFixed(1) : 0)}%`;
+    const statTxt = compactRow ? fmtNum(m.fresh) : `${fmtNum(m.fresh || 0)} · ${fmtTurns(m.calls || 0, compactRow)}`;
 
     ctx.font = `bold 17px ${FONT}`;
     const pctW = ctx.measureText(pctTxt).width;
@@ -1580,9 +1490,10 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
     ctx.textAlign = 'left';
 
     const nameMaxW = Math.max(76, barW - pctW - statW - 18);
-    const mTitle = m.displayName || m.model;
+    const mTitle = m.displayName || m.model || '未知模型';
     ctx.fillStyle = pal.fg;
     ctx.font = `bold 17px ${FONT}`;
+    if(ctx.measureText(mTitle).width>nameMaxW)ctx.font='bold 15px '+FONT;
     const mW = ctx.measureText(mTitle).width;
     drawClampedText(ctx, mTitle, txtX, ry + 15, nameMaxW);
     if (idx === 0 && mW + 56 <= nameMaxW) {
@@ -1642,340 +1553,657 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
   }
 }
 
-// Reimagined Card 05: Human-AI Soul Chemistry Theater + 3 Fun Milestone Stamps
-function resolveAiPersonaRoast(ai = {}) {
-  const bold = Number(ai.boldPct || 0);
-  const tbl = Number(ai.tablePct || 0);
-  const code = Number(ai.codePct || 0);
-  const apol = Number(ai.apologyPct || 0);
-  if (apol >= 4.0) return { title: '丝滑滑跪致歉大师', tag: `道歉 ${apol}%` };
-  if (apol <= 1.2 && bold >= 42) return { title: '死不认错的加粗狂魔', tag: `仅道歉 ${apol}%` };
-  if (code >= 28) return { title: '一言不合就甩源码', tag: `贴码 ${code}%` };
-  if (tbl >= 18) return { title: '万物皆可画表控', tag: `画表 ${tbl}%` };
-  if (bold >= 45) return { title: '重度重点标粗星人', tag: `加粗 ${bold}%` };
-  return { title: '沉稳硬核全栈搭档', tag: `道歉 ${apol}%` };
+// Full 10-Epoch World Tree Poster Diorama: accurately depicts EVERY growth stage from 0m seed
+// through Cat/Dog/Pedestrian -> House -> Skyscrapers/Bridge/Burj -> Cloud Sea & Jet ->
+// Upper Atmosphere & ISS -> Full Earth & Moon -> Solar System -> Spiral Galaxy ->
+// Galaxy Cluster -> Cosmic Web -> Multiverse Bubbles!
+function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
+  const treeMeters = Math.max(0, Number(rawMeters || 0));
+  const inClouds = treeMeters >= 1800 && treeMeters < 45000;
+  const inLeo = treeMeters >= 45000 && treeMeters < 2500000;
+  const inEarthMoon = treeMeters >= 2500000 && treeMeters < AU;
+  const inSolar = treeMeters >= AU && treeMeters < LY;
+  const inGalaxy = treeMeters >= LY && treeMeters < 1e8 * LY;
+  const inCluster = treeMeters >= 1e8 * LY && treeMeters < UNIVERSE;
+  const inWeb = treeMeters >= UNIVERSE && treeMeters < 2 * UNIVERSE;
+  const inMulti = treeMeters >= 2 * UNIVERSE;
+  const inSpace = treeMeters >= 45000;
+
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 13);
+  ctx.clip();
+
+  // 1. Epoch-accurate Atmospheric / Deep-Space Sky Backdrop
+  const sky = ctx.createLinearGradient(x, y, x, y + h);
+  if (inMulti || inWeb || inCluster || inGalaxy || inSolar) {
+    sky.addColorStop(0, '#02040d');
+    sky.addColorStop(0.55, inGalaxy ? '#09112b' : '#050a1b');
+    sky.addColorStop(1, inSolar ? '#151029' : '#070f24');
+  } else if (inSpace) {
+    sky.addColorStop(0, '#030714');
+    sky.addColorStop(0.55, '#0a1836');
+    sky.addColorStop(1, '#143868');
+  } else if (inClouds) {
+    sky.addColorStop(0, pal.isLight ? '#1d4ed8' : '#061533');
+    sky.addColorStop(0.5, pal.isLight ? '#60a5fa' : '#1b4780');
+    sky.addColorStop(1, pal.isLight ? '#e0f2fe' : '#6388b8');
+  } else if (pal.isLight) {
+    sky.addColorStop(0, '#bae6fd');
+    sky.addColorStop(0.65, '#e0f2fe');
+    sky.addColorStop(1, '#fef3c7');
+  } else {
+    sky.addColorStop(0, '#0a1428');
+    sky.addColorStop(0.58, '#172d54');
+    sky.addColorStop(1, '#312e54');
+  }
+  ctx.fillStyle = sky;
+  ctx.fillRect(x, y, w, h);
+
+  // Stars in upper sky (always in space/clouds/dark)
+  if (inSpace || inClouds || !pal.isLight) {
+    const sRng = random(9182);
+    const starN = inSpace ? 56 : 28;
+    for (let i = 0; i < starN; i++) {
+      const sx = x + sRng() * w;
+      const sy = y + sRng() * h * (inSpace ? 0.92 : 0.68);
+      ctx.fillStyle = i % 6 === 0 ? '#fde68a' : i % 5 === 0 ? '#c4b5fd' : '#e0f2fe';
+      ctx.globalAlpha = 0.22 + sRng() * 0.65;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 0.7 + sRng() * 1.1, 0, tau);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  const gY = y + h * 0.82;
+  const cx = x + w * 0.5;
+
+  // Helper for miniature spiral galaxy used in Galaxy / Cluster / Multiverse epochs
+  const drawMiniSpiral = (gx, gy, gr, tilt, rotA, tintA = '#7aa4ff', tintB = '#ff9bc4') => {
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(rotA);
+    ctx.scale(1, tilt);
+    const halo = ctx.createRadialGradient(0, 0, 1, 0, 0, gr);
+    halo.addColorStop(0, '#fff7d6');
+    halo.addColorStop(0.25, tintA + 'cc');
+    halo.addColorStop(0.65, tintB + '44');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, gr, 0, tau);
+    ctx.fill();
+    for (let arm = 0; arm < 2; arm++) {
+      ctx.strokeStyle = arm ? tintB + '99' : tintA + 'bb';
+      ctx.lineWidth = Math.max(1.1, gr * 0.08);
+      ctx.beginPath();
+      for (let k = 0; k <= 24; k++) {
+        const u = k / 24;
+        const a = arm * Math.PI + u * 4.2;
+        const rr = u * gr * 0.88;
+        k === 0 ? ctx.moveTo(Math.cos(a) * rr, Math.sin(a) * rr) : ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  // 2. Epoch-Specific Environmental Landmarks
+  if (inMulti) {
+    // Multiverse iridescent cosmos bubbles with miniature galaxies inside
+    const mRng = random(4041);
+    const cols = ['#7dd3fc', '#f472b6', '#c084fc', '#fbbf24', '#34d399'];
+    for (let i = 0; i < 9; i++) {
+      const bx = i === 0 ? cx : x + w * (0.12 + mRng() * 0.76);
+      const by = i === 0 ? gY - h * 0.02 : y + h * (0.16 + mRng() * 0.66);
+      const br = i === 0 ? Math.min(w, h) * 0.24 : Math.min(w, h) * (0.075 + mRng() * 0.11);
+      const col = cols[i % cols.length];
+      const bg = ctx.createRadialGradient(bx, by, 1, bx, by, br);
+      bg.addColorStop(0, col + '18');
+      bg.addColorStop(0.75, col + '36');
+      bg.addColorStop(0.96, col + 'bb');
+      bg.addColorStop(1, '#ffffff');
+      ctx.fillStyle = bg;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, tau);
+      ctx.fill();
+      drawMiniSpiral(bx, by, br * 0.72, 0.45, i * 1.1, col, '#fde68a');
+    }
+  } else if (inWeb) {
+    // Observable Universe Cosmic Web gravity filaments
+    const wRng = random(6119);
+    const nodes = Array.from({ length: 24 }, () => [x + wRng() * w, y + wRng() * h]);
+    nodes.push([cx, gY]);
+    ctx.save();
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dist = Math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1]);
+        if (dist < Math.min(w, h) * 0.42) {
+          ctx.strokeStyle = i % 3 === 0 ? 'rgba(253,224,138,0.34)' : 'rgba(96,165,250,0.42)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(nodes[i][0], nodes[i][1]);
+          ctx.lineTo(nodes[j][0], nodes[j][1]);
+          ctx.stroke();
+        }
+      }
+    }
+    for (const [nx, ny] of nodes) {
+      glow(ctx, nx, ny, 9, '#60a5fa', 0.65);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(nx, ny, 1.8, 0, tau);
+      ctx.fill();
+    }
+    ctx.restore();
+    drawMiniSpiral(cx, gY, Math.min(w, h) * 0.24, 0.36, -0.15);
+  } else if (inCluster) {
+    // Galaxy supercluster field
+    glow(ctx, x + w * 0.24, y + h * 0.56, h * 0.45, '#1d4ed8', 0.25);
+    glow(ctx, x + w * 0.78, y + h * 0.28, h * 0.4, '#9333ea', 0.24);
+    const cRng = random(5173);
+    for (let i = 0; i < 12; i++) {
+      drawMiniSpiral(x + w * (0.1 + cRng() * 0.8), y + h * (0.14 + cRng() * 0.64), 8 + cRng() * 14, 0.35 + cRng() * 0.35, cRng() * 3);
+    }
+    drawMiniSpiral(cx, gY, Math.min(w * 0.38, h * 0.34), 0.32, -0.18);
+  } else if (inGalaxy) {
+    // Interstellar Nebula + Spiral Galaxy swirling beneath roots + companion galaxies
+    glow(ctx, x + w * 0.22, y + h * 0.58, h * 0.52, '#0284c7', 0.30);
+    glow(ctx, x + w * 0.78, y + h * 0.28, h * 0.46, '#be185d', 0.28);
+    drawMiniSpiral(x + w * 0.80, y + h * 0.26, Math.min(w, h) * 0.16, 0.46, 0.45, '#93c5fd', '#f472b6');
+    drawMiniSpiral(x + w * 0.19, y + h * 0.36, Math.min(w, h) * 0.11, 0.52, -0.55, '#fbbf24', '#7dd3fc');
+    drawMiniSpiral(cx, gY, Math.min(w * 0.46, h * 0.42), 0.30, -0.14);
+  } else if (inSolar) {
+    // Solar System: radiant Sun at roots + tilted elliptical orbits + 6 planets & ringed Saturn
+    glow(ctx, cx, gY, h * 0.34, '#ff7627', 0.65);
+    glow(ctx, cx, gY, h * 0.14, '#fde047', 0.92);
+    const pCols = ['#cbd5e1', '#fb923c', '#38bdf8', '#ef4444', '#f59e0b', '#fde68a'];
+    for (let i = 0; i < 6; i++) {
+      const rx = w * (0.14 + i * 0.068), ry = rx * 0.22;
+      ctx.save();
+      ctx.translate(cx, gY);
+      ctx.rotate(-0.10);
+      ctx.strokeStyle = 'rgba(186,230,253,0.34)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, tau);
+      ctx.stroke();
+      const ang = i * 2.15 + 0.5;
+      const px = Math.cos(ang) * rx, py = Math.sin(ang) * ry;
+      const pr = i === 4 ? 5.6 : i === 5 ? 4.8 : 2.6 + (i % 3) * 0.7;
+      ctx.fillStyle = pCols[i];
+      ctx.beginPath();
+      ctx.arc(px, py, pr, 0, tau);
+      ctx.fill();
+      if (i === 5) {
+        ctx.strokeStyle = 'rgba(254,240,138,0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(px, py, pr * 2.0, pr * 0.45, -0.28, 0, tau);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (inEarthMoon) {
+    // Complete Earth sphere + cratered Moon + orbital arc
+    const er = Math.min(w * 0.26, h * 0.30);
+    const ey = gY + er * 0.58;
+    glow(ctx, cx, ey, er * 1.45, '#38bdf8', 0.48);
+    const eg = ctx.createRadialGradient(cx - er * 0.32, ey - er * 0.32, 2, cx, ey, er);
+    eg.addColorStop(0, '#7dd3fc');
+    eg.addColorStop(0.45, '#0284c7');
+    eg.addColorStop(0.85, '#1e3a8a');
+    eg.addColorStop(1, '#09152e');
+    ctx.fillStyle = eg;
+    ctx.beginPath();
+    ctx.arc(cx, ey, er, 0, tau);
+    ctx.fill();
+    // Continents & cloud swirl hint on Earth
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, ey, er, 0, tau);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(52,211,153,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(cx - er * 0.24, ey - er * 0.16, er * 0.36, er * 0.22, -0.4, 0, tau);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(cx + er * 0.18, ey - er * 0.30, er * 0.48, er * 0.10, 0.25, 0, tau);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(cx, ey, er, 0, tau);
+    ctx.stroke();
+
+    // Lunar orbit arc & Moon orb
+    ctx.strokeStyle = 'rgba(186,230,253,0.30)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(cx, ey, w * 0.40, h * 0.12, -0.22, 0, tau);
+    ctx.stroke();
+    const mx = x + w * 0.81, my = y + h * 0.28;
+    const mg = ctx.createRadialGradient(mx - 4, my - 4, 1, mx, my, 12);
+    mg.addColorStop(0, '#f8fafc');
+    mg.addColorStop(1, '#64748b');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(mx, my, 10.5, 0, tau);
+    ctx.fill();
+  } else if (inLeo) {
+    // Curved glowing blue Earth limb + Golden Orbital Sunrise Flare + International Space Station (ISS)
+    const er = Math.max(w * 0.72, 160);
+    const eGlow = ctx.createRadialGradient(cx, gY + er, er - 4, cx, gY + er, er + 22);
+    eGlow.addColorStop(0, 'rgba(125,211,252,0.78)');
+    eGlow.addColorStop(0.45, 'rgba(37,99,235,0.34)');
+    eGlow.addColorStop(1, 'rgba(37,99,235,0)');
+    ctx.fillStyle = eGlow;
+    ctx.beginPath();
+    ctx.arc(cx, gY + er, er + 22, 0, tau);
+    ctx.fill();
+
+    const earthG = ctx.createLinearGradient(cx, gY, cx, y + h);
+    earthG.addColorStop(0, '#38bdf8');
+    earthG.addColorStop(0.5, '#1d4ed8');
+    earthG.addColorStop(1, '#09152e');
+    ctx.fillStyle = earthG;
+    ctx.beginPath();
+    ctx.arc(cx, gY + er, er, 0, tau);
+    ctx.fill();
+    // Orbital sunrise flare on left limb
+    glow(ctx, x + w * 0.22, gY + 6, 26, '#fb923c', 0.65);
+    glow(ctx, x + w * 0.22, gY + 6, 10, '#fef9c3', 0.95);
+    // Miniature ISS silhouette with golden solar arrays on upper right
+    const ix = x + w * 0.79, iy = y + h * 0.32;
+    ctx.save();
+    ctx.translate(ix, iy);
+    ctx.rotate(-0.26);
+    ctx.fillStyle = '#e2f1ff';
+    ctx.fillRect(-20, -1, 40, 2);
+    ctx.fillRect(-3, -6, 6, 12);
+    ctx.fillStyle = '#d98234';
+    for (const ux of [-19, -12, 9, 16]) {
+      ctx.fillRect(ux, -12, 4, 10);
+      ctx.fillRect(ux, 2, 4, 10);
+    }
+    ctx.restore();
+  } else if (inClouds) {
+    // High-altitude Cloud Sea + Distant Everest Peak + Commercial Jetliner with Contrails
+    // Distant snow-capped mountain silhouette
+    ctx.fillStyle = pal.isLight ? 'rgba(100,116,139,0.42)' : 'rgba(30,48,82,0.75)';
+    drawPolygon(ctx, [[x + w * 0.04, gY + 8], [x + w * 0.22, gY - h * 0.24], [x + w * 0.38, gY + 8]]);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(241,245,249,0.78)';
+    drawPolygon(ctx, [[x + w * 0.17, gY - h * 0.14], [x + w * 0.22, gY - h * 0.24], [x + w * 0.26, gY - h * 0.14]]);
+    ctx.fill();
+
+    // Billowing sunlit cloud sea covering lower portion
+    for (let i = 0; i < 26; i++) {
+      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.78)' : i % 2 ? 'rgba(164,192,232,0.52)' : 'rgba(118,148,196,0.44)';
+      ctx.beginPath();
+      ctx.ellipse(x + w * ((17 * i) % 31) / 30, gY - h * (0.04 + 0.12 * Math.sin(i * 1.4)) + (i % 3) * 8, w * 0.18, h * 0.10, 0, 0, tau);
+      ctx.fill();
+    }
+    // Commercial jetliner with contrails on upper right
+    const jx = x + w * 0.78, jy = y + h * 0.30;
+    ctx.save();
+    ctx.translate(jx, jy);
+    ctx.rotate(-0.14);
+    const cg = ctx.createLinearGradient(-46, 0, -4, 0);
+    cg.addColorStop(0, 'rgba(255,255,255,0)');
+    cg.addColorStop(1, 'rgba(255,255,255,0.82)');
+    ctx.fillStyle = cg;
+    ctx.fillRect(-46, -2.5, 42, 1.2);
+    ctx.fillRect(-46, 1.8, 42, 1.2);
+    ctx.fillStyle = '#f8fafc';
+    drawPolygon(ctx, [[10, 0], [4, -1.6], [-4, -9], [-6, -9], [-2, -1.6], [-10, -1], [-12, -4], [-13, -4], [-11, 0], [-13, 4], [-12, 4], [-10, 1], [-2, 1.6], [-6, 9], [-4, 9], [4, 1.6]]);
+    ctx.fill();
+    ctx.restore();
+  } else if (treeMeters >= 28) {
+    // City Skyline, Skyscrapers, Spire Tower (Burj/Pearl), River & Cable Bridge
+    ctx.fillStyle = pal.isLight ? 'rgba(100,116,139,0.32)' : 'rgba(15,23,42,0.78)';
+    const bars = [0.06, 0.14, 0.22, 0.70, 0.79, 0.88];
+    const hs = [0.22, 0.34, 0.18, 0.28, 0.44, 0.22];
+    bars.forEach((bxF, idx) => {
+      const bh = h * hs[idx];
+      ctx.fillRect(x + w * bxF, gY - bh, w * 0.065, bh);
+      if (idx === 4 && treeMeters >= 220) {
+        // Needle spire silhouette
+        ctx.fillRect(x + w * (bxF + 0.028), gY - bh - h * 0.14, 2, h * 0.14);
+      }
+      ctx.save();
+      ctx.fillStyle = pal.isLight ? '#ffffffaa' : '#ffdb88bb';
+      for (let j = 0; j < bh - 7; j += 6) {
+        if ((idx + j) % 5) ctx.fillRect(x + w * bxF + 3, gY - bh + 4 + j, 2.2, 2.2);
+        if ((idx * 3 + j) % 7) ctx.fillRect(x + w * (bxF + 0.041), gY - bh + 4 + j, 2.2, 2.2);
+      }
+      ctx.restore();
+    });
+    const fill = ctx.createLinearGradient(x, gY, x, y + h);
+    fill.addColorStop(0, pal.isLight ? '#8fe2ed' : '#215679');
+    fill.addColorStop(1, pal.isLight ? '#40a0c0' : '#07182d');
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, gY - 1, w, y + h - gY + 2);
+    for (let i = 0; i < 12; i++) {
+      ctx.fillStyle = i % 2 ? '#83edff68' : '#ffd08185';
+      ctx.fillRect(x + w * (0.058 + 0.08 * i), gY + 2, 2, 3 + ((i * 11) % 18));
+    }
+    ctx.fillStyle = pal.isLight ? '#24867a' : '#0e4947';
+    ctx.beginPath();
+    ctx.ellipse(cx, gY + h * 0.138, w * 0.32, h * 0.168, 0, 0, tau);
+    ctx.fill();
+    ctx.strokeStyle = '#ffdb9e';
+    ctx.lineWidth = 1.25;
+    for (const u of [0.083, 0.24]) {
+      ctx.beginPath();
+      ctx.moveTo(x + w * u, gY + h * 0.05);
+      ctx.lineTo(x + w * u, gY - h * 0.092);
+      ctx.stroke();
+      for (let k = -3; k <= 3; k++) {
+        ctx.beginPath();
+        ctx.moveTo(x + w * u, gY - h * 0.077);
+        ctx.lineTo(x + w * (u + k * 0.023), gY + h * 0.03);
+        ctx.stroke();
+      }
+    }
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, gY + h * 0.03);
+    ctx.lineTo(x + w * 0.33, gY + h * 0.03);
+    ctx.stroke();
+  } else if (treeMeters >= 1.5) {
+    // Street / House / Pedestrian Neighborhood Scale (1.5m .. 28m)
+    // Park lawn + sidewalk
+    ctx.fillStyle = pal.isLight ? '#22c55e' : '#0f472b';
+    ctx.fillRect(x, gY, w, y + h - gY);
+    ctx.fillStyle = pal.isLight ? '#cbd5e1' : '#253549';
+    ctx.fillRect(x, gY + h * 0.08, w, h * 0.09);
+    // Charming 2-story gabled house on right
+    const hx = x + w * 0.70, hw = w * 0.22, hh = h * (treeMeters >= 9.2 ? 0.24 : 0.34);
+    ctx.fillStyle = pal.isLight ? '#e2e8f0' : '#273c58';
+    ctx.fillRect(hx, gY - hh, hw, hh);
+    ctx.fillStyle = pal.isLight ? '#c2410c' : '#7c3a2d';
+    drawPolygon(ctx, [[hx - 4, gY - hh], [hx + hw * 0.5, gY - hh - hh * 0.36], [hx + hw + 4, gY - hh]]);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.fillRect(hx + hw * 0.2, gY - hh * 0.72, hw * 0.22, hh * 0.22);
+    ctx.fillRect(hx + hw * 0.58, gY - hh * 0.72, hw * 0.22, hh * 0.22);
+    // Glowing streetlamp on left
+    const lx = x + w * 0.20, lh = h * 0.28;
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lx, gY);
+    ctx.lineTo(lx, gY - lh);
+    ctx.stroke();
+    glow(ctx, lx, gY - lh, 14, '#fde68a', 0.65);
+    ctx.fillStyle = '#fef9c3';
+    ctx.beginPath();
+    ctx.arc(lx, gY - lh, 2.8, 0, tau);
+    ctx.fill();
+  } else {
+    // Seed / Sprout Park Lawn with Cat (32cm), Dog (62cm) & Pedestrian (1.75m)
+    ctx.fillStyle = pal.isLight ? '#22c55e' : '#0f472b';
+    ctx.fillRect(x, gY, w, y + h - gY);
+    // Cute Cat on left
+    const catX = x + w * 0.34;
+    ctx.fillStyle = '#ea8a3c';
+    ctx.beginPath();
+    ctx.ellipse(catX, gY - 5, 5.5, 4.2, 0, 0, tau);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(catX + 3, gY - 10, 3.6, 0, tau);
+    ctx.fill();
+    // Cute Dog on right
+    const dogX = x + w * 0.65;
+    ctx.fillStyle = '#d99a5b';
+    ctx.beginPath();
+    ctx.ellipse(dogX, gY - 7, 7.5, 5.5, 0, 0, tau);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(dogX - 4, gY - 14, 4.6, 0, tau);
+    ctx.fill();
+    // Pedestrian silhouette standing at far right
+    const manX = x + w * 0.80;
+    ctx.fillStyle = '#d98b24';
+    roundRect(ctx, manX - 5, gY - 29, 10, 18, 4);
+    ctx.fill();
+    ctx.fillStyle = '#fcd5b5';
+    ctx.beginPath();
+    ctx.arc(manX, gY - 34, 5, 0, tau);
+    ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(manX - 4, gY - 11, 3, 11);
+    ctx.fillRect(manX + 1, gY - 11, 3, 11);
+  }
+
+  // 3. Radiant Procedural Yggdrasil World Tree Silhouette (Seed / Sprout / Mature Tree)
+  const treeH = h * 0.72;
+  const crownY = gY - treeH;
+  const aura = ctx.createRadialGradient(cx, crownY + treeH * 0.3, 4, cx, crownY + treeH * 0.3, treeH * 0.62);
+  aura.addColorStop(0, pal.theme === 'gold' ? 'rgba(251,191,36,0.34)' : 'rgba(52,211,153,0.32)');
+  aura.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(cx, crownY + treeH * 0.3, treeH * 0.62, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.translate(cx, gY);
+  const unit = Math.min(treeH, w * 0.94) * (treeMeters < 1.5 ? 0.54 : 1);
+  ctx.scale(unit, unit);
+  function facet(color, ...pts) {
+    drawPolygon(ctx, pts);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  const bark = ['#492431', '#95502b', '#e8a159'];
+  if (treeMeters >= 1.5) {
+    for (const d of [-1, 1]) {
+      facet(bark[1], [-0.02, -0.28], [0.22 * d, -0.47], [0.32 * d, -0.62], [0.18 * d, -0.45], [0.01, -0.4]);
+      facet(bark[2], [0, -0.32], [0.25 * d, -0.51], [0.14 * d, -0.41]);
+      for (const r of [0.1, 0.17, 0.25]) {
+        facet(bark[1], [0, -0.25], [d * r, 0.055 - r * 0.16], [d * r * 0.4, 0.03]);
+        facet(bark[2], [0, -0.19], [d * r, 0.055 - r * 0.16], [d * r * 0.75, -0.04]);
+      }
+    }
+    facet(bark[0], [-0.092, 0.035], [-0.027, -0.29], [-0.05, -0.62], [0.026, -0.64], [0.047, -0.27], [0.075, 0.03]);
+    facet(bark[1], [-0.077, 0.03], [-0.03, -0.29], [-0.05, -0.62], [0.01, -0.46], [0.018, -0.26]);
+    facet(bark[2], [-0.07, 0.01], [-0.03, -0.29], [-0.038, -0.49], [-0.012, -0.27]);
+  }
+  const leaves =
+    pal.theme === 'gold'
+      ? ['#843806', '#b3540d', '#ee850f', '#ffc740', '#ffdf74', '#fff0ae', '#fff9dc']
+      : ['#044654', '#017b70', '#06ac88', '#45d988', '#adf56e', '#dbff89', '#ecffbb'];
+  const rng = random(2468);
+  const lobe = (px, py, r, tone) => {
+    const points = Array.from({ length: 7 }, (_, i) => {
+      const a = (tau * i) / 7 - 0.12;
+      return [px + r * Math.cos(a), py + r * (0.67 + 0.22 * rng()) * Math.sin(a)];
+    });
+    for (let i = 0; i < 7; i++) {
+      facet(leaves[tone + [1, 0, 0, 1, 3, 4, 2][i]], [px - r * 0.13, py - r * 0.17], points[i], points[(i + 1) % 7]);
+    }
+  };
+  if (treeMeters < 1.5) {
+    ctx.fillStyle = '#ba7136';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 0.14, 0.046, 0, 0, tau);
+    ctx.fill();
+    if (treeMeters > 0) {
+      ctx.strokeStyle = '#88d559';
+      ctx.lineWidth = 0.038;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(-0.046, -0.32, 0, -0.56);
+      ctx.stroke();
+      for (const s of [-1, 1]) {
+        ctx.fillStyle = s < 0 ? '#59c977' : '#baf256';
+        ctx.beginPath();
+        ctx.ellipse(s * 0.151, s < 0 ? -0.47 : -0.61, 0.194, 0.067, s * -0.51, 0, tau);
+        ctx.fill();
+      }
+    } else {
+      // Dormant glowing seed
+      ctx.fillStyle = '#86efac';
+      ctx.beginPath();
+      ctx.ellipse(0, -0.05, 0.075, 0.055, -0.2, 0, tau);
+      ctx.fill();
+    }
+  } else {
+    for (const [row, count] of [4, 5, 4, 3, 2].entries()) {
+      for (let j = 0; j < count; j++) {
+        const t = j - (count - 1) / 2;
+        lobe(t * 0.16 + 0.032 * Math.sin(row * 1.7), -0.496 - row * 0.114 + 0.056 * rng(), 0.139 + 0.063 * rng(), Math.floor(row / 2));
+      }
+    }
+    for (let i = 0; i < 22; i++) {
+      ctx.fillStyle = i % 3 ? '#fff9a6' : '#e1ffff';
+      ctx.beginPath();
+      ctx.arc((rng() - 0.5) * 0.63, -0.46 - rng() * 0.44, 0.004 + rng() * 0.007, 0, tau);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  ctx.restore();
+
+  roundRect(ctx, x, y, w, h, 13);
+  ctx.strokeStyle = rgba(pal.accent, pal.isLight ? 0.34 : 0.40);
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
 }
 
-function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false) {
+function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false, tag = '05') {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.purple);
   const s = data.summary || {};
-  const pp = data.promptPhrases || {};
-  const rules = [...(Array.isArray(pp.rules) ? pp.rules : [])]
-    .filter((r) => (!maskPrivate || !r.isCustom))
-    .sort((a, b) => Number(b.count || 0) - Number(a.count || 0))
-    .slice(0, 3);
-  const ai = data.aiPhrases || {};
   const peak = data.peakDay || {};
   const lev = data.leverage || {};
   const ch = data.contextHealth || {};
-  const roast = resolveAiPersonaRoast(ai);
+  const fin = data.finops || data.apiEstimate || {};
+  const savedUsd = Math.round(Number(fin.totalSavedUsd ?? fin.savedUsd ?? 0));
+  const treeMeters = tokensToMeters(s.totalFresh || s.totalOutput || 0);
+  const treeStage = resolveAltitudeStage(treeMeters);
 
   drawSectionHeader(
-    ctx, x, y, w, '05', annualMode ? '年度人机默契剧场' : '人机默契剧场',
-    pp.totalPrompts ? `${pp.totalPrompts.toLocaleString()} 指令 · 缓存 ${s.cacheHitRate || 0}%` : '',
-    pal.fgMuted, pal
+    ctx, x, y, w, tag, annualMode ? '年度世界树 × 里程碑' : '算力世界树 × 里程碑',
+    treeStage.badge,
+    pal.accent, pal
   );
 
   const ix = x + 18;
   const iw = w - 36;
   const topY = y + 52;
+  const bodyH = h - 66;
   const compact = w < 440;
-  const isPanoramic = w >= 760;
 
-  if (isPanoramic) {
-    // Wide Portrait Full-Width Showcase: Left 62% Dual Chat-Bubble Theater | Right 38% 3 Milestone Stamp Pedestals
-    const bodyH = h - 66;
+  const books = Number(s.threeBodyBooks || 0);
+  const paperM = Number(s.paperHeightMeters || 0);
+  const physVal = books >= 0.5 ? `${books}部《三体》` : paperM >= 0.2 ? `${paperM}m 纸塔` : `${(s.subConvs || 0).toLocaleString()} 子代理`;
+  const vaultGross = Number(
+    fin.totalWithoutCacheUsd ?? ((Number(fin.totalActualUsd || 0) + Number(fin.totalSavedUsd || 0)) || 0)
+  );
+  const vm = vaultMetrics(vaultGross);
+  const vaultVal =
+    vaultGross >= 1
+      ? vm.vaultsFull >= 2
+        ? `满舱 ×${vm.vaultsFull} · ${vm.tier.short}`
+        : `${vm.tier.label} · ${vm.fillPct}%`
+      : physVal;
+  const fmtUsdShort = (v) =>
+    v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M` : v >= 10_000 ? `$${(v / 1_000).toFixed(1)}k` : `$${Math.round(v).toLocaleString()}`;
+  const vaultSub =
+    vaultGross >= 1
+      ? savedUsd >= 1
+        ? `估 ${fmtUsdShort(vaultGross)} · 省 ${fmtUsdShort(savedUsd)}`
+        : `估 ${fmtUsdShort(vaultGross)} · ${physVal}`
+      : `峰窗 ${fmtNum(ch.maxCtx || 0)}`;
+
+  const stamps = [
+    { lbl: '世界树海拔', val: formatAltitude(treeMeters), sub: fmtNum(s.totalFresh)+' Token', col: pal.accent },
+    { lbl: '单日峰值', val: peak.date ? fmtNum(peak.fresh || 0) : '积累中', sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升', col: pal.gold },
+    { lbl: vaultGross >= 1 ? '等效金库' : '算力物化', val: vaultVal, sub: vaultSub, col: vm.isOverflow ? pal.gold : pal.sky, fillRatio: vaultGross >= 1 ? vm.fill : null },
+  ];
+
+  // Side-by-side when wide enough, else diorama on top + 3 clean stamps below
+  if (w >= 460) {
     const gap = 12;
-    const theaterTotalW = Math.round(iw * 0.62);
-    const stampsAreaX = ix + theaterTotalW + gap;
-    const stampsAreaW = iw - theaterTotalW - gap;
-    const leftW = Math.round((theaterTotalW - gap) * 0.49);
-    const rightW = theaterTotalW - gap - leftW;
-    const rightX = ix + leftW + gap;
+    const dioW = Math.round(iw * (w >= 760 ? 0.50 : 0.45));
+    const stX = ix + dioW + gap;
+    const stW = iw - dioW - gap;
+    drawMiniWorldTreeDiorama(ctx, ix, topY, dioW, bodyH, treeMeters, pal);
 
-    // Left Bubble: 我常说 Top 3
-    roundRect(ctx, ix, topY, leftW, bodyH, 14);
-    ctx.fillStyle = pal.cardSub;
-    ctx.fill();
-    ctx.strokeStyle = rgba(pal.accent, pal.isLight ? 0.34 : 0.36);
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    drawPill(ctx, ix + 12, topY + 11, '我常说 TOP 3', pal.accent, pal.accentSoft, rgba(pal.accent, 0.4), pal.accent, 24, 13, 8);
-    const maxPhraseCnt = Math.max(1, Number(rules[0]?.count || 1));
-    rules.slice(0, 3).forEach((r, idx) => {
-      const ry = topY + 46 + idx * 42;
-      const col = idx === 0 ? pal.accent : idx === 1 ? pal.sky : pal.purple;
-      const cleanLbl = String(r.label || '').replace(/\*+$/, '').trim();
-      const cntStr = `×${r.count}`;
-      ctx.font = `bold 14.5px ${MONO}`;
-      const cntW = ctx.measureText(cntStr).width + 8;
-      ctx.fillStyle = col;
-      ctx.textAlign = 'right';
-      ctx.fillText(cntStr, ix + leftW - 12, ry + 12);
-      ctx.textAlign = 'left';
-
-      ctx.fillStyle = pal.fg;
-      ctx.font = `bold 15.5px ${FONT}`;
-      drawClampedText(ctx, `「${cleanLbl}」`, ix + 12, ry + 12, Math.max(60, leftW - cntW - 26));
-      const ratio = Math.max(0.14, Number(r.count || 0) / maxPhraseCnt);
-      drawGradBar(ctx, ix + 12, ry + 22, leftW - 24, 6.5, ratio, col, rgba(col.startsWith('#') ? col : '#38bdf8', 0.45), pal);
-    });
-
-    // Right Bubble: AI 人设 + 4-Color DNA
-    roundRect(ctx, rightX, topY, rightW, bodyH, 14);
-    ctx.fillStyle = pal.cardSub;
-    ctx.fill();
-    ctx.strokeStyle = rgba(pal.purple, pal.isLight ? 0.32 : 0.38);
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    drawPill(ctx, rightX + 12, topY + 11, 'AI 人设诊断', pal.purple, rgba(pal.purple, pal.isLight ? 0.10 : 0.16), rgba(pal.purple, 0.42), pal.purple, 24, 13, 8);
-    ctx.fillStyle = pal.orange;
-    ctx.font = `bold 13.5px ${FONT}`;
-    ctx.textAlign = 'right';
-    drawClampedText(ctx, roast.tag, rightX + rightW - 12, topY + 27, rightW - 126, 'right');
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = pal.fg;
-    ctx.font = `bold 21px ${FONT}`;
-    drawClampedText(ctx, `“${roast.title}”`, rightX + 12, topY + 68, rightW - 24);
-
-    const dnaVals = [
-      { k: '加粗', v: Number(ai.boldPct || 0), c: pal.accent },
-      { k: '画表', v: Number(ai.tablePct || 0), c: pal.sky },
-      { k: '代码', v: Number(ai.codePct || 0), c: pal.purple },
-      { k: '道歉', v: Number(ai.apologyPct || 0), c: pal.orange },
-    ];
-    const dnaSum = Math.max(1, dnaVals.reduce((a, b) => a + b.v, 0));
-    const barY = topY + 88;
-    const barW = rightW - 24;
-    ctx.save();
-    roundRect(ctx, rightX + 12, barY, barW, 10, 5);
-    ctx.fillStyle = pal.barTrack;
-    ctx.fill();
-    ctx.clip();
-    let bx = rightX + 12;
-    dnaVals.forEach((d) => {
-      if (d.v <= 0) return;
-      const sw = Math.max(5, (d.v / dnaSum) * barW);
-      ctx.fillStyle = d.c;
-      ctx.fillRect(bx, barY, sw + 0.5, 10);
-      bx += sw;
-    });
-    ctx.restore();
-
-    const colW = (rightW - 28) / 2;
-    dnaVals.forEach((d, idx) => {
-      const cx0 = rightX + 12 + (idx % 2) * (colW + 4);
-      const cy0 = barY + 32 + Math.floor(idx / 2) * 28;
-      ctx.beginPath();
-      ctx.arc(cx0 + 4.5, cy0 - 4.5, 4.2, 0, Math.PI * 2);
-      ctx.fillStyle = d.c;
-      ctx.fill();
-      ctx.fillStyle = pal.fgSub;
-      ctx.font = `bold 14.5px ${FONT}`;
-      drawClampedText(ctx, `${d.k} ${d.v}%`, cx0 + 14, cy0, colW - 16);
-    });
-
-    // Right Column: 3 Stacked Crisp Milestone Stamp Pedestals
-    const books = Number(s.threeBodyBooks || 0);
-    const paperM = Number(s.paperHeightMeters || 0);
-    const physVal = books >= 0.5 ? `${books}部《三体》` : paperM >= 0.2 ? `${paperM}m 纸塔` : `${(s.subConvs || 0).toLocaleString()} 子代理`;
-    const stamps = [
-      { lbl: '巅峰爆肝日', val: peak.date ? fmtNum(peak.fresh || 0) : '积累中', sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升', col: pal.gold },
-      { lbl: '产出物化', val: physVal, sub: `${s.domainCount || 0}领域 · ${s.distinctLangs || 0}语言`, col: pal.sky },
-      { lbl: '硬核精准度', val: `${lev.editHitRate ?? 100}%`, sub: `峰窗 ${fmtNum(ch.maxCtx || 0)} · 缓存 ${s.cacheHitRate || 0}%`, col: pal.purple },
-    ];
     const rowGap = 8;
     const rowH = (bodyH - rowGap * 2) / 3;
     stamps.forEach((st, idx) => {
       const sy = topY + idx * (rowH + rowGap);
-      roundRect(ctx, stampsAreaX, sy, stampsAreaW, rowH, 11);
+      const colHex = st.col.startsWith('#') ? st.col : '#38bdf8';
+      roundRect(ctx, stX, sy, stW, rowH, 11);
       ctx.fillStyle = pal.cardSub;
       ctx.fill();
-      ctx.strokeStyle = rgba(st.col.startsWith('#') ? st.col : '#38bdf8', pal.isLight ? 0.30 : 0.36);
+      ctx.strokeStyle = rgba(colHex, pal.isLight ? 0.30 : 0.36);
       ctx.lineWidth = 1.1;
       ctx.stroke();
 
       ctx.fillStyle = pal.fgMuted;
-      ctx.font = `bold 13px ${FONT}`;
-      ctx.fillText(st.lbl, stampsAreaX + 12, sy + 20);
+      ctx.font = `bold 12.5px ${FONT}`;
+      ctx.fillText(st.lbl, stX + 12, sy + 20);
 
       ctx.fillStyle = pal.fgSub;
-      ctx.font = `bold 12.5px ${FONT}`;
+      ctx.font = `bold 12px ${FONT}`;
       ctx.textAlign = 'right';
-      drawClampedText(ctx, st.sub, stampsAreaX + stampsAreaW - 12, sy + 20, stampsAreaW - 104, 'right');
+      drawClampedText(ctx, st.sub, stX + stW - 12, sy + 20, Math.max(60, stW - 102), 'right');
       ctx.textAlign = 'left';
 
+      let vPx = compact ? 18 : 21;
+      ctx.font = `bold ${vPx}px ${FONT}`;
+      while (vPx > 14 && ctx.measureText(st.val).width > stW - 24) {
+        vPx -= 1;
+        ctx.font = `bold ${vPx}px ${FONT}`;
+      }
       ctx.fillStyle = st.col;
-      ctx.font = `bold 21px ${FONT}`;
-      drawClampedText(ctx, st.val, stampsAreaX + 12, sy + rowH - 11, stampsAreaW - 24);
-    });
-    return;
-  }
-
-  // Band A: Mini "Me vs AI" Dual Dialogue Theater
-  const theaterH = h >= 290 ? 158 : 104;
-  const gap = 10;
-  const leftW = Math.round((iw - gap) * (compact ? 0.50 : 0.49));
-  const rightW = iw - gap - leftW;
-  const rightX = ix + leftW + gap;
-
-  // Left Bubble: User's Spoken Catchphrases ("我常说")
-  roundRect(ctx, ix, topY, leftW, theaterH, 13);
-  ctx.fillStyle = pal.cardSub;
-  ctx.fill();
-  ctx.strokeStyle = rgba(pal.accent, pal.isLight ? 0.34 : 0.36);
-  ctx.lineWidth = 1.15;
-  ctx.stroke();
-
-  // Bubble Header
-  drawPill(ctx, ix + 10, topY + 9, '我常说', pal.accent, pal.accentSoft, rgba(pal.accent, 0.4), pal.accent, 22, 12.5, 8);
-  const maxPhraseCnt = Math.max(1, Number(rules[0]?.count || 1));
-  const showRules = rules.slice(0, theaterH >= 135 ? 3 : 2);
-  const ruleStep = theaterH >= 135 ? 38 : 31;
-  showRules.forEach((r, idx) => {
-    const ry = topY + 42 + idx * ruleStep;
-    const col = idx === 0 ? pal.accent : idx === 1 ? pal.sky : pal.purple;
-    const cleanLbl = String(r.label || '').replace(/\*+$/, '').trim();
-    const cntStr = `×${r.count}`;
-    ctx.font = `bold 13.5px ${MONO}`;
-    const cntW = ctx.measureText(cntStr).width + 6;
-    ctx.fillStyle = col;
-    ctx.textAlign = 'right';
-    ctx.fillText(cntStr, ix + leftW - 10, ry + 11);
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = pal.fg;
-    ctx.font = `bold 14.5px ${FONT}`;
-    drawClampedText(ctx, `「${cleanLbl}」`, ix + 10, ry + 11, Math.max(50, leftW - cntW - 22));
-
-    const ratio = Math.max(0.14, Number(r.count || 0) / maxPhraseCnt);
-    drawGradBar(ctx, ix + 10, ry + 19, leftW - 20, 5.5, ratio, col, rgba(col.startsWith('#') ? col : '#38bdf8', 0.45), pal);
-  });
-
-  // Right Bubble: AI Personality Diagnosis ("AI 性格画像")
-  roundRect(ctx, rightX, topY, rightW, theaterH, 13);
-  ctx.fillStyle = pal.cardSub;
-  ctx.fill();
-  ctx.strokeStyle = rgba(pal.purple, pal.isLight ? 0.32 : 0.38);
-  ctx.lineWidth = 1.15;
-  ctx.stroke();
-
-  drawPill(ctx, rightX + 10, topY + 9, 'AI 人设', pal.purple, rgba(pal.purple, pal.isLight ? 0.10 : 0.16), rgba(pal.purple, 0.42), pal.purple, 22, 12.5, 8);
-  ctx.fillStyle = pal.orange;
-  ctx.font = `bold 12.5px ${FONT}`;
-  ctx.textAlign = 'right';
-  drawClampedText(ctx, roast.tag, rightX + rightW - 10, topY + 24, rightW - 96, 'right');
-  ctx.textAlign = 'left';
-
-  // Witty Persona Headline
-  ctx.fillStyle = pal.fg;
-  ctx.font = `bold ${compact ? 16 : 18}px ${FONT}`;
-  drawClampedText(ctx, `“${roast.title}”`, rightX + 10, topY + (theaterH >= 135 ? 60 : 54), rightW - 20);
-
-  // 4-Way AI Style DNA Proportion Bar
-  const dnaVals = [
-    { k: '加粗', v: Number(ai.boldPct || 0), c: pal.accent },
-    { k: '画表', v: Number(ai.tablePct || 0), c: pal.sky },
-    { k: '代码', v: Number(ai.codePct || 0), c: pal.purple },
-    { k: '道歉', v: Number(ai.apologyPct || 0), c: pal.orange },
-  ];
-  const dnaSum = Math.max(1, dnaVals.reduce((a, b) => a + b.v, 0));
-  const barY = topY + (theaterH >= 135 ? 76 : 66);
-  const barW = rightW - 20;
-  ctx.save();
-  roundRect(ctx, rightX + 10, barY, barW, 8, 4);
-  ctx.fillStyle = pal.barTrack;
-  ctx.fill();
-  ctx.clip();
-  let bx = rightX + 10;
-  dnaVals.forEach((d) => {
-    if (d.v <= 0) return;
-    const sw = Math.max(4, (d.v / dnaSum) * barW);
-    ctx.fillStyle = d.c;
-    ctx.fillRect(bx, barY, sw + 0.5, 8);
-    bx += sw;
-  });
-  ctx.restore();
-
-  // Compact DNA stat badges (2x2 on tall, single compact line on short)
-  if (theaterH >= 135) {
-    const colW = (rightW - 24) / 2;
-    dnaVals.forEach((d, idx) => {
-      const cx0 = rightX + 10 + (idx % 2) * (colW + 4);
-      const cy0 = barY + 26 + Math.floor(idx / 2) * 24;
-      ctx.beginPath();
-      ctx.arc(cx0 + 4, cy0 - 4, 3.8, 0, Math.PI * 2);
-      ctx.fillStyle = d.c;
-      ctx.fill();
-      ctx.fillStyle = pal.fgSub;
-      ctx.font = `bold 13.5px ${FONT}`;
-      drawClampedText(ctx, `${d.k} ${d.v}%`, cx0 + 12, cy0, colW - 14);
+      drawClampedText(ctx, st.val, stX + 12, sy + rowH - (st.fillRatio != null ? 15 : 11), stW - 24);
+      if (st.fillRatio != null) {
+        drawGradBar(ctx, stX + 12, sy + rowH - 7, stW - 24, 3.5, st.fillRatio, pal.accent, st.fillRatio >= 1 ? pal.gold : pal.sky, pal);
+      }
     });
   } else {
-    ctx.fillStyle = pal.fgSub;
-    ctx.font = `bold 13px ${FONT}`;
-    drawClampedText(ctx, `粗 ${ai.boldPct || 0}% · 表 ${ai.tablePct || 0}% · 码 ${ai.codePct || 0}%`, rightX + 10, barY + 25, barW);
+    const stampH = Math.max(68, Math.round(bodyH * 0.38));
+    const dioH = Math.max(92, bodyH - stampH - 10);
+    drawMiniWorldTreeDiorama(ctx, ix, topY, iw, dioH, treeMeters, pal);
+
+    const stampTop = topY + dioH + 10;
+    const stGap = 8;
+    const stW = (iw - stGap * 2) / 3;
+    stamps.forEach((st, idx) => {
+      const sx = ix + idx * (stW + stGap);
+      const colHex = st.col.startsWith('#') ? st.col : '#38bdf8';
+      roundRect(ctx, sx, stampTop, stW, stampH, 10);
+      ctx.fillStyle = pal.cardSub;
+      ctx.fill();
+      ctx.strokeStyle = rgba(colHex, pal.isLight ? 0.30 : 0.36);
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.fgMuted;
+      ctx.font = `bold 12px ${FONT}`;
+      drawClampedText(ctx, st.lbl, sx + 8, stampTop + Math.round(stampH * 0.28), stW - 16);
+
+      let vPx = 16.5;
+      ctx.font = `bold ${vPx}px ${FONT}`;
+      while (vPx > 12 && ctx.measureText(st.val).width > stW - 16) {
+        vPx -= 1;
+        ctx.font = `bold ${vPx}px ${FONT}`;
+      }
+      ctx.fillStyle = st.col;
+      drawClampedText(ctx, st.val, sx + 8, stampTop + Math.round(stampH * 0.62), stW - 16);
+
+      ctx.fillStyle = pal.fgSub;
+      ctx.font = `bold 11px ${FONT}`;
+      drawClampedText(ctx, st.sub, sx + 8, stampTop + Math.round(stampH * 0.88), stW - 16);
+    });
   }
-
-  // Band B: 3 Side-by-Side Fun Milestone Stamp Pedestals
-  const stampTop = topY + theaterH + 10;
-  const stampH = Math.max(60, y + h - stampTop - 12);
-  const books = Number(s.threeBodyBooks || 0);
-  const paperM = Number(s.paperHeightMeters || 0);
-  const physVal = books >= 0.5
-    ? `${books}部《三体》`
-    : paperM >= 0.2
-      ? `${paperM}m 纸塔`
-      : `${(s.subConvs || 0).toLocaleString()} 子代理`;
-  const physSub = `${s.domainCount || 0}领域 · ${s.distinctLangs || 0}语言`;
-
-  const stamps = [
-    {
-      lbl: '巅峰爆肝日',
-      val: peak.date ? fmtNum(peak.fresh || 0) : '积累中',
-      sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升',
-      col: pal.gold,
-    },
-    {
-      lbl: '产出物化',
-      val: physVal,
-      sub: physSub,
-      col: pal.sky,
-    },
-    {
-      lbl: '硬核精准度',
-      val: `${lev.editHitRate ?? 100}%`,
-      sub: `峰窗 ${fmtNum(ch.maxCtx || 0)}`,
-      col: pal.purple,
-    },
-  ];
-
-  const stGap = 9;
-  const stW = (iw - stGap * 2) / 3;
-  stamps.forEach((st, idx) => {
-    const sx = ix + idx * (stW + stGap);
-    roundRect(ctx, sx, stampTop, stW, stampH, 11);
-    ctx.fillStyle = pal.cardSub;
-    ctx.fill();
-    ctx.strokeStyle = rgba(st.col.startsWith('#') ? st.col : '#38bdf8', pal.isLight ? 0.30 : 0.36);
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 12.5px ${FONT}`;
-    drawClampedText(ctx, st.lbl, sx + 10, stampTop + 19, stW - 18);
-
-    ctx.fillStyle = st.col;
-    ctx.font = `bold ${compact ? 17 : 19.5}px ${FONT}`;
-    drawClampedText(ctx, st.val, sx + 10, stampTop + Math.min(44, stampH * 0.62), stW - 18);
-
-    ctx.fillStyle = pal.fgSub;
-    ctx.font = `bold 12.5px ${FONT}`;
-    drawClampedText(ctx, st.sub, sx + 10, stampTop + stampH - 9, stW - 18);
-  });
 }
 
 // Card: Honor Medal Vault (Always 3 Spacious Horizontal Collector Pedestals — Big Readable Text!)
@@ -1991,7 +2219,8 @@ function drawMedalVaultCard(ctx, data, pal, x, y, w, h, pinnedBadges, annualMode
   const starRight = `${rank.title} · ★ ${totalStars}/${maxStars} · ${unlockedCnt}/${badges.length} 枚${fullTag}`;
   drawSectionHeader(ctx, x, y, w, '06', annualMode ? '年度荣誉殿堂 · TOP 3' : '荣耀勋章殿堂 · TOP 3', starRight, pal.gold, pal);
 
-  const count = 3;
+  if (!badges.length) return emptyPanel(ctx,x,y,w,h,pal,'暂无勋章记录');
+  const count = Math.min(badges.length,3);
   const showcase = getShowcaseMedals(badges, pinnedBadges, count, POSTER_EXCLUDE_BADGES);
   const pinnedSet = new Set(Array.isArray(pinnedBadges) ? pinnedBadges : []);
   const mGap = 14;
@@ -2044,7 +2273,7 @@ function drawMedalVaultCard(ctx, data, pal, x, y, w, h, pinnedBadges, annualMode
 
     ctx.fillStyle = pal.fgSub;
     ctx.font = `15px ${FONT}`;
-    drawWrappedText(ctx, b.desc, tx, mTop + topPad + 103, tw, 20, 2, 'left');
+    drawWrappedText(ctx, b.desc || '', tx, mTop + topPad + 103, tw, 20, mH<150 ? 1 : 2, 'left');
   });
 }
 
@@ -2169,7 +2398,7 @@ function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMo
     const py = y + 96;
     px += drawPill(ctx, px, py, rank.title, pal.gold, pal.cardSub, pal.cardBorder, pal.gold, 32, 14.5) + 10;
     px += drawPill(ctx, px, py, `${personaTxt} ${String(chrono.peakHr ?? 0).padStart(2, '0')}:00`, pal.accent, pal.accentSoft, pal.accent, pal.accent, 32, 14.5) + 10;
-    px += drawPill(ctx, px, py, `连击 ${s.currentStreak || 0}/${s.longestStreak || 0} 天`, pal.orange, pal.cardSub, pal.cardBorder, pal.orange, 32, 14.5) + 10;
+    px += drawPill(ctx, px, py, `连击 ${s.currentStreak || 0}/${Math.max(s.longestStreak||0,s.currentStreak||0)} 天`, pal.orange, pal.cardSub, pal.cardBorder, pal.orange, 32, 14.5) + 10;
     if (maskPrivate && px + 106 <= W - L) {
       drawPill(ctx, px, py, '已脱敏', pal.fgSub, pal.cardSub, pal.cardBorder, pal.accent, 32, 14.5);
     }
@@ -2181,7 +2410,7 @@ function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMo
     const pills = [
       [rank.title, pal.gold, pal.cardSub, pal.cardBorder, pal.gold],
       [`${personaTxt} ${String(chrono.peakHr ?? 0).padStart(2, '0')}:00`, pal.accent, pal.accentSoft, pal.accent, pal.accent],
-      [`连击 ${s.currentStreak || 0}/${s.longestStreak || 0} 天`, pal.orange, pal.cardSub, pal.cardBorder, pal.orange],
+      [`连击 ${s.currentStreak || 0}/${Math.max(s.longestStreak||0,s.currentStreak||0)} 天`, pal.orange, pal.cardSub, pal.cardBorder, pal.orange],
       [dateTag, pal.fgSub, pal.cardSub, pal.cardBorder, null],
     ];
     if (maskPrivate) pills.push(['已脱敏', pal.fgSub, pal.cardSub, pal.cardBorder, pal.accent]);
@@ -2204,11 +2433,49 @@ function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMo
 }
 
 // =========================================================================
-// Layout 1: Portrait Chronicle (1080 x 1920)
+// Dynamic Poster Sizing (Balanced Widescreen & Portrait — Zero Dead Voids)
 // =========================================================================
-function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false) {
+function computePosterMetrics(data, weeks, layout = 'portrait') {
+  const radar = Array.isArray(data.radarStats) ? data.radarStats : [];
+  if (layout === 'landscape') {
+    const W = 1920;
+    const L = 58;
+    const LW = 632;
+    const spineX = L + LW + 20;
+    const RX = spineX + 20;
+    const RW = W - L - RX;
+    if (weeks.length <= 18) {
+      const bgW = Math.round(RW * 0.57);
+      const diaW = RW - bgW - 18;
+      const extraH = 48;
+      return { W, H: 1080 + extraH, extraH, bgW, diaW, isLongWeeks: false };
+    }
+    const bgH = 282;
+    const bodyBottom = 628 + bgH + 14 + 204;
+    const extraH = Math.max(0, bodyBottom - 942);
+    return { W, H: 1080 + extraH, extraH, bgH, isLongWeeks: true };
+  }
+
   const W = 1080;
-  const H = 1920;
+  const L = 62;
+  const RW = W - L * 2;
+  const bgH = 348;
+  const isCompactWeeks = weeks.length <= 18 && radar.length === 6;
+  const bgY = isCompactWeeks ? 1208 : 1174;
+  const medalY = isCompactWeeks ? bgY + bgH + 14 : bgY + bgH + 14 + 244 + 14;
+  const notchY = medalY + 252 + 16;
+  const H = notchY + 194;
+  return { W, H, bgH, isCompactWeeks };
+}
+
+// =========================================================================
+// Layout 1: Portrait Chronicle (1080 x Dynamic Height)
+// =========================================================================
+function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null) {
+  const m = metrics || computePosterMetrics(data, weeks, 'portrait');
+  const W = m.W;
+  const H = m.H;
+  const bgH = m.bgH;
   const s = data.summary || {};
   const t = data.tools || {};
   const chrono = data.chronotype || {};
@@ -2217,11 +2484,23 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
     ? Math.round(radar.reduce((acc, ax) => acc + Number(ax.score || 0), 0) / radar.length)
     : 0;
 
-  drawAtmosphericCanvas(ctx, W, H, pal, 840, 320);
-  drawEditorialTicketFrame(ctx, W, H, 28, 1726, pal);
-
   const L = 62;
   const RW = W - L * 2; // 956px
+
+  let medalY;
+  if (m.isCompactWeeks) {
+    const bgY = 1208;
+    medalY = bgY + bgH + 14;
+  } else {
+    const bgY = 1174;
+    const diaY = bgY + bgH + 14;
+    medalY = diaY + 244 + 14;
+  }
+  const notchY = medalY + 252 + 16;
+
+  const bgSpheres = data.posterStars;
+  drawAtmosphericCanvas(ctx, W, H, pal, 840, 320, bgSpheres);
+  drawEditorialTicketFrame(ctx, W, H, 28, notchY, pal);
 
   drawMasthead(ctx, data, pal, L, W, 52, true, maskPrivate, annualMode);
 
@@ -2232,14 +2511,14 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
   ctx.lineTo(W - L, 192);
   ctx.stroke();
 
-  // Band 2: Hero Output + 24H Sunburst Dial
+  // Band 2: Hero Output + 24H Sunburst Dial (clean vertical clearance above Personal Record Tiles)
   drawHeroStage(ctx, data, pal, L, 204, 622, 198, annualMode);
-  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), 872, 304, 92, pal, chrono.desc || '');
+  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), 872, 290, 81, pal, chrono.desc || '');
 
   // Band 3: 2x2 Big Personal Record Cards
   drawPersonalRecordTiles(ctx, data, pal, L, 418, RW, 224);
 
-  if (weeks.length <= 18 && radar.length === 6) {
+  if (m.isCompactWeeks) {
     const hmW = 516;
     const radX = L + hmW + 16;
     const radW = RW - hmW - 16; // 424px
@@ -2248,63 +2527,69 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
 
     drawCardBox(ctx, radX, 656, radW, 258, 18, pal, pal.purple);
     drawSectionHeader(ctx, radX, 656, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
-    drawCanvasHexRadar(ctx, radar, radX + radW / 2, 656 + 158, 76, pal);
+    drawCanvasHexRadar(ctx, radar, radX + radW / 2, 656 + 153, 58, pal);
 
     const arsW = 446;
-    const bgW = RW - arsW - 16; // 494px -> crisp wide-short 3D Sphere Mound + Legend!
-    drawArsenalCard(ctx, data, pal, L, 928, arsW, 258, annualMode);
-    drawBattlegroundsCard(ctx, data, pal, L + arsW + 16, 928, bgW, 258, maskPrivate, annualMode);
+    const diaW = RW - arsW - 16;
+    drawArsenalCard(ctx, data, pal, L, 928, arsW, 266, annualMode);
+    drawDialogueAndHighlightsCard(ctx, data, pal, L + arsW + 16, 928, diaW, 266, maskPrivate, annualMode, '04');
 
-    drawDialogueAndHighlightsCard(ctx, data, pal, L, 1200, RW, 244, maskPrivate, annualMode);
+    // Full-Width Dynamic 2.5D Sphere Showcase Band
+    drawBattlegroundsCard(ctx, data, pal, L, 1208, RW, bgH, maskPrivate, annualMode, '05');
   } else {
     drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, L, 656, RW, 212, annualMode);
 
     const radW = 398;
-    const bgW = RW - radW - 16;
-    drawCardBox(ctx, L, 882, radW, 266, 18, pal, pal.purple);
+    const arsW = RW - radW - 16;
+    drawCardBox(ctx, L, 882, radW, 278, 18, pal, pal.purple);
     drawSectionHeader(ctx, L, 882, radW, '◈', '六维能力雷达', `综合 ${radarAvg} 分`, pal.accent, pal);
-    drawCanvasHexRadar(ctx, radar, L + radW / 2, 882 + 160, 74, pal);
+    drawCanvasHexRadar(ctx, radar, L + radW / 2, 882 + 164, 63, pal);
 
-    drawBattlegroundsCard(ctx, data, pal, L + radW + 16, 882, bgW, 266, maskPrivate, annualMode);
+    drawArsenalCard(ctx, data, pal, L + radW + 16, 882, arsW, 278, annualMode);
 
-    const arsW = 496;
-    const diaW = RW - arsW - 16;
-    drawArsenalCard(ctx, data, pal, L, 1162, arsW, 282, annualMode);
-    drawDialogueAndHighlightsCard(ctx, data, pal, L + arsW + 16, 1162, diaW, 282, maskPrivate, annualMode);
+    // Full-Width Dynamic 2.5D Sphere Showcase Band
+    const bgY = 1174;
+    drawBattlegroundsCard(ctx, data, pal, L, bgY, RW, bgH, maskPrivate, annualMode);
+
+    drawDialogueAndHighlightsCard(ctx, data, pal, L, bgY + bgH + 14, RW, 244, maskPrivate, annualMode);
   }
 
   // Honor Medal Vault (3 spacious horizontal pedestals)
-  drawMedalVaultCard(ctx, data, pal, L, 1458, RW, 252, pinnedBadges, annualMode);
+  drawMedalVaultCard(ctx, data, pal, L, medalY, RW, 252, pinnedBadges, annualMode);
 
-  // Ticket Stub Footer
+  // Clean Editorial Archival Colophon Footer (Zero clunky boilerplate Chinese prose!)
+  const yrFoot = String(data.lastDate || '').slice(0, 4) || String(new Date().getFullYear());
+  drawBrandPrism(ctx, L, notchY + 20, 34, pal);
   ctx.fillStyle = pal.fg;
   ctx.font = `bold 17px ${MONO}`;
-  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ARCHIVE', L, 1762);
+  ctx.fillText(`ANTIGRAVITY  //  EDITION ${yrFoot}`, L + 46, notchY + 35);
 
-  ctx.fillStyle = pal.fgSub;
-  ctx.font = `15.5px ${FONT}`;
+  ctx.fillStyle = pal.fgMuted;
+  ctx.font = `bold 13.5px ${MONO}`;
   ctx.fillText(
-    `100% 本地日志实测生成 · 零云端上传 · 交互 ${(s.totalCalls || 0).toLocaleString()} 轮 · 源码落盘 ${(t.writes || 0).toLocaleString()} 次 · 六维 ${radarAvg} 分`,
-    L,
-    1790
+    `COSMIC CHRONICLE  ·  ${data.firstDate || ''} — ${data.lastDate || ''}  ·  LOCAL ARCHIVE`,
+    L + 46,
+    notchY + 57
   );
 
-  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 190, 1742, 190, 40, pal);
+  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 190, notchY + 16, 190, 38, pal);
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 13px ${MONO}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`SIG-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, 1800);
+  ctx.fillText(`NO.${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, notchY + 72);
   ctx.textAlign = 'left';
 
-  drawInstallBanner(ctx, data, L, 1818, RW, 46, pal);
+  drawInstallBanner(ctx, data, L, notchY + 90, RW, 46, pal);
 }
 
 // =========================================================================
-// Layout 2: Widescreen Spread (1920 x 1080)
+// Layout 2: Widescreen Spread (1920 x Dynamic Height)
 // =========================================================================
-function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false) {
-  const W = 1920;
-  const H = 1080;
+function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null) {
+  const m = metrics || computePosterMetrics(data, weeks, 'landscape');
+  const W = m.W;
+  const H = m.H;
+  const extraH = m.extraH || 0;
   const s = data.summary || {};
   const t = data.tools || {};
   const chrono = data.chronotype || {};
@@ -2313,7 +2598,8 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
     ? Math.round(radar.reduce((acc, ax) => acc + Number(ax.score || 0), 0) / radar.length)
     : 0;
 
-  drawAtmosphericCanvas(ctx, W, H, pal, 340, 260);
+  const bgSpheres = data.posterStars;
+  drawAtmosphericCanvas(ctx, W, H, pal, 1080, 520, bgSpheres);
   drawEditorialTicketFrame(ctx, W, H, 28, 0, pal);
 
   const L = 58;
@@ -2322,35 +2608,83 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
   // Left Narrative Spine (x = 58..690, LW = 632)
   const LW = 632;
   const spineX = L + LW + 20;
+  const bodyBottom = 942 + extraH;
   ctx.strokeStyle = pal.hairline;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.moveTo(spineX, 130);
-  ctx.lineTo(spineX, 942);
+  ctx.lineTo(spineX, bodyBottom);
   ctx.stroke();
 
   drawHeroStage(ctx, data, pal, L, 130, LW, 196, annualMode);
-  drawPersonalRecordTiles(ctx, data, pal, L, 338, LW, 254);
+  const tilesH = 254 + Math.round(extraH * 0.22);
+  drawPersonalRecordTiles(ctx, data, pal, L, 338, LW, tilesH);
 
-  const dialY = 608;
-  const dialH = 334;
+  const dialY = 338 + tilesH + 16;
+  const dialH = bodyBottom - dialY;
   drawCardBox(ctx, L, dialY, LW, dialH, 18, pal, pal.purple);
   drawSectionHeader(ctx, L, dialY, LW, '◈', '作息节律 × 六维战力', `综合 ${radarAvg} 分`, pal.accent, pal);
 
+  const showDialRibbon = dialH >= 384;
+  const ribbonH = showDialRibbon ? 54 : 0;
+  const ribbonY = dialY + dialH - ribbonH - 12;
+  const dialZoneTop = dialY + 52;
+  const dialZoneBot = showDialRibbon ? ribbonY - 10 : dialY + dialH - 14;
+  const dialZoneH = Math.max(200, dialZoneBot - dialZoneTop);
+
   ctx.strokeStyle = pal.hairline;
   ctx.beginPath();
-  ctx.moveTo(L + LW * 0.47, dialY + 62);
-  ctx.lineTo(L + LW * 0.47, dialY + dialH - 22);
+  ctx.moveTo(L + LW * 0.47, dialZoneTop + 8);
+  ctx.lineTo(L + LW * 0.47, dialZoneBot - 6);
   ctx.stroke();
 
-  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), L + 146, dialY + 184, 84, pal, chrono.desc || '');
-  drawCanvasHexRadar(ctx, radar, L + LW - 158, dialY + 190, 84, pal);
+  const dialR = Math.min(90, Math.max(78, Math.round(78 + Math.max(0, dialZoneH - 254) * 0.14)));
+  const dialCy = dialZoneTop + dialZoneH * 0.465;
+  drawRadialChronotype(ctx, chrono.hourlyCalls || new Array(24).fill(0), L + 146, dialCy, dialR, pal, chrono.desc || '');
+  drawCanvasHexRadar(ctx, radar, L + LW - 158, dialCy + 2, Math.min(74,dialR), pal);
+
+  // Bottom Telemetry Summary Ribbon inside 作息节律 × 六维战力 when expanded (Zero dead void!)
+  if (showDialRibbon) {
+    const axisLabels = { code: '代码', think: '推演', cmd: '终端', scout: '侦察', swarm: '集群', endurance: '耐力' };
+    const sortedAxes = [...radar].sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+    const topAx = sortedAxes[0];
+    const topAxTxt = topAx ? `${axisLabels[topAx.key] || topAx.label || '核心'} ${topAx.score} 分` : `综合 ${radarAvg} 分`;
+    const avgDayCalls = Math.round(Number(s.totalCalls || 0) / Math.max(1, Number(s.activeDays || 1)));
+    const personaShort = (chrono.title || '极客节律').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').slice(0, 8);
+    const chips = [
+      { lbl: '黄金节律', val: `${String(chrono.peakHr ?? 0).padStart(2, '0')}:00 · ${personaShort}`, col: pal.accent },
+      { lbl: '最强战力', val: topAxTxt, col: pal.purple },
+      { lbl: '日均节奏', val: `${avgDayCalls.toLocaleString()} 轮/天 · ${s.activeDays || 0}天`, col: pal.sky },
+    ];
+    const rx0 = L + 16;
+    const rw0 = LW - 32;
+    const cGap = 10;
+    const cW = (rw0 - cGap * 2) / 3;
+    chips.forEach((chItem, idx) => {
+      const cx0 = rx0 + idx * (cW + cGap);
+      const colHex = chItem.col.startsWith('#') ? chItem.col : '#38bdf8';
+      roundRect(ctx, cx0, ribbonY, cW, ribbonH, 10);
+      ctx.fillStyle = pal.cardSub;
+      ctx.fill();
+      ctx.strokeStyle = rgba(colHex, pal.isLight ? 0.26 : 0.34);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = pal.fgMuted;
+      ctx.font = `bold 12px ${FONT}`;
+      drawClampedText(ctx, chItem.lbl, cx0 + 10, ribbonY + 19, cW - 18);
+
+      ctx.fillStyle = chItem.col;
+      ctx.font = `bold 14.5px ${FONT}`;
+      drawClampedText(ctx, chItem.val, cx0 + 10, ribbonY + 41, cW - 18);
+    });
+  }
 
   // Right Stage (x = 730..1862, RW = 1132)
   const RX = spineX + 20;
   const RW = W - L - RX;
 
-  if (weeks.length <= 18) {
+  if (!m.isLongWeeks) {
     const cols = weeks.length;
     const gap = cols > 12 ? 5 : 6;
     const sqIdeal = cols <= 6 ? 32 : 25;
@@ -2358,77 +2692,87 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
     const hmW = Math.max(410, Math.min(520, gridW + 52));
     const arsW = RW - hmW - 18;
 
-    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, RX, 130, hmW, 332, annualMode);
-    drawArsenalCard(ctx, data, pal, RX + hmW + 18, 130, arsW, 332, annualMode);
+    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, RX, 130, hmW, 328, annualMode);
+    drawArsenalCard(ctx, data, pal, RX + hmW + 18, 130, arsW, 328, annualMode);
 
-    const midY = 478;
-    const midH = 240;
-    const halfW = (RW - 18) / 2;
-    drawBattlegroundsCard(ctx, data, pal, RX, midY, halfW, midH, maskPrivate, annualMode);
-    drawDialogueAndHighlightsCard(ctx, data, pal, RX + halfW + 18, midY, halfW, midH, maskPrivate, annualMode);
+    const midY = 474;
+    const midH = 244 + extraH;
+    const bgW = m.bgW || Math.round(RW * 0.57);
+    const diaW = m.diaW || RW - bgW - 18;
+    drawBattlegroundsCard(ctx, data, pal, RX, midY, bgW, midH, maskPrivate, annualMode);
+    drawDialogueAndHighlightsCard(ctx, data, pal, RX + bgW + 18, midY, diaW, midH, maskPrivate, annualMode);
 
-    drawMedalVaultCard(ctx, data, pal, RX, 734, RW, 208, pinnedBadges, annualMode);
+    drawMedalVaultCard(ctx, data, pal, RX, midY + midH + 16, RW, 208, pinnedBadges, annualMode);
   } else {
-    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, RX, 130, RW, 240, annualMode);
+    drawHeatmapCard(ctx, data, weeks, monthLabels, scale, pal, RX, 130, RW, 224, annualMode);
 
-    const midY = 386;
-    const midH = 332;
-    const w3 = Math.floor((RW - 32) / 3);
-    drawArsenalCard(ctx, data, pal, RX, midY, w3, midH, annualMode);
-    drawBattlegroundsCard(ctx, data, pal, RX + w3 + 16, midY, w3, midH, maskPrivate, annualMode);
-    drawDialogueAndHighlightsCard(ctx, data, pal, RX + (w3 + 16) * 2, midY, RW - (w3 + 16) * 2, midH, maskPrivate, annualMode);
+    const r2Y = 368;
+    const r2H = 246;
+    const arsW = Math.round((RW - 18) * 0.50);
+    const diaW = RW - arsW - 18;
+    drawArsenalCard(ctx, data, pal, RX, r2Y, arsW, r2H, annualMode);
+    drawDialogueAndHighlightsCard(ctx, data, pal, RX + arsW + 18, r2Y, diaW, r2H, maskPrivate, annualMode, '04');
 
-    drawMedalVaultCard(ctx, data, pal, RX, 734, RW, 208, pinnedBadges, annualMode);
+    const bgY = 628;
+    const bgH = m.bgH || 240;
+    drawBattlegroundsCard(ctx, data, pal, RX, bgY, RW, bgH, maskPrivate, annualMode, '05');
+
+    drawMedalVaultCard(ctx, data, pal, RX, bgY + bgH + 14, RW, 204, pinnedBadges, annualMode);
   }
 
-  // Full-Width Collector Ticket Footer
+  // Full-Width Clean Editorial Collector Colophon Footer
+  const footLineY = 954 + extraH;
   ctx.strokeStyle = pal.hairline;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.moveTo(L, 954);
-  ctx.lineTo(W - L, 954);
+  ctx.moveTo(L, footLineY);
+  ctx.lineTo(W - L, footLineY);
   ctx.stroke();
 
+  const yrLand = String(data.lastDate || '').slice(0, 4) || String(new Date().getFullYear());
+  drawBrandPrism(ctx, L, footLineY + 18, 34, pal);
   ctx.fillStyle = pal.fg;
-  ctx.font = `bold 16px ${MONO}`;
-  ctx.fillText('ANTIGRAVITY  ·  VERIFIED LOCAL ARCHIVE', L, 986);
-  ctx.fillStyle = pal.fgSub;
-  ctx.font = `14.5px ${FONT}`;
+  ctx.font = `bold 16.5px ${MONO}`;
+  ctx.fillText(`ANTIGRAVITY  //  EDITION ${yrLand}`, L + 46, footLineY + 33);
+  ctx.fillStyle = pal.fgMuted;
+  ctx.font = `bold 13px ${MONO}`;
   drawClampedText(
     ctx,
-    `100% 本地日志实测 · 零云端上传 · 累计 ${(s.totalCalls || 0).toLocaleString()} 轮交互 · 源码落盘 ${(t.writes || 0).toLocaleString()} 次 · 六维 ${radarAvg} 分`,
-    L,
-    1014,
-    660
+    `COSMIC CHRONICLE  ·  ${data.firstDate || ''} — ${data.lastDate || ''}  ·  LOCAL ARCHIVE`,
+    L + 46,
+    footLineY + 55,
+    600
   );
 
-  drawInstallBanner(ctx, data, L + 680, 970, 860, 44, pal);
+  drawInstallBanner(ctx, data, L + 680, footLineY + 16, 860, 44, pal);
 
-  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 220, 968, 220, 32, pal);
+  drawTicketBarcode(ctx, Number(s.totalOutput || 0) + Number(s.totalCalls || 0), W - L - 220, footLineY + 14, 220, 32, pal);
   ctx.fillStyle = pal.fgMuted;
   ctx.font = `bold 13px ${MONO}`;
   ctx.textAlign = 'right';
-  ctx.fillText(`ARCHIVE-${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, 1018);
+  ctx.fillText(`NO.${String(s.totalCalls || 0).padStart(6, '0')} · ${data.lastDate || ''}`, W - L, footLineY + 64);
   ctx.textAlign = 'left';
 }
 
 export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark', pinnedBadges = [], opts = {}) {
+  data = {...data,posterStars:worlds(data)};
   const pal = getPalette(theme);
   const maskPrivate = Boolean(opts?.maskPrivate);
   const annualMode = Boolean(opts?.annualMode);
   const canvas = document.createElement('canvas');
   const isLand = layout === 'landscape';
-  canvas.width = (isLand ? 1920 : 1080) * POSTER_SCALE;
-  canvas.height = (isLand ? 1080 : 1920) * POSTER_SCALE;
+  const metrics = computePosterMetrics(data, weeks, isLand ? 'landscape' : 'portrait');
+  canvas.width = metrics.W * POSTER_SCALE;
+  canvas.height = metrics.H * POSTER_SCALE;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
+  if (!ctx) throw new Error('无法创建高清画布');
   ctx.scale(POSTER_SCALE, POSTER_SCALE);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   if (isLand) {
-    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode);
+    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);
   } else {
-    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode);
+    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);
   }
-  return canvas.toDataURL('image/png');
+  return canvas;
 }

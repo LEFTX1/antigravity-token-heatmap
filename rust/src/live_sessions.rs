@@ -1,7 +1,7 @@
 use crate::constants::default_app_data_roots;
 use crate::curve_analytics::{compute_trailing_rate, extract_sparkline, CurveEvent};
 use crate::live_state::{
-    fetch_live_runtime_index_with_roots, infer_max_context_tokens, now_epoch,
+    fetch_live_runtime_index_with_roots, normalize_max_context_tokens, now_epoch,
 };
 use crate::metadata::{
     calc_model_usd, canonical_model, find_root_parent, load_conv_meta_with_roots,
@@ -145,13 +145,48 @@ fn row_from_raw_curve(
     let mut sub_cnt = 0i64;
     let mut sub_usd = 0.0f64;
 
-    for ch_id in child_ids {
-        let Some((ch_fp, _, _)) = paths_map.get(ch_id) else {
-            continue;
-        };
-        let Some(ch_raw) = parse_raw_curve_file(ch_fp) else {
-            continue;
-        };
+    let ch_fps: Vec<&Path> = child_ids
+        .iter()
+        .filter_map(|ch_id| paths_map.get(ch_id).map(|(fp, _, _)| fp.as_path()))
+        .collect();
+    let parsed_children: Vec<RawCurveFile> = if ch_fps.len() >= 3 {
+        let n_threads = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(6)
+            .min(ch_fps.len())
+            .min(8);
+        let next_i = std::sync::atomic::AtomicUsize::new(0);
+        let out_mu = std::sync::Mutex::new(Vec::with_capacity(ch_fps.len()));
+        std::thread::scope(|s| {
+            for _ in 0..n_threads {
+                s.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let j = next_i.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if j >= ch_fps.len() {
+                            break;
+                        }
+                        if let Some(ch_raw) = parse_raw_curve_file(ch_fps[j]) {
+                            local.push(ch_raw);
+                        }
+                    }
+                    if !local.is_empty() {
+                        if let Ok(mut g) = out_mu.lock() {
+                            g.extend(local);
+                        }
+                    }
+                });
+            }
+        });
+        out_mu.into_inner().unwrap_or_default()
+    } else {
+        ch_fps
+            .iter()
+            .filter_map(|fp| parse_raw_curve_file(fp))
+            .collect()
+    };
+
+    for ch_raw in parsed_children {
         if ch_raw.calls == 0 && ch_raw.events.is_empty() {
             continue;
         }
@@ -191,11 +226,7 @@ fn row_from_raw_curve(
         .and_then(|s| s.get("ctxMax"))
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    let ctx_max = if live_max > 0 {
-        live_max
-    } else {
-        infer_max_context_tokens(&last_model, peak_ctx)
-    };
+    let ctx_max = normalize_max_context_tokens(live_max, &last_model, peak_ctx);
 
     let (live_rate, avg_rate) = compute_trailing_rate(&raw_main.events, now);
     let run_state = rt_info
@@ -445,11 +476,7 @@ fn quick_row_from_disk_cache(
         .and_then(|s| s.get("ctxMax"))
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    let ctx_max = if snap_max > 0 {
-        snap_max
-    } else {
-        infer_max_context_tokens(&top_model, peak_ctx.max(ctx_cur))
-    };
+    let ctx_max = normalize_max_context_tokens(snap_max, &top_model, peak_ctx.max(ctx_cur));
     let max_step_fresh = parsed.max_single_in + parsed.max_single_out;
     let last_ts = rt_info
         .and_then(|r| r.get("lastModifiedTs"))
@@ -522,6 +549,7 @@ fn quick_row_from_disk_cache(
         "sparkCum": [],
         "sparkCtx": [],
         "_needsSpark": true,
+        "_hasLiveCtx": snap_ctx > 0,
     }))
 }
 
@@ -580,11 +608,42 @@ pub fn collect_live_sessions_with_roots(
     limit: usize,
     mock_rt_bundle: Option<&Value>,
 ) -> Value {
+    collect_live_sessions_filtered(
+        roots,
+        data_dir,
+        scope,
+        sort_by,
+        sort_dir,
+        include_subagents,
+        selected_id,
+        query,
+        pin_running,
+        false,
+        limit,
+        mock_rt_bundle,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn collect_live_sessions_filtered(
+    roots: &[PathBuf],
+    data_dir: Option<&Path>,
+    scope: &str,
+    sort_by: &str,
+    sort_dir: &str,
+    include_subagents: bool,
+    selected_id: &str,
+    query: &str,
+    pin_running: bool,
+    exclude_archived: bool,
+    limit: usize,
+    mock_rt_bundle: Option<&Value>,
+) -> Value {
     let use_ttl = mock_rt_bundle.is_none() && roots == default_app_data_roots().as_slice();
     let dd = get_data_dir(data_dir);
     let ls_key = format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}",
-        dd, roots, scope, sort_by, sort_dir, include_subagents, selected_id, query, pin_running, limit
+        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+        dd, roots, scope, sort_by, sort_dir, include_subagents, selected_id, query, pin_running, exclude_archived, limit
     );
     let now_m = Instant::now();
     if use_ttl {
@@ -712,11 +771,11 @@ pub fn collect_live_sessions_with_roots(
                         .and_then(|s| s.get("ctxUsed"))
                         .and_then(|v| v.as_i64())
                         .unwrap_or(0);
-                    let ctx_max = live_snap
+                    let ctx_max_raw = live_snap
                         .and_then(|s| s.get("ctxMax"))
                         .and_then(|v| v.as_i64())
-                        .filter(|&x| x > 0)
-                        .unwrap_or(512_000);
+                        .unwrap_or(0);
+                    let ctx_max = normalize_max_context_tokens(ctx_max_raw, "orchestrator-neon", live_ctx);
                     let birth_t = rt
                         .get("createdTs")
                         .and_then(|v| v.as_f64())
@@ -813,14 +872,29 @@ pub fn collect_live_sessions_with_roots(
             )
         };
 
-        let Some(row) = row_opt else {
+        let Some(mut row) = row_opt else {
             continue;
         };
+        let lc = if meta.archived.contains(cid) {
+            "archived"
+        } else if meta.has_conv_dir && !meta.live_pbs.contains(cid) && !is_active {
+            "deleted"
+        } else {
+            "active"
+        };
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("lifecycle".into(), json!(lc));
+        }
         if row_f64(&row, "lastTs") >= today_start || is_active {
             today_cnt += 1;
         }
         rows_all.push(row);
     }
+
+    let archived_cnt = rows_all
+        .iter()
+        .filter(|r| r.get("lifecycle").and_then(|v| v.as_str()) == Some("archived"))
+        .count();
 
     let mut effective_view_scope = eff_scope;
     if eff_scope == "running" && running_cnt == 0 {
@@ -843,6 +917,14 @@ pub fn collect_live_sessions_with_roots(
             .collect(),
         _ => rows_all.clone(),
     };
+
+    if exclude_archived {
+        filtered.retain(|r| {
+            let is_run = r.get("runState").and_then(|v| v.as_str()) != Some("idle");
+            let lc = r.get("lifecycle").and_then(|v| v.as_str()).unwrap_or("active");
+            is_run || lc == "active"
+        });
+    }
 
     if !q_clean.is_empty() {
         filtered.retain(|r| {
@@ -895,10 +977,18 @@ pub fn collect_live_sessions_with_roots(
     };
     let mut visible: Vec<Value> = ordered.iter().take(max_items).cloned().collect();
 
-    for r in &mut visible {
+    // Parallel sparkline, surge & TRUE tail context extraction across CPU cores (skips heavy subagent JSONL re-reads
+    // for 64x22px queue previews while replacing stale historical peak_ctx with actual last-step context!).
+    let mut spark_jobs: Vec<(usize, String, PathBuf, i64, i64, i64, bool)> = Vec::new();
+    for (idx, r) in visible.iter_mut().enumerate() {
         let needs = r
             .as_object_mut()
             .and_then(|o| o.remove("_needsSpark"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let has_live_ctx = r
+            .as_object_mut()
+            .and_then(|o| o.remove("_hasLiveCtx"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         if !needs {
@@ -910,8 +1000,9 @@ pub fn collect_live_sessions_with_roots(
         };
         let ctx_cur = row_i64(r, "ctxCurrent");
         let ctx_max = row_i64(r, "ctxMax");
+        let fallback_surge = row_i64(r, "maxSurge");
         let sc_key = format!(
-            "{cid}|{st_mtime}|{st_size}|{include_subagents}|{ctx_cur}|{ctx_max}"
+            "v2|{cid}|{st_mtime}|{st_size}|{ctx_cur}|{ctx_max}|{has_live_ctx}"
         );
         let hit_patch = if let Ok(g) = mem_cache().lock() {
             g.spark_cache.get(&sc_key).cloned()
@@ -926,29 +1017,38 @@ pub fn collect_live_sessions_with_roots(
             }
             continue;
         }
-        if let Some(raw_m) = parse_raw_curve_file(fp) {
-            let mut ch_raws = Vec::new();
-            if include_subagents {
-                if let Some(ch_list) = children_by_root.get(&cid) {
-                    for ch_id in ch_list {
-                        if let Some((ce_fp, _, _)) = paths_map.get(ch_id) {
-                            if let Some(cr) = parse_raw_curve_file(ce_fp) {
-                                ch_raws.push(cr);
-                            }
-                        }
-                    }
-                }
-            }
-            let ch_refs: Vec<&[CurveEvent]> = ch_raws.iter().map(|c| c.events.as_slice()).collect();
-            let (sp_c, sp_x) = extract_sparkline(&raw_m.events, &ch_refs, ctx_cur, ctx_max, 24);
+        spark_jobs.push((idx, sc_key, fp.clone(), ctx_cur, ctx_max, fallback_surge, has_live_ctx));
+    }
+
+    if !spark_jobs.is_empty() {
+        let compute_patch = |fp: &Path, ctx_cur: i64, ctx_max: i64, fallback_surge: i64, has_live_ctx: bool| -> Option<Map<String, Value>> {
+            let raw_m = parse_raw_curve_file(fp)?;
+            let empty_ch: [&[CurveEvent]; 0] = [];
+            let latest_disk_ctx = raw_m.events.last().map(|e| e.ctx).unwrap_or(0);
+            let real_ctx_cur = if has_live_ctx && ctx_cur > 0 {
+                ctx_cur
+            } else if latest_disk_ctx > 0 {
+                latest_disk_ctx
+            } else {
+                ctx_cur
+            };
+            let live_override = if has_live_ctx { ctx_cur } else { 0 };
+            let (sp_c, sp_x) = extract_sparkline(&raw_m.events, &empty_ch, live_override, ctx_max, 24);
             let (live_r, avg_r) = compute_trailing_rate(&raw_m.events, now);
             let m_surge = raw_m
                 .turns
                 .values()
                 .map(|t| t.fresh)
                 .max()
-                .unwrap_or_else(|| row_i64(r, "maxSurge"));
+                .unwrap_or(fallback_surge);
+            let real_ctx_pct = if real_ctx_cur > 0 {
+                round_dp((real_ctx_cur as f64 / ctx_max.max(1) as f64) * 100.0, 1)
+            } else {
+                0.0
+            };
             let mut patch = Map::new();
+            patch.insert("ctxCurrent".into(), json!(real_ctx_cur));
+            patch.insert("ctxPct".into(), json!(real_ctx_pct));
             patch.insert("sparkCum".into(), json!(sp_c));
             patch.insert("sparkCtx".into(), json!(sp_x));
             patch.insert("liveRatePerMin".into(), json!(live_r));
@@ -964,18 +1064,62 @@ pub fn collect_live_sessions_with_roots(
             if raw_m.ctx_birth > 0 {
                 patch.insert("ctxBirth".into(), json!(raw_m.ctx_birth));
             }
-            if let Some(obj) = r.as_object_mut() {
-                for (pk, pv) in &patch {
-                    obj.insert(pk.clone(), pv.clone());
+            Some(patch)
+        };
+
+        let computed: Vec<(usize, String, Map<String, Value>)> = if spark_jobs.len() == 1 {
+            let (idx, ref sc_key, ref fp, ctx_cur, ctx_max, fb, hlc) = spark_jobs[0];
+            compute_patch(fp, ctx_cur, ctx_max, fb, hlc)
+                .map(|p| vec![(idx, sc_key.clone(), p)])
+                .unwrap_or_default()
+        } else {
+            let n_threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(8)
+                .min(spark_jobs.len())
+                .min(10);
+            let next_i = std::sync::atomic::AtomicUsize::new(0);
+            let out_mu = std::sync::Mutex::new(Vec::with_capacity(spark_jobs.len()));
+            std::thread::scope(|s| {
+                for _ in 0..n_threads {
+                    s.spawn(|| {
+                        let mut local = Vec::new();
+                        loop {
+                            let j = next_i.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if j >= spark_jobs.len() {
+                                break;
+                            }
+                            let (idx, ref sc_key, ref fp, ctx_cur, ctx_max, fb, hlc) = spark_jobs[j];
+                            if let Some(patch) = compute_patch(fp, ctx_cur, ctx_max, fb, hlc) {
+                                local.push((idx, sc_key.clone(), patch));
+                            }
+                        }
+                        if !local.is_empty() {
+                            if let Ok(mut g) = out_mu.lock() {
+                                g.extend(local);
+                            }
+                        }
+                    });
                 }
-            }
+            });
+            out_mu.into_inner().unwrap_or_default()
+        };
+
+        if !computed.is_empty() {
             if let Ok(mut g) = mem_cache().lock() {
-                if g.spark_cache.len() >= 400 && !g.spark_lru.is_empty() {
-                    let old_k = g.spark_lru.remove(0);
-                    g.spark_cache.remove(&old_k);
+                for (idx, sc_key, patch) in computed {
+                    if let Some(obj) = visible.get_mut(idx).and_then(|v| v.as_object_mut()) {
+                        for (pk, pv) in &patch {
+                            obj.insert(pk.clone(), pv.clone());
+                        }
+                    }
+                    if g.spark_cache.len() >= 400 && !g.spark_lru.is_empty() {
+                        let old_k = g.spark_lru.remove(0);
+                        g.spark_cache.remove(&old_k);
+                    }
+                    g.spark_lru.push(sc_key.clone());
+                    g.spark_cache.insert(sc_key, Value::Object(patch));
                 }
-                g.spark_lru.push(sc_key.clone());
-                g.spark_cache.insert(sc_key, Value::Object(patch));
             }
         }
     }
@@ -983,6 +1127,7 @@ pub fn collect_live_sessions_with_roots(
     for r in &mut ordered {
         if let Some(o) = r.as_object_mut() {
             o.remove("_needsSpark");
+            o.remove("_hasLiveCtx");
         }
     }
 
@@ -1056,10 +1201,12 @@ pub fn collect_live_sessions_with_roots(
         "sortDir": if sort_dir == "asc" { "asc" } else { "desc" },
         "includeSubagents": include_subagents,
         "pinRunning": pin_running,
+        "excludeArchived": exclude_archived,
         "counts": {
             "running": running_cnt,
             "bgTasks": bg_cnt,
             "today": today_cnt,
+            "archived": archived_cnt,
             "total": total_count,
             "filtered": ordered.len(),
         },
@@ -1089,10 +1236,34 @@ pub fn get_single_session_curve_with_roots(
     let fp = find_transcript_path_with_roots(conv_id, roots);
     let meta = load_conv_meta_with_roots(roots);
     let children_by_root = build_children_map(&meta.parent_map, &meta.children);
-    let extra = vec![conv_id.to_string()];
-    let rt_bundle = fetch_live_runtime_index_with_roots(roots, 4, &extra);
+
+    // Hit shared 2.5s runtime index cache first; ONLY pay for an extra LS snapshot probe if
+    // the conversation is actually running or absent on disk! Keeps idle/historical curve clicks <0.5ms.
+    let base_rt = fetch_live_runtime_index_with_roots(roots, 12, &[]);
+    let is_live_conv = base_rt
+        .get("runtimeMap")
+        .and_then(|m| m.get(conv_id))
+        .and_then(|r| r.get("runState"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("idle")
+        != "idle"
+        || fp.is_none();
+    let has_base_snap = base_rt
+        .get("liveSnapshots")
+        .and_then(|m| m.get(conv_id))
+        .is_some();
+    let rt_bundle = if is_live_conv && !has_base_snap {
+        let extra = vec![conv_id.to_string()];
+        fetch_live_runtime_index_with_roots(roots, 4, &extra)
+    } else {
+        base_rt
+    };
     let rt_info = rt_bundle.get("runtimeMap").and_then(|m| m.get(conv_id));
-    let live_snap = rt_bundle.get("liveSnapshots").and_then(|m| m.get(conv_id));
+    let live_snap = if is_live_conv {
+        rt_bundle.get("liveSnapshots").and_then(|m| m.get(conv_id))
+    } else {
+        None
+    };
     if fp.is_none() && live_snap.is_none() {
         return None;
     }
@@ -1116,7 +1287,17 @@ pub fn get_single_session_curve_with_roots(
         end_step,
     )?;
 
-    let raw_main = fp.as_deref().and_then(parse_raw_curve_file);
+    let need_fp_title = meta.titles.get(conv_id).map(|s| s.is_empty()).unwrap_or(true)
+        && rt_info
+            .and_then(|r| r.get("title"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.is_empty())
+            .unwrap_or(true);
+    let raw_main = if need_fp_title {
+        fp.as_deref().and_then(parse_raw_curve_file)
+    } else {
+        None
+    };
     let fp_str = raw_main
         .as_ref()
         .map(|r| r.first_prompt.as_str())

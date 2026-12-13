@@ -40,20 +40,18 @@ fn is_active_status(s: &str) -> bool {
     is_running_status(s) || is_cancelling_status(s) || is_waiting_status(s)
 }
 
-pub fn infer_max_context_tokens(canon_model: &str, peak_ctx: i64) -> i64 {
-    let low = canon_model.to_lowercase();
-    let base = if low.contains("claude") {
-        200_000
+pub const UNIFIED_CONTEXT_CEILING: i64 = 512_000;
+
+pub fn infer_max_context_tokens(_canon_model: &str, _peak_ctx: i64) -> i64 {
+    UNIFIED_CONTEXT_CEILING
+}
+
+pub fn normalize_max_context_tokens(reported_max: i64, canon_model: &str, peak_ctx: i64) -> i64 {
+    if reported_max > 0 {
+        reported_max.min(UNIFIED_CONTEXT_CEILING)
     } else {
-        512_000
-    };
-    if peak_ctx > base {
-        if peak_ctx <= 1_000_000 {
-            return 1_000_000;
-        }
-        return 2_000_000;
+        infer_max_context_tokens(canon_model, peak_ctx)
     }
-    base
 }
 
 #[cfg(windows)]
@@ -448,65 +446,83 @@ pub fn fetch_live_runtime_index_with_roots(
     }
 
     let now = now_epoch();
-    let db_rows = load_db_runtime_rows(roots);
     let (addr, csrf) = find_language_server_info(roots, false);
     let mut connected = false;
     let mut trajs: Map<String, Value> = Map::new();
     let mut bg_tasks: HashMap<String, Vec<Value>> = HashMap::new();
 
-    if let (Some(addr_s), Some(csrf_s)) = (addr.as_deref(), csrf.as_deref()) {
-        if let Some(traj_resp) = rpc_ls(
-            "GetAllCascadeTrajectories",
-            json!({}),
-            addr_s,
-            csrf_s,
-            Duration::from_millis(1600),
-        ) {
-            connected = true;
-            if let Some(Value::Object(raw_sum)) = traj_resp.get("trajectorySummaries") {
-                for (k, v) in raw_sum {
-                    if !k.is_empty() && v.is_object() {
-                        trajs.insert(k.clone(), v.clone());
-                    }
+    // Run local SQLite DB read + GetAllCascadeTrajectories + ListBackgroundTasks concurrently!
+    let (db_rows, traj_opt, bg_opt) = std::thread::scope(|s| {
+        let db_h = s.spawn(|| load_db_runtime_rows(roots));
+        let (traj_h, bg_h) = if let (Some(addr_s), Some(csrf_s)) = (addr.as_deref(), csrf.as_deref()) {
+            (
+                Some(s.spawn(move || {
+                    rpc_ls(
+                        "GetAllCascadeTrajectories",
+                        json!({}),
+                        addr_s,
+                        csrf_s,
+                        Duration::from_millis(1600),
+                    )
+                })),
+                Some(s.spawn(move || {
+                    rpc_ls(
+                        "ListBackgroundTasks",
+                        json!({}),
+                        addr_s,
+                        csrf_s,
+                        Duration::from_millis(1000),
+                    )
+                })),
+            )
+        } else {
+            (None, None)
+        };
+        let db = db_h.join().unwrap_or_default();
+        let tr = traj_h.and_then(|h| h.join().ok()).flatten();
+        let bg = bg_h.and_then(|h| h.join().ok()).flatten();
+        (db, tr, bg)
+    });
+
+    if let Some(traj_resp) = traj_opt {
+        connected = true;
+        if let Some(Value::Object(raw_sum)) = traj_resp.get("trajectorySummaries") {
+            for (k, v) in raw_sum {
+                if !k.is_empty() && v.is_object() {
+                    trajs.insert(k.clone(), v.clone());
                 }
             }
-            if let Some(bg_resp) = rpc_ls(
-                "ListBackgroundTasks",
-                json!({}),
-                addr_s,
-                csrf_s,
-                Duration::from_millis(1000),
-            ) {
-                if let Some(Value::Array(tasks)) = bg_resp.get("tasks") {
-                    for entry in tasks {
-                        let cid = entry
-                            .get("conversationId")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("");
-                        let Some(task) = entry.get("task").filter(|t| t.is_object()) else {
-                            continue;
-                        };
-                        if cid.is_empty() {
-                            continue;
-                        }
-                        let task_id = task.get("taskId").and_then(|v| v.as_str()).unwrap_or("");
-                        let tool_name = task.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
-                        let summary = task
-                            .get("toolSummary")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or(if tool_name.is_empty() { "后台任务" } else { tool_name });
-                        let is_daemon = task
-                            .get("isDaemon")
-                            .and_then(|v| v.as_bool())
-                            .unwrap_or(false);
-                        bg_tasks.entry(cid.to_string()).or_default().push(json!({
-                            "taskId": task_id,
-                            "toolName": tool_name,
-                            "summary": summary,
-                            "isDaemon": is_daemon,
-                        }));
+        }
+        if let Some(bg_resp) = bg_opt {
+            if let Some(Value::Array(tasks)) = bg_resp.get("tasks") {
+                for entry in tasks {
+                    let cid = entry
+                        .get("conversationId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let Some(task) = entry.get("task").filter(|t| t.is_object()) else {
+                        continue;
+                    };
+                    if cid.is_empty() {
+                        continue;
                     }
+                    let task_id = task.get("taskId").and_then(|v| v.as_str()).unwrap_or("");
+                    let tool_name = task.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
+                    let summary = task
+                        .get("toolSummary")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(if tool_name.is_empty() { "后台任务" } else { tool_name });
+                    let is_daemon = task
+                        .get("isDaemon")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    bg_tasks.entry(cid.to_string()).or_default().push(json!({
+                        "taskId": task_id,
+                        "toolName": tool_name,
+                        "summary": summary,
+                        "isDaemon": is_daemon,
+                    }));
                 }
             }
         }
@@ -762,10 +778,15 @@ pub fn fetch_live_runtime_index_with_roots(
                         .and_then(|c| c.get("estimatedTokensUsed"))
                         .and_then(val_to_i64)
                         .unwrap_or(0);
-                    let ctx_max = ctx_usage
+                    let ctx_max_raw = ctx_usage
                         .and_then(|c| c.get("maxContextTokens"))
                         .and_then(val_to_i64)
                         .unwrap_or(0);
+                    let ctx_max = if ctx_max_raw > 0 {
+                        ctx_max_raw.min(UNIFIED_CONTEXT_CEILING)
+                    } else {
+                        0
+                    };
                     let ctx_step = ctx_usage
                         .and_then(|c| c.get("lastStepIndex"))
                         .and_then(val_to_i64)

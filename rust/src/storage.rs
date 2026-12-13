@@ -45,6 +45,8 @@ pub struct MemCache {
     pub raw_curve_lru: Vec<PathBuf>,
     pub spark_cache: HashMap<String, Value>,
     pub spark_lru: Vec<String>,
+    pub curve_result_cache: HashMap<String, Value>,
+    pub curve_result_lru: Vec<String>,
     pub custom_ai_scan: HashMap<String, HashMap<String, [i64; 2]>>,
     pub custom_ai_lru: Vec<String>,
     pub results: HashMap<String, Value>,
@@ -62,7 +64,6 @@ pub fn mem_cache() -> &'static Mutex<MemCache> {
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 pub fn clear_mem_cache() {
     if let Ok(mut g) = mem_cache().lock() {
         *g = MemCache::default();
@@ -124,7 +125,31 @@ fn default_data_dir() -> PathBuf {
     plugin_root().join("data")
 }
 
+// Keep the existing cache readable by earlier plugin versions. The auxiliary
+// index stores only extension counters under a hash, never paths or file text.
+const GROWTH_FILE: &str = "language_growth_v1.json";
+fn growth_key(path: &str, item: &ParsedTranscript) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (path, item.size, item.mtime.to_bits()).hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 pub fn load_disk_cache(data_dir: Option<&Path>) -> DiskCacheMap {
+    let mut cache = load_transcript_cache(data_dir);
+    let path = get_data_dir(data_dir).join(GROWTH_FILE);
+    type Index = HashMap<String, AHashMap<String, [i64; 3]>>;
+    if let Some(mut index) = fs::read(path).ok().and_then(|b| serde_json::from_slice::<Index>(&b).ok()) {
+        for (path, item) in &mut cache {
+            if let Some(row) = index.remove(&growth_key(path, item)) {
+                Arc::make_mut(item).language_growth = Some(row);
+            }
+        }
+    }
+    cache
+}
+
+fn load_transcript_cache(data_dir: Option<&Path>) -> DiskCacheMap {
     let dd = get_data_dir(data_dir);
     let bin_path = dd.join(CACHE_BIN_FILENAME);
     let json_path = dd.join(CACHE_FILENAME);
@@ -329,6 +354,11 @@ pub fn flush_manifest_cache(dd: &Path) {
 pub fn save_disk_cache(data_dir: Option<&Path>, cache: &DiskCacheMap) {
     let dd = get_data_dir(data_dir);
     save_disk_cache_bin_only(&dd, cache);
+    let index: serde_json::Map<String, Value> = cache.iter().filter_map(|(path, item)| {
+        let growth = item.language_growth.as_ref()?;
+        Some((growth_key(path, item), json!(growth)))
+    }).collect();
+    atomic_write_json(&dd.join(GROWTH_FILE), &Value::Object(index), false);
     for old_v in 2..CACHE_VERSION {
         for ext in ["json", "bin"] {
             let old_p = dd.join(format!("transcript_cache_v{old_v}.{ext}"));
@@ -486,6 +516,7 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
             let pb = normalize_id_list_val(raw.get("pinnedBadges"), 3);
             let pt = normalize_project_tags_val(raw.get("projectTags"), 120);
             let ct = normalize_project_tags_val(raw.get("convTags"), 120);
+            let wl = normalize_weather_location_val(raw.get("weatherLocation"));
             return json!({
                 "granularity": g,
                 "themeMode": tm,
@@ -495,6 +526,7 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
                 "pinnedBadges": pb,
                 "projectTags": pt,
                 "convTags": ct,
+                "weatherLocation": wl,
                 "saved": true,
             });
         }
@@ -508,8 +540,70 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
         "pinnedBadges": [],
         "projectTags": {},
         "convTags": {},
+        "weatherLocation": null,
         "saved": false,
     })
+}
+
+fn normalize_weather_location_val(v: Option<&Value>) -> Value {
+    let Some(Value::Object(obj)) = v else {
+        return Value::Null;
+    };
+    let Some(lat) = obj.get("lat").and_then(|x| x.as_f64()).filter(|x| x.is_finite() && (-90.0..=90.0).contains(x)) else {
+        return Value::Null;
+    };
+    let Some(lon) = obj.get("lon").and_then(|x| x.as_f64()).filter(|x| x.is_finite() && (-180.0..=180.0).contains(x)) else {
+        return Value::Null;
+    };
+    let clean_s = |k: &str, max: usize| -> String {
+        obj.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(max)
+            .collect()
+    };
+    let name = clean_s("name", 48);
+    if name.is_empty() {
+        return Value::Null;
+    }
+    json!({
+        "query": clean_s("query", 64),
+        "name": name,
+        "admin": clean_s("admin", 48),
+        "country": clean_s("country", 48),
+        "lat": (lat * 10000.0).round() / 10000.0,
+        "lon": (lon * 10000.0).round() / 10000.0,
+        "timezone": clean_s("timezone", 48),
+    })
+}
+
+pub fn save_weather_location(data_dir: Option<&Path>, loc: Option<&Value>) -> Value {
+    let mut cur = load_ui_prefs(data_dir);
+    let norm = normalize_weather_location_val(loc);
+    if let Some(obj) = cur.as_object_mut() {
+        obj.insert("weatherLocation".into(), norm.clone());
+        obj.insert("saved".into(), json!(true));
+    }
+    let persist = json!({
+        "granularity": cur.get("granularity").cloned().unwrap_or(json!(50)),
+        "themeMode": cur.get("themeMode").cloned().unwrap_or(json!("auto")),
+        "customPhrases": cur.get("customPhrases").cloned().unwrap_or(json!([])),
+        "customAiPhrases": cur.get("customAiPhrases").cloned().unwrap_or(json!([])),
+        "collapsedSections": cur.get("collapsedSections").cloned().unwrap_or(json!([])),
+        "pinnedBadges": cur.get("pinnedBadges").cloned().unwrap_or(json!([])),
+        "projectTags": cur.get("projectTags").cloned().unwrap_or(json!({})),
+        "convTags": cur.get("convTags").cloned().unwrap_or(json!({})),
+        "weatherLocation": norm,
+    });
+    let p = get_data_dir(data_dir).join("prefs.json");
+    atomic_write_json(&p, &persist, false);
+    if let Ok(mut g) = mem_cache().lock() {
+        g.results.clear();
+        g.results_lru.clear();
+    }
+    cur
 }
 
 fn merge_tag_map(existing: Option<&Value>, patch: &HashMap<String, String>) -> HashMap<String, String> {
@@ -589,6 +683,7 @@ pub fn save_ui_prefs(
         "pinnedBadges": obj.get("pinnedBadges").cloned().unwrap_or(json!([])),
         "projectTags": obj.get("projectTags").cloned().unwrap_or(json!({})),
         "convTags": obj.get("convTags").cloned().unwrap_or(json!({})),
+        "weatherLocation": obj.get("weatherLocation").cloned().unwrap_or(Value::Null),
     });
 
     let p = get_data_dir(data_dir).join("prefs.json");

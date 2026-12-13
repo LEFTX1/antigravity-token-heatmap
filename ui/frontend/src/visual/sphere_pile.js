@@ -1,36 +1,7 @@
-// 2.5D / 3D Gravity-Settled Sphere Mound Engine (Shared by 4K Poster & Interactive Dashboard)
-// Represents EVERY conversation (active + archived + deleted) as a studio-lit 3D orb
-// whose volume scales with token consumption, packed via Brazil-nut gravity physics.
-
-const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
-const MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
-
-const LIGHT_DOMAIN_MAP = {
-  '#fb923c': '#e05d19',
-  '#3de066': '#0b8f5a',
-  '#38bdf8': '#0b78b8',
-  '#a855f7': '#7c3aed',
-  '#c084fc': '#7c3aed',
-  '#f472b6': '#c8266d',
-  '#fbbf24': '#c97b08',
-  '#818cf8': '#4f46e5',
-  '#2dd4bf': '#0d8a7e',
-  '#34d399': '#0b8f5a',
-  '#64748b': '#475569',
-};
+// Celestial Color Mapping, Observatory Legend Summary & 4K Poster Cosmic Universe Backdrop
+import { getCelestialForRank } from './celestial_catalog.js';
 
 const GOLD_RAMPS = ['#f59e0b', '#d97706', '#eab308', '#ea580c', '#ca8a04', '#b45309', '#fbbf24'];
-const FALLBACK_DARK = ['#34d399', '#fb923c', '#38bdf8', '#c084fc', '#f472b6', '#fbbf24', '#2dd4bf', '#818cf8'];
-const FALLBACK_LIGHT = ['#0b8f5a', '#e05d19', '#0b78b8', '#7c3aed', '#c8266d', '#c97b08', '#0d8a7e', '#4f46e5'];
-
-function fmtCompactNum(n) {
-  const v = Number(n || 0);
-  if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1)}B`;
-  if (v >= 100_000_000) return `${Math.round(v / 1_000_000)}M`;
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `${(v / 1_000).toFixed(0)}k`;
-  return String(Math.round(v));
-}
 
 function hexToRgb(hex) {
   const h = String(hex || '').replace('#', '');
@@ -71,533 +42,577 @@ function makeRng(seed) {
   };
 }
 
-export function resolveSphereColor(conv, rankIdx, theme = 'dark') {
+function randGaussian(rng) {
+  const u1 = Math.max(1e-6, rng());
+  const u2 = rng();
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+}
+
+const STRICT_MODEL_BUCKETS = [
+  { key: 'hydrogen', label: 'Hydrogen / Pro', dark: '#38bdf8', light: '#0284c7' },
+  { key: 'orchestrator', label: 'Orchestrator', dark: '#2dd4bf', light: '#0d9488' },
+  { key: 'neon', label: 'Neon', dark: '#c084fc', light: '#7c3aed' },
+  { key: 'claude', label: 'Claude / Flash', dark: '#fb923c', light: '#d97706' },
+  { key: 'other', label: '其他模型', dark: '#64748b', light: '#475569' },
+];
+
+const STRICT_LIFECYCLE_BUCKETS = [
+  { key: 'active', label: '现存', dark: '#34d399', light: '#059669' },
+  { key: 'archived', label: '归档', dark: '#64748b', light: '#475569' },
+  { key: 'deleted', label: '已删', dark: '#f43f5e', light: '#e11d48' },
+];
+
+const STRICT_COSMIC_BUCKETS = [
+  { key: 'star', label: '超巨星 / 恒星', dark: '#fb923c', light: '#d97706' },
+  { key: 'giant', label: '气态 / 冰巨星', dark: '#38bdf8', light: '#0284c7' },
+  { key: 'world', label: '岩质行星 / 卫星', dark: '#34d399', light: '#059669' },
+  { key: 'dust', label: '系外天体 / 小行星', dark: '#a78bfa', light: '#7c3aed' },
+];
+
+function classifySphereModelBucket(modelId = '') {
+  const id = String(modelId || '').toLowerCase();
+  if (id.includes('orchestrator') || id.includes('argon')) return 'orchestrator';
+  if (id.includes('neon')) return 'neon';
+  if (id.includes('hydrogen') || id.includes('worker') || id.includes('gemini-3-pro') || id.includes('gemini-2.5-pro')) return 'hydrogen';
+  if (id.includes('claude') || id.includes('opus') || id.includes('sonnet') || id.includes('flash')) return 'claude';
+  return 'other';
+}
+
+export function resolveSphereColor(conv, rankIdx, theme = 'dark', colorMode = 'cosmic') {
   if (theme === 'gold') {
     return GOLD_RAMPS[rankIdx % GOLD_RAMPS.length];
   }
-  const raw = String(conv?.workDomainColor || '').trim().toLowerCase();
   const isLight = theme === 'light';
-  if (raw && raw.startsWith('#') && raw.length === 7) {
-    if (isLight) return LIGHT_DOMAIN_MAP[raw] || raw;
-    return raw;
+  if (colorMode === 'cosmic') {
+    const cel = conv?.celestial || getCelestialForRank(conv?.rank || rankIdx + 1);
+    return cel.col || (isLight ? '#0284c7' : '#38bdf8');
   }
-  const pool = isLight ? FALLBACK_LIGHT : FALLBACK_DARK;
-  return pool[rankIdx % pool.length];
+  if (colorMode === 'lifecycle') {
+    const lc = conv?.lifecycle === 'archived' ? 'archived' : conv?.lifecycle === 'deleted' ? 'deleted' : 'active';
+    const b = STRICT_LIFECYCLE_BUCKETS.find((x) => x.key === lc) || STRICT_LIFECYCLE_BUCKETS[0];
+    return isLight ? b.light : b.dark;
+  }
+  const mk = classifySphereModelBucket(conv?.topModel || '');
+  const mb = STRICT_MODEL_BUCKETS.find((x) => x.key === mk) || STRICT_MODEL_BUCKETS[STRICT_MODEL_BUCKETS.length - 1];
+  return isLight ? mb.light : mb.dark;
 }
 
-export function collectBattleSpheres(data) {
-  const s = data?.summary || {};
-  const totalFresh = Math.max(1, Number(s.totalFresh || 0));
-  const rawPool =
-    Array.isArray(data?.convIndex) && data.convIndex.length
-      ? data.convIndex
-      : Array.isArray(data?.topConvs)
-        ? data.topConvs
-        : [];
-
-  const list = rawPool
-    .filter((c) => Number(c?.fresh || 0) > 0)
-    .map((c) => ({
-      id: String(c.id || ''),
-      title: String(c.title || '未命名对话'),
-      fresh: Number(c.fresh || 0),
-      calls: Number(c.calls || 0),
-      lifecycle: String(c.lifecycle || 'active'),
-      workDomainKey: String(c.workDomainKey || ''),
-      workDomainLabel: String(c.workDomainLabel || ''),
-      workDomainColor: String(c.workDomainColor || ''),
-      topModel: String(c.topModel || ''),
-      lastDate: String(c.lastDate || c.firstDate || ''),
-    }))
-    .sort((a, b) => b.fresh - a.fresh || b.calls - a.calls);
-
-  let active = 0;
-  let archived = 0;
-  let deleted = 0;
-  list.forEach((it, idx) => {
-    it.rank = idx + 1;
-    it.pct = Math.round((it.fresh / totalFresh) * 1000) / 10;
-    if (it.lifecycle === 'archived') archived++;
-    else if (it.lifecycle === 'deleted') deleted++;
-    else active++;
-  });
-
-  // Prefer summary counts if present (exact parity with backend mainConvs)
-  const counts = {
-    total: Number(s.mainConvs || list.length || 0),
-    rendered: list.length,
-    active: s.activeConvs != null ? Number(s.activeConvs) : active,
-    archived: s.archivedConvs != null ? Number(s.archivedConvs) : archived,
-    deleted: s.deletedConvs != null ? Number(s.deletedConvs) : deleted,
-  };
-  return { items: list, counts, totalFresh };
+export function summarizeSphereLegend(items = [], theme = 'dark', colorMode = 'cosmic') {
+  const isLight = theme === 'light';
+  if (colorMode === 'cosmic') {
+    const counts = { star: 0, giant: 0, world: 0, dust: 0 };
+    for (let i = 0; i < items.length; i++) {
+      const k = items[i]?.celestial?.kind || getCelestialForRank(items[i]?.rank || i + 1).kind;
+      if (k === 'star') counts.star++;
+      else if (k === 'gas' || k === 'ringed') counts.giant++;
+      else if (k === 'earth' || k === 'rocky' || k === 'moon' || k === 'ice') counts.world++;
+      else counts.dust++;
+    }
+    return STRICT_COSMIC_BUCKETS.map((b) => ({
+      key: b.key,
+      label: b.label,
+      color: isLight ? b.light : b.dark,
+      count: counts[b.key] || 0,
+      dashed: false,
+    })).filter((b) => b.count > 0);
+  }
+  if (colorMode === 'lifecycle') {
+    const counts = { active: 0, archived: 0, deleted: 0 };
+    for (const it of items) {
+      const k = it?.lifecycle === 'archived' ? 'archived' : it?.lifecycle === 'deleted' ? 'deleted' : 'active';
+      counts[k] += 1;
+    }
+    return STRICT_LIFECYCLE_BUCKETS.map((b) => ({
+      key: b.key,
+      label: b.label,
+      color: isLight ? b.light : b.dark,
+      count: counts[b.key] || 0,
+      dashed: b.key === 'deleted',
+    }));
+  }
+  const counts = {};
+  for (const it of items) {
+    const k = classifySphereModelBucket(it?.topModel || '');
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  return STRICT_MODEL_BUCKETS.map((b) => ({
+    key: b.key,
+    label: b.label,
+    color: isLight ? b.light : b.dark,
+    count: counts[b.key] || 0,
+    dashed: false,
+  })).filter((b) => b.count > 0);
 }
 
-/**
- * Deterministic 2.5D Brazil-Nut Gravity Mound Packing.
- * Splits tail orbs subtly across back (layer 0) and front/core (layer 1) planes
- * so the pile has genuine 3D thickness, sculptural dome silhouette, and hero legibility.
- */
-export function buildSpherePileLayout(items, boxW, boxH, opts = {}) {
-  const n = items.length;
-  if (!n || boxW < 40 || boxH < 40) {
-    return { spheres: [], floorY: boxH - 6, boxW, boxH };
-  }
+const _dustSpriteCache = new Map();
 
-  const padX = opts.padX ?? 8;
-  const padTop = opts.padTop ?? 8;
-  const padBottom = opts.padBottom ?? 9;
-  const floorY = boxH - padBottom;
-  const usableW = Math.max(24, boxW - padX * 2);
-  const usableH = Math.max(24, floorY - padTop);
-  const cx = boxW * 0.5;
-
-  // 1. Power-law perceptual radius curve with optical floor
-  const maxFresh = Math.max(1, items[0].fresh);
-  const minFresh = Math.max(1, items[n - 1].fresh);
-  const gamma = opts.gamma ?? 0.45;
-  const rMaxCap = Math.min(usableH * 0.30, usableW * 0.148, opts.maxRadius ?? 42);
-  const rMinCap = Math.max(2.35, Math.min(4.8, usableH * 0.028));
-
-  const rawR = items.map((it) => {
-    const ratio = it.fresh / maxFresh;
-    // Emphasize top giants while keeping tail clearly visible as gleaming marbles
-    return Math.pow(Math.max(ratio, minFresh / maxFresh), gamma);
-  });
-
-  // Initial mapping into [rMinCap, rMaxCap]
-  const rawMin = Math.min(...rawR);
-  const rawSpan = Math.max(1e-6, 1 - rawMin);
-  let radii = rawR.map((rv) => {
-    const u = (rv - rawMin) / rawSpan;
-    return rMinCap + Math.pow(u, 1.08) * (rMaxCap - rMinCap);
-  });
-
-  // Area calibration so both small sets (25 convs) & massive sets (304+ convs) fill mound naturally
-  const targetFill = n > 180 ? 0.64 : n > 80 ? 0.58 : 0.50;
-  const targetArea = usableW * usableH * targetFill;
-  const curArea = radii.reduce((acc, r) => acc + Math.PI * r * r, 0);
-  if (curArea > 0) {
-    let k = Math.sqrt(targetArea / curArea);
-    k = Math.max(0.68, Math.min(1.42, k));
-    radii = radii.map((r) => Math.max(rMinCap, Math.min(rMaxCap, r * k)));
-  }
-
-  // Ensure #1 is visually distinguished as the flagship centerpiece when count > 3
-  if (n >= 4 && radii[0] < radii[1] * 1.12) {
-    radii[0] = Math.min(rMaxCap * 1.06, radii[1] * 1.16);
-  }
-
-  const seed = hashStr(items.slice(0, 8).map((x) => x.id || x.title).join('|') + `:${n}`);
-  const rng = makeRng(seed);
-
-  // 2. Partition into 2.5D back-depth layer (layer=0, ~32% of smaller orbs) & core/front (layer=1)
-  const nodes = items.map((it, idx) => {
-    const r = radii[idx];
-    const isHero = idx < Math.min(6, n);
-    // Keep giants & most medium orbs in front layer; nestle a subset of small orbs into back depth for 3D fullness
-    const isBack = !isHero && idx >= Math.max(18, Math.floor(n * 0.22)) && (idx % 3 === 1);
-    const layer = isBack ? 0 : 1;
-
-    // Initial mound drop position: Brazil-nut bias places giants near central upper-mid ridge
-    let x;
-    let y;
-    if (idx === 0) {
-      x = cx - usableW * 0.03;
-      y = floorY - usableH * 0.52;
-    } else if (isHero) {
-      const side = idx % 2 === 1 ? 1 : -1;
-      const tier = Math.ceil(idx / 2);
-      x = cx + side * (r * 1.35 + tier * usableW * 0.095) + (rng() - 0.5) * 10;
-      y = floorY - usableH * (0.48 - tier * 0.06) + (rng() - 0.5) * 10;
-    } else {
-      const spread = (rng() - 0.5) * 2; // -1..1
-      // Triangular distribution favors central mound silhouette
-      const moundX = spread * (0.48 + 0.44 * rng()) * (usableW * 0.48);
-      x = cx + moundX;
-      const hFrac = isBack ? 0.22 + rng() * 0.56 : 0.10 + rng() * 0.62;
-      y = floorY - r - hFrac * usableH * (1 - Math.min(0.65, Math.abs(moundX) / (usableW * 0.55)));
-    }
-
-    return {
-      item: it,
-      rank: it.rank,
-      r,
-      x,
-      y,
-      layer,
-      z: layer === 0 ? 0.24 + rng() * 0.16 : isHero ? 0.88 - idx * 0.025 : 0.55 + (r / rMaxCap) * 0.26,
-      isHero,
-      tilt: (rng() - 0.5) * 0.18,
-    };
-  });
-
-  // 3. Fast deterministic iterative gravity + mound relaxation per layer
-  const relaxLayer = (layerNodes, overlapFactor, iters) => {
-    const m = layerNodes.length;
-    if (!m) return;
-    const baseGravity = 0.52;
-    for (let step = 0; step < iters; step++) {
-      const cool = 1 - step / (iters * 1.15);
-      // Gravity + central mound containment + subtle Brazil-nut lift for giant orbs
-      for (let i = 0; i < m; i++) {
-        const a = layerNodes[i];
-        const dxC = cx - a.x;
-        // Stronger horizontal cohesion higher up -> smooth dome silhouette!
-        const heightNorm = Math.max(0, Math.min(1, (floorY - a.y) / usableH));
-        const centerPull = (0.012 + heightNorm * 0.026) * cool;
-        a.x += dxC * centerPull;
-        // Downward gravity; heroes float slightly higher on top of the granular bed
-        const grav = a.isHero ? baseGravity * 0.46 : baseGravity * (0.85 + 0.35 * (1 - a.r / rMaxCap));
-        a.y += grav * (0.65 + 0.55 * cool);
-      }
-
-      // Pairwise collision separation (O(m^2), ~300 nodes * 60 iters ≈ 2ms!)
-      for (let i = 0; i < m; i++) {
-        const a = layerNodes[i];
-        for (let j = i + 1; j < m; j++) {
-          const b = layerNodes[j];
-          let dx = b.x - a.x;
-          let dy = b.y - a.y;
-          const minD = (a.r + b.r) * overlapFactor;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < minD * minD) {
-            const d = Math.sqrt(d2) || 0.001;
-            const overlap = (minD - d) * 0.56;
-            const nx = dx / d;
-            const ny = dy / d;
-            // Heavier (larger) orbs resist displacement more -> giants anchor the mound!
-            const wA = b.r * b.r;
-            const wB = a.r * a.r;
-            const wSum = wA + wB || 1;
-            a.x -= nx * overlap * (wA / wSum) * 2;
-            a.y -= ny * overlap * (wA / wSum) * 2;
-            b.x += nx * overlap * (wB / wSum) * 2;
-            b.y += ny * overlap * (wB / wSum) * 2;
-          }
-        }
-      }
-
-      // Dish floor + wall bounds (subtle curved bowl bottom makes mound feel sculptural)
-      for (let i = 0; i < m; i++) {
-        const a = layerNodes[i];
-        const minX = padX + a.r;
-        const maxX = boxW - padX - a.r;
-        if (a.x < minX) a.x = minX;
-        else if (a.x > maxX) a.x = maxX;
-
-        const normX = (a.x - cx) / Math.max(1, usableW * 0.5);
-        const dishLift = Math.min(7, usableH * 0.04) * normX * normX;
-        const localFloor = floorY - dishLift - a.r - (a.layer === 0 ? 5 : 0);
-        if (a.y > localFloor) a.y = localFloor;
-        const minY = padTop + a.r;
-        if (a.y < minY) a.y = minY;
-      }
-    }
-  };
-
-  const frontNodes = nodes.filter((nd) => nd.layer === 1);
-  const backNodes = nodes.filter((nd) => nd.layer === 0);
-  relaxLayer(frontNodes, 0.965, 68);
-  relaxLayer(backNodes, 0.92, 42);
-
-  // Pull back layer gently behind the core silhouette so back spheres peek naturally through gaps & upper rim
-  if (backNodes.length && frontNodes.length) {
-    let minFrontY = floorY;
-    for (const f of frontNodes) minFrontY = Math.min(minFrontY, f.y - f.r);
-    const backCeiling = Math.max(padTop + 4, minFrontY - 3);
-    for (const b of backNodes) {
-      b.y = Math.max(backCeiling + b.r, Math.min(floorY - b.r - 4, b.y - 3));
-    }
-  }
-
-  // Painter's order: back layer first (top-to-bottom), then front layer (small-to-hero + top-to-bottom)
-  const ordered = [...backNodes, ...frontNodes].sort((a, b) => {
-    if (a.layer !== b.layer) return a.layer - b.layer;
-    if (a.isHero !== b.isHero) return a.isHero ? 1 : -1;
-    return a.y - b.y || a.r - b.r;
-  });
-
-  return { spheres: ordered, floorY, boxW, boxH };
-}
-
-/**
- * Draws a single studio-lit 3D sphere using a 5-stage PBR-like Canvas 2D shader.
- */
-function drawStudioOrb(ctx, x, y, r, baseHex, pal, opts = {}) {
-  const {
-    lifecycle = 'active',
-    isBack = false,
-    isHovered = false,
-    rank = 999,
-    fresh = 0,
-    showLabel = true,
-  } = opts;
+function renderCelestialPlanetToCtx(ctx, cx, cy, r, baseHex, pal, lifecycle = 'active') {
   const isLight = Boolean(pal.isLight);
   const isGold = pal.theme === 'gold';
 
   let base = hexToRgb(baseHex);
-  if (isBack) {
-    // Atmospheric depth recess for rear-layer spheres
-    const fogTarget = isLight ? [195, 186, 170] : [10, 15, 28];
-    base = mixRgb(base, fogTarget, isLight ? 0.30 : 0.42);
-  } else if (lifecycle === 'archived') {
-    // Subtle satin archival patina (still rich & vibrant, slightly calmer chroma)
-    const archTarget = isLight ? [168, 158, 142] : [30, 41, 59];
-    base = mixRgb(base, archTarget, 0.14);
+  if (lifecycle === 'archived') {
+    base = mixRgb(base, isLight ? [148, 163, 184] : [30, 41, 59], isLight ? 0.14 : 0.22);
   } else if (lifecycle === 'deleted') {
-    // Translucent smoked-glass ghost tone
-    const delTarget = isLight ? [130, 140, 155] : [45, 58, 82];
-    base = mixRgb(base, delTarget, 0.24);
+    base = mixRgb(base, isLight ? [120, 130, 148] : [45, 58, 82], 0.28);
   }
 
-  const orbAlpha = isBack ? (isLight ? 0.86 : 0.78) : lifecycle === 'deleted' ? 0.84 : 1;
-
-  ctx.save();
-  // 1. Contact Drop Shadow / Ambient Occlusion
-  if (r >= 3.2 && !isBack) {
-    const shX = x + r * 0.14;
-    const shY = y + r * 0.24;
-    const shR = r * 1.08;
-    const shGrad = ctx.createRadialGradient(shX, shY, r * 0.15, shX, shY, shR);
-    shGrad.addColorStop(0, isLight ? 'rgba(28, 25, 23, 0.24)' : 'rgba(0, 0, 0, 0.52)');
-    shGrad.addColorStop(0.7, isLight ? 'rgba(28, 25, 23, 0.08)' : 'rgba(0, 0, 0, 0.18)');
-    shGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = shGrad;
-    ctx.beginPath();
-    ctx.arc(shX, shY, shR, 0, Math.PI * 2);
-    ctx.fill();
+  const haloR = r * 1.52;
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.55, cx, cy, haloR);
+  if (isLight) {
+    halo.addColorStop(0, rgbStr(base, 0.20));
+    halo.addColorStop(0.55, rgbStr(base, 0.07));
+    halo.addColorStop(1, rgbStr(base, 0));
+  } else {
+    halo.addColorStop(0, rgbStr(mixRgb(base, [255, 255, 255], 0.15), 0.28));
+    halo.addColorStop(0.52, rgbStr(base, 0.10));
+    halo.addColorStop(1, rgbStr(base, 0));
   }
+  ctx.beginPath();
+  ctx.arc(cx, cy, haloR, 0, Math.PI * 2);
+  ctx.fillStyle = halo;
+  ctx.fill();
 
-  // Hover Halo Ring (Interactive Mode)
-  if (isHovered) {
-    ctx.beginPath();
-    ctx.arc(x, y, r + 3.5, 0, Math.PI * 2);
-    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.65)' : 'rgba(255, 255, 255, 0.88)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
+  const litColor = isLight
+    ? mixRgb(base, [255, 255, 255], 0.48)
+    : mixRgb(base, [255, 255, 255], isGold ? 0.50 : 0.42);
+  const midColor = isLight ? mixRgb(base, [255, 255, 255], 0.08) : base;
+  const shadowColor = isLight
+    ? mixRgb(base, [15, 23, 42], 0.36)
+    : mixRgb(base, [5, 10, 22], 0.64);
+  const limbBounce = isLight
+    ? mixRgb(base, [226, 232, 240], 0.24)
+    : mixRgb(base, [186, 230, 253], 0.16);
 
-  // 2. Main 3D Spherical Diffuse + Subsurface + Fresnel Bounce Gradient
-  const lx = x - r * 0.34;
-  const ly = y - r * 0.36;
-  const grad = ctx.createRadialGradient(lx, ly, Math.max(0.5, r * 0.06), x, y, r);
-
-  const highlightRgb = isGold
-    ? mixRgb(base, [255, 252, 224], 0.72)
-    : mixRgb(base, [255, 255, 255], isBack ? 0.30 : 0.56);
-  const midRgb = base;
-  const deepRgb = mixRgb(base, isLight ? [26, 22, 20] : [5, 8, 16], isLight ? 0.38 : 0.54);
-  const bounceRgb = mixRgb(base, isLight ? [255, 250, 240] : [200, 230, 255], isBack ? 0.08 : 0.24);
-  const rimEdgeRgb = mixRgb(base, isLight ? [15, 23, 42] : [2, 5, 12], 0.58);
-
-  grad.addColorStop(0.0, rgbStr(highlightRgb, orbAlpha));
-  grad.addColorStop(0.32, rgbStr(midRgb, orbAlpha));
-  grad.addColorStop(0.76, rgbStr(deepRgb, orbAlpha));
-  grad.addColorStop(0.93, rgbStr(bounceRgb, orbAlpha));
-  grad.addColorStop(1.0, rgbStr(rimEdgeRgb, orbAlpha));
+  const grad = ctx.createRadialGradient(
+    cx - r * 0.34,
+    cy - r * 0.34,
+    r * 0.08,
+    cx + r * 0.06,
+    cy + r * 0.06,
+    r * 1.06
+  );
+  grad.addColorStop(0, rgbStr(litColor, 1));
+  grad.addColorStop(0.46, rgbStr(midColor, 1));
+  grad.addColorStop(0.84, rgbStr(shadowColor, 1));
+  grad.addColorStop(1, rgbStr(limbBounce, 0.96));
 
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
 
-  // Subtle etched ring for deleted ghost orbs (r >= 6)
-  if (lifecycle === 'deleted' && !isBack && r >= 6) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, r - 0.8, 0, Math.PI * 2);
-    ctx.setLineDash([2.5, 2.5]);
-    ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.55)' : 'rgba(226,232,240,0.42)';
-    ctx.lineWidth = 0.9;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 3. Glossy Specular Catchlight Pill (Upper-Left)
-  if (r >= 4.2) {
-    ctx.save();
-    ctx.translate(x - r * 0.32, y - r * 0.34);
-    ctx.rotate(-0.62);
-    const sx = r * 0.27;
-    const sy = r * 0.145;
-    const specA = isBack ? 0.24 : lifecycle === 'archived' ? 0.48 : lifecycle === 'deleted' ? 0.38 : 0.68;
-    const spGrad = ctx.createRadialGradient(0, 0, 0.2, 0, 0, sx);
-    spGrad.addColorStop(0, `rgba(255,255,255,${specA.toFixed(2)})`);
-    spGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = spGrad;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, sx, sy, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 4. Bottom-Right Subtle Reflected Floor Bounce Arc
-  if (r >= 9.5 && !isBack) {
-    ctx.beginPath();
-    ctx.arc(x, y, r * 0.84, 0.22 * Math.PI, 0.56 * Math.PI);
-    ctx.strokeStyle = isGold ? 'rgba(254, 240, 138, 0.42)' : 'rgba(255, 255, 255, 0.28)';
-    ctx.lineWidth = Math.max(1, r * 0.055);
-    ctx.lineCap = 'round';
-    ctx.stroke();
-  }
-
-  // 5. Crisp Hero Token Engraving on Giant Orbs
-  if (showLabel && !isBack && r >= 18.5 && rank <= 6) {
-    const tokTxt = fmtCompactNum(fresh);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.58)';
-    ctx.shadowBlur = 4;
-    ctx.shadowOffsetY = 1;
-
-    if (r >= 26.5) {
-      const rankPx = Math.max(9.5, Math.min(11.5, Math.round(r * 0.31)));
-      const valPx = Math.max(11.5, Math.min(15.5, Math.round(r * 0.42)));
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      ctx.font = `bold ${rankPx}px ${MONO}`;
-      ctx.fillText(`#${rank}`, x, y - valPx * 0.42);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${valPx}px ${FONT}`;
-      ctx.fillText(tokTxt, x, y + rankPx * 0.52);
-    } else {
-      const valPx = Math.max(9.5, Math.min(12, Math.round(r * 0.48)));
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `bold ${valPx}px ${FONT}`;
-      ctx.fillText(tokTxt, x, y + 0.5);
-    }
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'alphabetic';
-  }
-  ctx.restore();
-}
-
-/**
- * Draws a tiny 3D glossy bullet orb (used in flagship legend rows to visually link to the mound).
- */
-export function drawMiniOrbBullet(ctx, cx, cy, r, hexCol, pal, lifecycle = 'active') {
-  drawStudioOrb(ctx, cx, cy, r, hexCol, pal, {
-    lifecycle,
-    isBack: false,
-    showLabel: false,
-  });
-}
-
-/**
- * Renders the full 2.5D / 3D Packed Sphere Mound onto any Canvas 2D context at (x, y, w, h).
- */
-export function drawSpherePileStage(ctx, layout, pal, x, y, opts = {}) {
-  const { spheres, floorY, boxW, boxH } = layout;
-  const isLight = Boolean(pal.isLight);
-  const hoverId = opts.hoverId || '';
-  const showLabels = opts.showLabels !== false;
-  const theme = pal.theme || (isLight ? 'light' : 'dark');
-
   ctx.save();
-  ctx.translate(x, y);
-
-  // Subtle recessed showcase stage backdrop & horizon glow
-  if (opts.drawStagePlate !== false) {
-    const r = 12;
-    ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.arcTo(boxW, 0, boxW, boxH, r);
-    ctx.arcTo(boxW, boxH, 0, boxH, r);
-    ctx.arcTo(0, boxH, 0, 0, r);
-    ctx.arcTo(0, 0, boxW, 0, r);
-    ctx.closePath();
-
-    const plateGrad = ctx.createLinearGradient(0, 0, 0, boxH);
-    if (isLight) {
-      plateGrad.addColorStop(0, 'rgba(235, 228, 214, 0.34)');
-      plateGrad.addColorStop(0.75, 'rgba(226, 217, 200, 0.52)');
-      plateGrad.addColorStop(1, 'rgba(214, 202, 182, 0.64)');
-    } else if (theme === 'gold') {
-      plateGrad.addColorStop(0, 'rgba(24, 18, 10, 0.56)');
-      plateGrad.addColorStop(1, 'rgba(10, 8, 5, 0.84)');
-    } else {
-      plateGrad.addColorStop(0, 'rgba(15, 23, 42, 0.42)');
-      plateGrad.addColorStop(1, 'rgba(5, 9, 18, 0.72)');
-    }
-    ctx.fillStyle = plateGrad;
-    ctx.fill();
-    ctx.strokeStyle = pal.hairline || (isLight ? 'rgba(15,23,42,0.08)' : 'rgba(148,163,184,0.14)');
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.clip();
-  }
-
-  // Elliptical ground contact shadow beneath the entire 3D mound
-  const baseShadow = ctx.createRadialGradient(
-    boxW * 0.5,
-    floorY + 2,
-    boxW * 0.08,
-    boxW * 0.5,
-    floorY + 2,
-    boxW * 0.48
-  );
-  baseShadow.addColorStop(0, isLight ? 'rgba(40, 32, 22, 0.20)' : 'rgba(0, 0, 0, 0.54)');
-  baseShadow.addColorStop(0.65, isLight ? 'rgba(40, 32, 22, 0.08)' : 'rgba(0, 0, 0, 0.20)');
-  baseShadow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.save();
-  ctx.translate(boxW * 0.5, floorY + 1);
-  ctx.scale(1, 0.19);
-  ctx.fillStyle = baseShadow;
   ctx.beginPath();
-  ctx.arc(0, 0, boxW * 0.48, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+
+  const veil = ctx.createRadialGradient(cx - r * 0.42, cy - r * 0.46, 0, cx - r * 0.25, cy - r * 0.25, r * 0.95);
+  veil.addColorStop(0, isLight ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.22)');
+  veil.addColorStop(0.55, 'rgba(255,255,255,0.04)');
+  veil.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = veil;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+
+  if (r >= 22) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.28);
+    const band = ctx.createLinearGradient(0, -r * 0.38, 0, r * 0.42);
+    band.addColorStop(0, 'rgba(255,255,255,0)');
+    band.addColorStop(0.45, isLight ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.08)');
+    band.addColorStop(0.75, 'rgba(0,0,0,0.08)');
+    band.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(-r * 1.1, -r * 0.42, r * 2.2, r * 0.86);
+    ctx.restore();
+  }
   ctx.restore();
 
-  // Draw all 3D spheres in painter's order (hovered sphere lifted last so ring never clips)
-  let hoveredNode = null;
-  for (let i = 0; i < spheres.length; i++) {
-    const nd = spheres[i];
-    if (hoverId && nd.item.id === hoverId) {
-      hoveredNode = nd;
-      continue;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r - 0.65, Math.PI * 0.88, Math.PI * 1.82);
+  ctx.strokeStyle = isLight ? 'rgba(255,255,255,0.58)' : rgbStr(mixRgb(base, [255, 255, 255], 0.68), 0.55);
+  ctx.lineWidth = Math.max(0.85, Math.min(1.6, r * 0.045));
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  if (lifecycle === 'deleted') {
+    ctx.save();
+    ctx.setLineDash([Math.max(2.5, r * 0.22), Math.max(2, r * 0.16)]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - 1.2, 0, Math.PI * 2);
+    ctx.strokeStyle = isLight ? 'rgba(225,29,72,0.55)' : 'rgba(251,113,133,0.68)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function getDustSprite(baseHex, pal, lifecycle = 'active') {
+  const isLight = Boolean(pal.isLight);
+  const key = `${isLight ? 'L' : 'D'}:${baseHex}:${lifecycle}`;
+  const hit = _dustSpriteCache.get(key);
+  if (hit) return hit;
+  if (typeof document === 'undefined') return null;
+
+  const size = 28;
+  const half = size * 0.5;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  if (!g) return null;
+
+  let base = hexToRgb(baseHex);
+  if (lifecycle === 'archived') {
+    base = mixRgb(base, isLight ? [100, 116, 139] : [148, 163, 184], 0.25);
+  }
+
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  if (isLight) {
+    grad.addColorStop(0, rgbStr(mixRgb(base, [15, 23, 42], 0.15), 0.92));
+    grad.addColorStop(0.28, rgbStr(base, 0.58));
+    grad.addColorStop(0.62, rgbStr(base, 0.14));
+    grad.addColorStop(1, rgbStr(base, 0));
+  } else {
+    grad.addColorStop(0, rgbStr(mixRgb(base, [255, 255, 255], 0.72), 0.96));
+    grad.addColorStop(0.26, rgbStr(mixRgb(base, [255, 255, 255], 0.18), 0.62));
+    grad.addColorStop(0.60, rgbStr(base, 0.16));
+    grad.addColorStop(1, rgbStr(base, 0));
+  }
+  g.fillStyle = grad;
+  g.beginPath();
+  g.arc(half, half, half, 0, Math.PI * 2);
+  g.fill();
+
+  const entry = { canvas: c, half };
+  if (_dustSpriteCache.size >= 120) {
+    const oldest = _dustSpriteCache.keys().next().value;
+    if (oldest !== undefined) _dustSpriteCache.delete(oldest);
+  }
+  _dustSpriteCache.set(key, entry);
+  return entry;
+}
+
+function drawTiltedRingHalf(ctx, cx, cy, rx, ry, tilt, isFront, colorHex, pal, isSovereign) {
+  const isLight = Boolean(pal.isLight);
+  const rgb = hexToRgb(colorHex);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, isFront ? 0 : Math.PI, isFront ? Math.PI : Math.PI * 2);
+
+  if (isSovereign) {
+    const ringCol = isLight
+      ? mixRgb(rgb, [202, 138, 4], 0.45)
+      : mixRgb(rgb, [254, 240, 138], 0.65);
+    ctx.strokeStyle = rgbStr(ringCol, isFront ? 0.72 : 0.30);
+    ctx.lineWidth = isFront ? 2.4 : 1.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 0.89, ry * 0.88, 0, isFront ? 0 : Math.PI, isFront ? Math.PI : Math.PI * 2);
+    ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.16)' : 'rgba(255,255,255,0.24)';
+    ctx.lineWidth = 0.85;
+    ctx.stroke();
+
+    if (isFront) {
+      const mx = Math.cos(0.68) * rx;
+      const my = Math.sin(0.68) * ry;
+      ctx.beginPath();
+      ctx.arc(mx, my, 2.8, 0, Math.PI * 2);
+      ctx.fillStyle = isLight ? '#d97706' : '#fef08a';
+      ctx.fill();
     }
-    const col = resolveSphereColor(nd.item, nd.rank - 1, theme);
-    drawStudioOrb(ctx, nd.x, nd.y, nd.r, col, pal, {
-      lifecycle: nd.item.lifecycle,
-      isBack: nd.layer === 0,
-      isHovered: false,
-      rank: nd.rank,
-      fresh: nd.item.fresh,
-      showLabel: showLabels,
-    });
+  } else {
+    ctx.strokeStyle = rgbStr(mixRgb(rgb, isLight ? [15, 23, 42] : [255, 255, 255], 0.35), isFront ? 0.40 : 0.16);
+    ctx.lineWidth = isFront ? 1.25 : 0.9;
+    ctx.stroke();
   }
-
-  if (hoveredNode) {
-    const col = resolveSphereColor(hoveredNode.item, hoveredNode.rank - 1, theme);
-    drawStudioOrb(ctx, hoveredNode.x, hoveredNode.y, hoveredNode.r * 1.12, col, pal, {
-      lifecycle: hoveredNode.item.lifecycle,
-      isBack: false,
-      isHovered: true,
-      rank: hoveredNode.rank,
-      fresh: hoveredNode.item.fresh,
-      showLabel: showLabels,
-    });
-  }
-
   ctx.restore();
 }
 
-/**
- * Hit-tests a pointer position (px, py) in local canvas CSS pixels against the packed spheres.
- * Checks front-most (last-drawn) spheres first for accurate 2.5D picking.
- */
-export function hitTestSpherePile(layout, px, py) {
-  const { spheres } = layout || {};
-  if (!Array.isArray(spheres) || !spheres.length) return null;
-  // Pass 1: exact radius hit in reverse painter order
-  for (let i = spheres.length - 1; i >= 0; i--) {
-    const nd = spheres[i];
-    const dx = px - nd.x;
-    const dy = py - nd.y;
-    const hitR = Math.max(nd.r + 1.5, 5.5);
-    if (dx * dx + dy * dy <= hitR * hitR) {
-      return nd;
+export function drawCosmicUniverseBackdrop(ctx, W, H, pal, items = [], focalX = W * 0.5, focalY = H * 0.35) {
+  const isLight = Boolean(pal.isLight);
+  const isGold = pal.theme === 'gold';
+  const theme = pal.theme || (isLight ? 'light' : 'dark');
+  const list = Array.isArray(items) ? items : [];
+  const seed = hashStr(`universe:${W}x${H}:${list.length}:${list[0]?.id || ''}:${theme}`);
+  const rng = makeRng(seed);
+  const isLandscape = W >= H;
+
+  ctx.save();
+
+  const voidGrad = ctx.createRadialGradient(
+    focalX,
+    focalY,
+    Math.min(W, H) * 0.04,
+    W * 0.5,
+    H * 0.5,
+    Math.hypot(W, H) * 0.68
+  );
+  if (isLight) {
+    voidGrad.addColorStop(0, '#fcfaf4');
+    voidGrad.addColorStop(0.55, '#f2eee4');
+    voidGrad.addColorStop(1, '#e6e0d2');
+  } else if (isGold) {
+    voidGrad.addColorStop(0, '#1c1509');
+    voidGrad.addColorStop(0.45, '#0e0b06');
+    voidGrad.addColorStop(1, '#050403');
+  } else {
+    voidGrad.addColorStop(0, '#0f1c36');
+    voidGrad.addColorStop(0.44, '#081021');
+    voidGrad.addColorStop(0.82, '#050914');
+    voidGrad.addColorStop(1, '#03050c');
+  }
+  ctx.fillStyle = voidGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  const nebulaBlobs = isLight
+    ? [
+        [W * 0.16, H * 0.18, Math.max(W, H) * 0.42, 'rgba(2, 132, 199, 0.09)'],
+        [W * 0.82, H * 0.24, Math.max(W, H) * 0.44, 'rgba(13, 148, 136, 0.085)'],
+        [W * 0.52, H * 0.58, Math.max(W, H) * 0.46, 'rgba(124, 58, 237, 0.065)'],
+        [W * 0.22, H * 0.84, Math.max(W, H) * 0.38, 'rgba(217, 119, 6, 0.07)'],
+      ]
+    : isGold
+      ? [
+          [W * 0.80, H * 0.16, Math.max(W, H) * 0.48, 'rgba(251, 191, 36, 0.20)'],
+          [W * 0.18, H * 0.46, Math.max(W, H) * 0.44, 'rgba(217, 119, 6, 0.16)'],
+          [W * 0.62, H * 0.66, Math.max(W, H) * 0.46, 'rgba(245, 158, 11, 0.14)'],
+          [W * 0.84, H * 0.88, Math.max(W, H) * 0.40, 'rgba(253, 224, 71, 0.12)'],
+        ]
+      : [
+          [W * 0.82, H * 0.14, Math.max(W, H) * 0.48, 'rgba(56, 189, 248, 0.20)'],
+          [W * 0.16, H * 0.34, Math.max(W, H) * 0.44, 'rgba(45, 212, 191, 0.16)'],
+          [W * 0.56, H * 0.56, Math.max(W, H) * 0.48, 'rgba(168, 85, 247, 0.15)'],
+          [W * 0.22, H * 0.86, Math.max(W, H) * 0.42, 'rgba(61, 224, 102, 0.13)'],
+          [W * 0.88, H * 0.78, Math.max(W, H) * 0.38, 'rgba(56, 189, 248, 0.14)'],
+        ];
+
+  for (let i = 0; i < nebulaBlobs.length; i++) {
+    const [bx, by, br, col] = nebulaBlobs[i];
+    const g = ctx.createRadialGradient(bx, by, 10, bx, by, br);
+    g.addColorStop(0, col);
+    g.addColorStop(0.55, col.replace(/[\d.]+\)$/, '0.03)'));
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const riverPoint = (t) => {
+    if (isLandscape) {
+      const rx = W * (0.02 + t * 0.96);
+      const ry = H * (0.76 - t * 0.52) + Math.sin(t * Math.PI * 1.85) * H * 0.11;
+      return [rx, ry];
+    }
+    const rx = W * (0.16 + t * 0.68) + Math.sin(t * Math.PI * 2.1) * W * 0.18;
+    const ry = H * (0.03 + t * 0.94);
+    return [rx, ry];
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  for (let i = 0; i <= 32; i++) {
+    const [rx, ry] = riverPoint(i / 32);
+    if (i === 0) ctx.moveTo(rx, ry);
+    else ctx.lineTo(rx, ry);
+  }
+  const ribGrad = ctx.createLinearGradient(0, H, W, 0);
+  if (isLight) {
+    ribGrad.addColorStop(0, 'rgba(2,132,199,0.015)');
+    ribGrad.addColorStop(0.32, 'rgba(13,148,136,0.055)');
+    ribGrad.addColorStop(0.62, 'rgba(124,58,237,0.048)');
+    ribGrad.addColorStop(1, 'rgba(2,132,199,0.015)');
+  } else if (isGold) {
+    ribGrad.addColorStop(0, 'rgba(245,158,11,0.02)');
+    ribGrad.addColorStop(0.45, 'rgba(251,191,36,0.095)');
+    ribGrad.addColorStop(0.75, 'rgba(234,88,12,0.065)');
+    ribGrad.addColorStop(1, 'rgba(253,224,71,0.02)');
+  } else {
+    ribGrad.addColorStop(0, 'rgba(45,212,191,0.025)');
+    ribGrad.addColorStop(0.30, 'rgba(56,189,248,0.095)');
+    ribGrad.addColorStop(0.60, 'rgba(192,132,252,0.088)');
+    ribGrad.addColorStop(0.84, 'rgba(61,224,102,0.065)');
+    ribGrad.addColorStop(1, 'rgba(56,189,248,0.02)');
+  }
+  ctx.strokeStyle = ribGrad;
+  ctx.lineWidth = Math.min(W, H) * 0.30;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
+  ctx.lineWidth = Math.min(W, H) * 0.11;
+  ctx.strokeStyle = isLight
+    ? 'rgba(255,255,255,0.22)'
+    : isGold
+      ? 'rgba(254,240,138,0.055)'
+      : 'rgba(186,230,253,0.055)';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  const baseUnit = Math.min(W, H);
+  const orbitSpecs = [
+    { rx: baseUnit * 0.30, ry: baseUnit * 0.17, tilt: -0.22, dash: [] },
+    { rx: baseUnit * 0.54, ry: baseUnit * 0.31, tilt: -0.22, dash: [5, 10] },
+    { rx: baseUnit * 0.82, ry: baseUnit * 0.48, tilt: -0.22, dash: [] },
+    { rx: baseUnit * 1.15, ry: baseUnit * 0.68, tilt: -0.22, dash: [3, 12] },
+  ];
+  ctx.strokeStyle = isLight
+    ? 'rgba(15, 23, 42, 0.065)'
+    : isGold
+      ? 'rgba(251, 191, 36, 0.10)'
+      : 'rgba(148, 163, 184, 0.095)';
+  ctx.lineWidth = 1.1;
+  for (let i = 0; i < orbitSpecs.length; i++) {
+    const os = orbitSpecs[i];
+    ctx.setLineDash(os.dash);
+    ctx.beginPath();
+    ctx.ellipse(focalX, focalY, os.rx, os.ry, os.tilt, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = isLight
+    ? 'rgba(15, 23, 42, 0.04)'
+    : isGold
+      ? 'rgba(251, 191, 36, 0.055)'
+      : 'rgba(148, 163, 184, 0.05)';
+  ctx.beginPath();
+  ctx.moveTo(0, focalY);
+  ctx.lineTo(W, focalY);
+  ctx.moveTo(focalX, 0);
+  ctx.lineTo(focalX, H);
+  ctx.stroke();
+  ctx.restore();
+
+  const ambientPlanets = isLandscape
+    ? [
+        { x: W * 0.89, y: H * 0.13, r: 78, col: isGold ? '#f59e0b' : '#38bdf8', ring: true, tilt: -0.32, a: isLight ? 0.18 : 0.24 },
+        { x: W * 0.07, y: H * 0.78, r: 64, col: isGold ? '#fbbf24' : '#c084fc', ring: true, tilt: 0.28, a: isLight ? 0.15 : 0.20 },
+        { x: W * 0.34, y: H * 0.09, r: 30, col: isGold ? '#d97706' : '#2dd4bf', ring: false, tilt: 0, a: isLight ? 0.16 : 0.22 },
+        { x: W * 0.94, y: H * 0.72, r: 44, col: isGold ? '#eab308' : '#3de066', ring: false, tilt: 0, a: isLight ? 0.14 : 0.18 },
+        { x: W * 0.56, y: H * 0.93, r: 36, col: isGold ? '#fb923c' : '#38bdf8', ring: false, tilt: 0, a: isLight ? 0.14 : 0.18 },
+      ]
+    : [
+        { x: W * 0.86, y: H * 0.10, r: 72, col: isGold ? '#f59e0b' : '#38bdf8', ring: true, tilt: -0.28, a: isLight ? 0.18 : 0.24 },
+        { x: W * 0.12, y: H * 0.44, r: 54, col: isGold ? '#fbbf24' : '#c084fc', ring: true, tilt: 0.24, a: isLight ? 0.15 : 0.20 },
+        { x: W * 0.88, y: H * 0.76, r: 60, col: isGold ? '#d97706' : '#2dd4bf', ring: true, tilt: -0.22, a: isLight ? 0.15 : 0.20 },
+        { x: W * 0.18, y: H * 0.91, r: 34, col: isGold ? '#eab308' : '#3de066', ring: false, tilt: 0, a: isLight ? 0.14 : 0.18 },
+      ];
+
+  for (let i = 0; i < ambientPlanets.length; i++) {
+    const ap = ambientPlanets[i];
+    ctx.save();
+    ctx.globalAlpha = ap.a;
+    if (ap.ring) {
+      drawTiltedRingHalf(ctx, ap.x, ap.y, ap.r * 1.56, ap.r * 0.36, ap.tilt, false, ap.col, pal, true);
+    }
+    renderCelestialPlanetToCtx(ctx, ap.x, ap.y, ap.r, ap.col, pal, 'active');
+    if (ap.ring) {
+      drawTiltedRingHalf(ctx, ap.x, ap.y, ap.r * 1.56, ap.r * 0.36, ap.tilt, true, ap.col, pal, true);
+    }
+    ctx.restore();
+  }
+
+  const starCount = Math.max(260, Math.min(460, list.length + 140));
+  const brightStars = [];
+  const riverSpread = Math.min(W, H) * 0.22;
+
+  for (let i = 0; i < starCount; i++) {
+    const inRiver = i < starCount * 0.68;
+    let sx;
+    let sy;
+    if (inRiver) {
+      const t = (i * 0.61803398875 + 0.07) % 1;
+      const [rx, ry] = riverPoint(t);
+      const gOff = randGaussian(rng) * riverSpread;
+      if (isLandscape) {
+        sx = rx + randGaussian(rng) * W * 0.04;
+        sy = ry + gOff;
+      } else {
+        sx = rx + gOff;
+        sy = ry + randGaussian(rng) * H * 0.03;
+      }
+    } else {
+      sx = rng() * W;
+      sy = rng() * H;
+    }
+    if (sx < 8 || sx > W - 8 || sy < 8 || sy > H - 8) continue;
+
+    const srcItem = list.length ? list[i % list.length] : null;
+    const colHex = srcItem
+      ? resolveSphereColor(srcItem, i, theme, 'model')
+      : isGold
+        ? '#fbbf24'
+        : ['#38bdf8', '#2dd4bf', '#c084fc', '#3de066'][i % 4];
+    const isGuideStar = i < 28;
+    const rStar = isGuideStar ? 2.6 + rng() * 2.2 : 1.1 + rng() * 1.9;
+    const sprite = getDustSprite(colHex, pal, 'active');
+    const alpha = isGuideStar
+      ? isLight ? 0.62 : 0.86
+      : inRiver
+        ? isLight ? 0.34 + rng() * 0.24 : 0.42 + rng() * 0.36
+        : isLight ? 0.22 + rng() * 0.18 : 0.26 + rng() * 0.30;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (sprite) {
+      const dim = rStar * (isGuideStar ? 5.6 : 4.2);
+      ctx.drawImage(sprite.canvas, sx - dim * 0.5, sy - dim * 0.5, dim, dim);
+    } else {
+      ctx.beginPath();
+      ctx.arc(sx, sy, rStar, 0, Math.PI * 2);
+      ctx.fillStyle = colHex;
+      ctx.fill();
+    }
+    if (isGuideStar && i < 12) {
+      const fl = rStar * 3.8;
+      ctx.strokeStyle = isLight ? 'rgba(15,23,42,0.22)' : 'rgba(255,255,255,0.48)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(sx - fl, sy);
+      ctx.lineTo(sx + fl, sy);
+      ctx.moveTo(sx, sy - fl);
+      ctx.lineTo(sx, sy + fl);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (isGuideStar) {
+      brightStars.push({ x: sx, y: sy });
     }
   }
-  return null;
+
+  if (brightStars.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = isLight
+      ? 'rgba(15, 23, 42, 0.065)'
+      : isGold
+        ? 'rgba(253, 224, 71, 0.095)'
+        : 'rgba(186, 230, 253, 0.09)';
+    ctx.lineWidth = 0.9;
+    const maxLink = Math.min(W, H) * 0.28;
+    for (let i = 0; i < brightStars.length; i++) {
+      let bestJ = -1;
+      let bestD = maxLink;
+      for (let j = i + 1; j < brightStars.length; j++) {
+        const d = Math.hypot(brightStars[i].x - brightStars[j].x, brightStars[i].y - brightStars[j].y);
+        if (d < bestD && d > 55) {
+          bestD = d;
+          bestJ = j;
+        }
+      }
+      if (bestJ >= 0) {
+        ctx.beginPath();
+        ctx.moveTo(brightStars[i].x, brightStars[i].y);
+        ctx.lineTo(brightStars[bestJ].x, brightStars[bestJ].y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
 }

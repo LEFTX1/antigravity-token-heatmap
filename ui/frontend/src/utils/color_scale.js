@@ -89,9 +89,9 @@ export function getSpectrumCss(isLight = false) {
 
 /**
  * Build a continuous calibrated scale controlled smoothly by a 0..100 slider.
- * granularity = 0   -> low/mid contrast expanded (gamma ~0.40, fine dark/mid separation)
- * granularity = 50  -> balanced perceptual curve across entire range up to true peak
- * granularity = 100 -> high-output focus (gamma ~1.35 + headroom, separates top heavy days)
+ * granularity = 0   -> low/mid contrast expanded (gamma ~0.30, rich dark/mid separation)
+ * granularity = 50  -> balanced perceptual curve across entire range up to true peak (gamma ~0.50)
+ * granularity = 100 -> high-output focus (gamma ~1.25 + headroom, separates top heavy days)
  */
 export function buildContinuousScale(daysMap, metric = 'fresh', granularity = 50) {
   const gVal = Math.max(0, Math.min(100, Number(granularity ?? 50)));
@@ -107,8 +107,8 @@ export function buildContinuousScale(daysMap, metric = 'fresh', granularity = 50
   const floorVal = Math.max(0, dataMin * 0.5);
   // Slider offset u in [-1, 1] adjusts power curve & ceiling headroom simultaneously
   const u = (gVal - 50) / 50;
-  // Gamma smoothly spans [0.40 .. 0.72 .. 1.38]
-  const gamma = u < 0 ? 0.72 + u * 0.32 : 0.72 + u * 0.66;
+  // Gamma smoothly spans [0.30 .. 0.50 .. 1.25] so everyday active days shine without being crushed by peak spikes
+  const gamma = u < 0 ? 0.50 + u * 0.20 : 0.50 + u * 0.75;
   // Ceiling stays >= dataMax on >= 50 so peak days never collapse together; slight tightness down to 0.86*dataMax at 0
   const ceiling = Math.max(floorVal + 1, u < 0 ? dataMax * (1 + u * 0.14) : dataMax * (1 + u * 0.16));
 

@@ -4,10 +4,11 @@ use crate::aggregator::{
 use crate::constants::{default_app_data_roots, home_dir};
 use crate::flipbook_html::save_and_open_flipbook;
 use crate::live_sessions::{
-    collect_live_sessions_with_roots, get_single_session_curve_with_roots,
+    collect_live_sessions_filtered, get_single_session_curve_with_roots,
 };
 use crate::storage::{get_data_dir, mtime_f64, plugin_root, save_ui_prefs, val_to_i64};
 use crate::updater::{apply_plugin_update, boot_version, check_plugin_update};
+use crate::weather::handle_world_weather;
 use base64::Engine;
 use chrono::Local;
 use serde_json::{json, Value};
@@ -178,7 +179,8 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                         "include_subagents": {"type": "boolean", "default": true},
                         "selected_id": {"type": "string", "default": ""},
                         "query": {"type": "string", "default": ""},
-                        "pin_running": {"type": "boolean", "default": true}
+                        "pin_running": {"type": "boolean", "default": true},
+                        "exclude_archived": {"type": "boolean", "default": false}
                     }
                 },
                 "_meta": app_only,
@@ -275,6 +277,22 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                 "title": "一键安装插件更新",
                 "description": "从 GitHub 拉取最新版本并安全更新本地插件文件（严格保留 data/ 缓存与偏好）。",
                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+                "_meta": app_only,
+            },
+            {
+                "name": "get_world_weather",
+                "title": "同步指定地区的真实实时天气",
+                "description": "解析用户配置的城市/地区并从 Open-Meteo 获取实时天气（温度、云量、风速、日出日落、WMO 天气码），用于算力世界树全天候实景渲染。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": ["string", "null"]},
+                        "location": {"type": ["object", "null"]},
+                        "save": {"type": "boolean", "default": true},
+                        "force": {"type": "boolean", "default": false},
+                        "clear": {"type": "boolean", "default": false}
+                    }
+                },
                 "_meta": app_only,
             }
         ]
@@ -484,8 +502,8 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
             }
         }
         "get_live_sessions" => {
-            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("running");
-            let sort_by = args.get("sort_by").and_then(|v| v.as_str()).unwrap_or("fresh");
+            let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("recent");
+            let sort_by = args.get("sort_by").and_then(|v| v.as_str()).unwrap_or("recent");
             let sort_dir = args.get("sort_dir").and_then(|v| v.as_str()).unwrap_or("desc");
             let include_subagents = args
                 .get("include_subagents")
@@ -497,8 +515,17 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 .get("pin_running")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
+            let exclude_archived = args
+                .get("exclude_archived")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let limit = args
+                .get("limit")
+                .and_then(val_to_i64)
+                .map(|n| n.clamp(1, 100) as usize)
+                .unwrap_or(16);
             let roots = default_app_data_roots();
-            let payload = collect_live_sessions_with_roots(
+            let payload = collect_live_sessions_filtered(
                 &roots,
                 Some(&ctx.data_dir),
                 scope,
@@ -508,7 +535,8 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 selected_id,
                 query,
                 pin_running,
-                40,
+                exclude_archived,
+                limit,
                 None,
             );
             let cnt = payload
@@ -647,6 +675,25 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
             } else {
                 tool_err(txt, Some(res))
             }
+        }
+        "get_world_weather" => {
+            let query = args.get("query").and_then(|v| v.as_str());
+            let explicit_loc = args.get("location").filter(|v| v.is_object());
+            let save = args.get("save").and_then(|v| v.as_bool()).unwrap_or(true);
+            let force = args.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let clear = args.get("clear").and_then(|v| v.as_bool()).unwrap_or(false);
+            let res = handle_world_weather(Some(&ctx.data_dir), query, explicit_loc, save, force, clear);
+            let city = res
+                .get("location")
+                .and_then(|l| l.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("本地模拟");
+            let kind = res
+                .get("current")
+                .and_then(|c| c.get("kind"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("模拟");
+            tool_ok(format!("天气同步：{city} · {kind}"), res)
         }
         _ => tool_err(format!("Unknown tool: {name}"), None),
     }
