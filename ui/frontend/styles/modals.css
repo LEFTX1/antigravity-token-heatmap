@@ -862,3 +862,12 @@ ol.upd-md-list { list-style: decimal; }
   .modal-backdrop.is-closing .modal-dialog { transform: none !important; }
   .ag-toast { transform: translate3d(-50%, 0, 0) !important; }
 }
+
+#poster-backdrop.ps-expanded { padding:0; }
+#poster-backdrop.ps-expanded .poster-dialog { max-width:none; width:100%; padding:0; border:0; }
+.ps-expanded .ps-workspace { display:flex; }
+.ps-expanded .ps-view { flex:1; position:relative; border:0; border-radius:0; }
+.ps-expanded .ps-settings, .ps-expanded .modal-head, .ps-expanded .ps-tools > :not(#ps-expand) { display:none; }
+.ps-expanded .ps-tools { position:absolute; right:4px; top:4px; border:0; padding:0; }
+.ps-expanded #ps-expand { background:#081524dc; color:white; padding:0 9px; }
+@media (max-width:390px) { .ps-tools { gap:2px; } .ps-tools span { margin:0; } }

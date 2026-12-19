@@ -1,4 +1,4 @@
-import { buildContinuousScale, getSpectrumCss } from '../utils/color_scale.js';
+import { buildContinuousScale, getSpectrumCss, interpolatePalette } from '../utils/color_scale.js';
 import { escapeHtml, fmtNum, parseLocalDate, formatDateKey, getShowcaseMedals, resolveHallRank, isModuleRevealed } from '../utils/format.js';
 import { uiIcon, renderEyeBtn, renderGammaCurveSvg, renderTierGemSvg } from '../visual/icons.js';
 import { renderMedalSvg } from '../visual/medal_art.js';
@@ -97,10 +97,11 @@ export function computeMonthLabels(weeks) {
   });
 }
 
-export function buildDayStripInnerHtml(data, selectedKey, revealed = false, metric = 'fresh') {
+export function buildDayStripInnerHtml(data, selectedKey, revealed = false, metric = 'fresh', intradayOpen = false) {
   const activeMetric = normalizeHeatmapMetric(metric);
   const pillCls = (id) => `stat-pill${activeMetric === id ? ' accent' : ''}`;
   const daysMap = data.days || {};
+  const intradayBtn = `<button type="button" class="mini-jump ${intradayOpen ? 'is-active' : ''}" data-toggle-intraday="1" title="切换查看当日 24 小时日内热力分布">${uiIcon('clock', 11)} ${intradayOpen ? '收起日内' : '日内 24H'}</button>`;
   const close = '<button type="button" class="mini-jump" data-close-day>收起详情 ↑</button>';
   const selectedDay = daysMap[selectedKey] || null;
   const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -112,9 +113,181 @@ export function buildDayStripInnerHtml(data, selectedKey, revealed = false, metr
       : 1;
 
   if (!selectedDay) {
-    return `<div class="day-strip-top"><span class="muted">${escapeHtml(selectedKey)} ${selWeekday} · 0</span>${close}</div>`;
+    return `<div class="day-strip-top"><span class="muted">${escapeHtml(selectedKey)} ${selWeekday} · 0</span><div class="day-jump-btns">${intradayBtn}${close}</div></div>`;
   }
-  return `<div class="day-strip-top"><div class="day-strip-date"><strong>${escapeHtml(selectedDay.date)}</strong><span class="sec-chip">${selWeekday}</span><span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${Number(selectedDay.calls||0).toLocaleString()} 次</span><span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs??0} 场</span></div><div class="day-jump-btns">${close}${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}</div></div><div class="day-strip-pills"><span class="${pillCls('fresh')}" title="综合 = 输入 + 输出">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">综合</em></span><span class="${pillCls('input')}" title="新输入（不含缓存复用）">${uiIcon('download', 11)} ${fmtNum(selectedDay.input)} <em class="pill-k">输入</em></span><span class="${pillCls('output')}" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span><span class="${pillCls('total')}" title="吞吐 = 输入 + 缓存复用 + 输出">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span><span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span></div>${selectedDay.topConvs && selectedDay.topConvs.length ? `<div class="day-convs">${selectedDay.topConvs.slice(0, 4).map((tc, idx) => { const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100)); const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]); const dispTitle = revealed ? tc.title : `保密对话 #${idx + 1}`; return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${canInspect ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"` : ''}><div class="day-conv-row"><span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(dispTitle)}</span><span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span></div><div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div></div>`; }).join('')}</div>` : ''}`;
+  return `<div class="day-strip-top"><div class="day-strip-date"><strong>${escapeHtml(selectedDay.date)}</strong><span class="sec-chip">${selWeekday}</span><span class="ic-num" title="交互次数">${uiIcon('bolt', 11)} ${Number(selectedDay.calls||0).toLocaleString()} 次</span><span class="ic-num" title="对话数">${uiIcon('chat', 11)} ${selectedDay.convs??0} 场</span></div><div class="day-jump-btns">${intradayBtn}${close}${peakDate && selectedKey !== peakDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(peakDate)}" title="跳到巅峰日">${uiIcon('peak', 12)}</button>` : ''}${data.lastDate && selectedKey !== data.lastDate ? `<button type="button" class="mini-jump icon-only" data-day="${escapeHtml(data.lastDate)}" title="跳到今日">${uiIcon('calendar', 12)}</button>` : ''}</div></div><div class="day-strip-pills"><span class="${pillCls('fresh')}" title="综合 = 输入 + 输出">${uiIcon('bolt', 11)} ${fmtNum(selectedDay.fresh)} <em class="pill-k">综合</em></span><span class="${pillCls('input')}" title="新输入（不含缓存复用）">${uiIcon('download', 11)} ${fmtNum(selectedDay.input)} <em class="pill-k">输入</em></span><span class="${pillCls('output')}" title="生成输出">${uiIcon('output', 11)} ${fmtNum(selectedDay.output)} <em class="pill-k">输出</em></span><span class="${pillCls('total')}" title="吞吐 = 输入 + 缓存复用 + 输出">${uiIcon('throughput', 11)} ${fmtNum(selectedDay.total)} <em class="pill-k">吞吐</em></span><span class="stat-pill" title="缓存复用">${uiIcon('cache', 11)} ${fmtNum(selectedDay.cache)} <em class="pill-k">缓存</em></span></div>${selectedDay.topConvs && selectedDay.topConvs.length ? `<div class="day-convs">${selectedDay.topConvs.slice(0, 4).map((tc, idx) => { const pct = Math.max(6, Math.round((Number(tc.fresh || 0) / maxConvFresh) * 100)); const canInspect = Boolean(tc.id && data.convDetails?.[tc.id]); const dispTitle = revealed ? tc.title : `保密对话 #${idx + 1}`; return `<div class="day-conv-item ${canInspect ? 'is-clickable' : ''}" ${canInspect ? `data-conv-id="${escapeHtml(tc.id)}" tabindex="0" role="button" data-tip="点击透视本场对话模型与上下文明细" data-tip-color="#38bdf8"` : ''}><div class="day-conv-row"><span class="day-conv-name"><span class="idx">#${idx + 1}</span> ${escapeHtml(dispTitle)}</span><span class="day-conv-val"><span class="ic-num">${uiIcon('output', 10)} ${fmtNum(tc.fresh)}</span> <span class="ic-num">${uiIcon('bolt', 10)} ${tc.calls} 轮</span></span></div><div class="day-conv-track"><div class="day-conv-fill" style="width:${pct}%"></div></div></div>`; }).join('')}</div>` : ''}`;
+}
+
+function normalizeHourly24(arr) {
+  return Array.from({ length: 24 }, (_, i) => Math.max(0, Number(arr?.[i] || 0)));
+}
+
+function pickHourlySeries(src, metric) {
+  if (!src) return new Array(24).fill(0);
+  const key = metric === 'input'
+    ? 'hourlyInput'
+    : metric === 'output'
+      ? 'hourlyOutput'
+      : metric === 'total'
+        ? 'hourlyTotal'
+        : 'hourlyFresh';
+  if (Array.isArray(src[key]) && src[key].length === 24) return normalizeHourly24(src[key]);
+  if (Array.isArray(src.hourlyFresh) && src.hourlyFresh.length === 24) return normalizeHourly24(src.hourlyFresh);
+  return new Array(24).fill(0);
+}
+
+function renderIntradayHeatmapHtml(data, { state, metric, isLight }) {
+  const metricObj = HEATMAP_METRICS.find((x) => x.id === metric) || HEATMAP_METRICS[0];
+  const metricLabel = metricObj.label;
+  const chrono = data.chronotype || {};
+  const selectedKey = state.selectedDate || null;
+  const selectedDay = selectedKey ? (data.days?.[selectedKey] || null) : null;
+  const hasSelectedDay = Boolean(selectedKey);
+  const hasDayHourly = Boolean(
+    selectedDay && Array.isArray(selectedDay.hourlyCalls) && selectedDay.hourlyCalls.length === 24
+  );
+  const wantDay = hasSelectedDay && state.intradayScope !== 'all';
+  const usingDay = wantDay && hasDayHourly;
+  const staleBackendFallback = wantDay && Boolean(selectedDay) && !hasDayHourly;
+
+  const src = usingDay ? selectedDay : (wantDay && !selectedDay ? null : chrono);
+  const calls = src ? normalizeHourly24(src.hourlyCalls) : new Array(24).fill(0);
+  const fresh = src ? normalizeHourly24(src.hourlyFresh) : new Array(24).fill(0);
+  const vals = src ? pickHourlySeries(src, metric) : new Array(24).fill(0);
+
+  const hasValSignal = vals.some((v) => v > 0);
+  const series = hasValSignal ? vals : calls;
+  const maxVal = Math.max(1, ...series);
+  const totalVal = series.reduce((a, b) => a + b, 0);
+  const callsTotal = calls.reduce((a, b) => a + b, 0);
+
+  let peakHr = -1;
+  let peakV = -1;
+  for (let h = 0; h < 24; h++) {
+    const score = series[h] > 0 ? series[h] : calls[h];
+    if (score > peakV && (series[h] > 0 || calls[h] > 0)) {
+      peakV = score;
+      peakHr = h;
+    }
+  }
+  const defaultHr = peakHr >= 0 ? peakHr : 0;
+  const focusHr = state.intradayHour !== null && state.intradayHour !== undefined ? state.intradayHour : defaultHr;
+  const activeHours = series.filter((v, h) => v > 0 || calls[h] > 0).length;
+
+  const dayWeekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const selWeekday = selectedKey ? dayWeekdays[parseLocalDate(selectedKey).getDay()] : '';
+
+  let titleHtml = '';
+  if (usingDay) {
+    titleHtml = `<strong>${escapeHtml(selectedKey)}</strong><span class="sec-chip">${selWeekday}</span><span class="id-sub">当日 24H</span>`;
+  } else if (wantDay && !selectedDay) {
+    titleHtml = `<strong>${escapeHtml(selectedKey)}</strong><span class="sec-chip">${selWeekday}</span><span class="id-sub">当日无活跃记录</span>`;
+  } else {
+    titleHtml = `<strong>${escapeHtml(chrono.title || '24H 昼夜节律')}</strong><span class="id-sub">全周期汇总</span>`;
+  }
+
+  const pctDenom = Math.max(1, totalVal || callsTotal);
+  const calcPeriod = (from, to) => {
+    let s = 0;
+    let best = from;
+    let bestV = -1;
+    for (let h = from; h < to; h++) {
+      const v = totalVal > 0 ? series[h] : calls[h];
+      s += v;
+      if (v > bestV) {
+        bestV = v;
+        best = h;
+      }
+    }
+    return {
+      pct: (totalVal || callsTotal) > 0 ? Number(((s / pctDenom) * 100).toFixed(1)) : 0,
+      peak: best,
+    };
+  };
+
+  const periods = [
+    { idx: 0, ico: 'moon', lbl: '凌晨', range: '00–05', col: '#a3e635', ...calcPeriod(0, 6) },
+    { idx: 1, ico: 'sunrise', lbl: '上午', range: '06–11', col: '#fbbf24', ...calcPeriod(6, 12) },
+    { idx: 2, ico: 'sun', lbl: '下午', range: '12–18', col: '#38bdf8', ...calcPeriod(12, 19) },
+    { idx: 3, ico: 'evening', lbl: '夜晚', range: '19–23', col: '#c084fc', ...calcPeriod(19, 24) },
+  ];
+
+  const colsHtml = Array.from({ length: 24 }, (_, h) => {
+    const val = series[h];
+    const metricVal = vals[h];
+    const cVal = calls[h];
+    const isZero = val <= 0 && cVal <= 0;
+    const norm = isZero ? 0 : Math.pow(val / maxVal, 0.62);
+    const ratio = isZero ? 0 : 0.08 + 0.92 * norm;
+    const barPct = isZero ? 0 : Math.max(8, Math.round((0.10 + 0.90 * Math.pow(val / maxVal, 0.72)) * 100));
+    const pal = isZero ? null : interpolatePalette(ratio, isLight);
+    const palTop = isZero ? null : interpolatePalette(Math.min(1, ratio + 0.14), isLight);
+    const isPeak = h === peakHr;
+    const isFocus = h === focusHr;
+    const hrStart = String(h).padStart(2, '0');
+    const hrEnd = String((h + 1) % 24).padStart(2, '0');
+    const valStr = fmtNum(metricVal);
+    const callsStr = Number(cVal).toLocaleString();
+    const showTick = h % 3 === 0 || isPeak || isFocus;
+
+    const cellStyle = pal
+      ? `background:${pal.bg};border-color:${pal.border};${pal.glow ? `box-shadow:${pal.glow};` : ''}`
+      : '';
+    const fillStyle = pal
+      ? `height:${barPct}%;background:linear-gradient(180deg, ${palTop.bg}, ${pal.bg});${isPeak && pal.glow ? `box-shadow:${pal.glow};` : ''}`
+      : '';
+    const tip = isZero
+      ? `${hrStart}:00–${hrEnd}:00 · 无记录`
+      : `${hrStart}:00–${hrEnd}:00 · ${metricLabel} ${valStr} · 净耗 ${fmtNum(fresh[h])} · ${callsStr} 次${isPeak ? ' · ★ 峰值时段' : ''}`;
+
+    return `<button type="button" class="id-col${isPeak ? ' is-peak' : ''}${isFocus ? ' is-focus' : ''}${isZero ? ' is-zero' : ''}${h > 0 && h % 6 === 0 ? ' is-q-start' : ''}" data-id-hour="${h}" data-val-str="${escapeHtml(valStr)}" data-metric-lbl="${escapeHtml(metricLabel)}" data-calls-str="${escapeHtml(callsStr)}" data-tip="${escapeHtml(tip)}" data-tip-color="${pal ? escapeHtml(pal.bg) : '#3de066'}" aria-label="${escapeHtml(tip)}">
+      <span class="id-bar-track"><span class="id-bar-fill" style="${fillStyle}">${isPeak ? '<i class="id-peak-gem" aria-hidden="true"></i>' : ''}</span></span>
+      <span class="id-heat-cell" style="${cellStyle}"></span>
+      <span class="id-hr-lbl${showTick ? ' is-tick' : ''}">${showTick ? hrStart : ''}</span>
+    </button>`;
+  }).join('');
+
+  const fStart = String(focusHr).padStart(2, '0');
+  const fEnd = String((focusHr + 1) % 24).padStart(2, '0');
+  const scopeSwitchHtml = hasSelectedDay
+    ? `<div class="id-scope-switch" role="tablist" aria-label="日内视图范围">
+        <button type="button" class="id-scope-btn ${state.intradayScope !== 'all' ? 'active' : ''}" role="tab" aria-selected="${state.intradayScope !== 'all' ? 'true' : 'false'}" data-intraday-scope="day">当日</button>
+        <button type="button" class="id-scope-btn ${state.intradayScope === 'all' ? 'active' : ''}" role="tab" aria-selected="${state.intradayScope === 'all' ? 'true' : 'false'}" data-intraday-scope="all">全周期</button>
+      </div>`
+    : '';
+
+  return `<div class="intraday-panel" data-intraday-panel="1" data-default-hr="${defaultHr}">
+    <div class="intraday-head">
+      <div class="intraday-title-wrap">
+        <span class="id-badge-ico">${uiIcon('clock', 12)}</span>
+        <div class="id-title-line">${titleHtml}</div>
+        ${peakHr >= 0 ? `<span class="sec-chip accent">${uiIcon('peak', 10)} 峰值 ${String(peakHr).padStart(2, '0')}:00</span>` : ''}
+        <span class="sec-chip">${activeHours}/24h</span>
+        ${staleBackendFallback ? '<span class="sec-chip" title="重新加载插件会话后即可读取单日 24 小时统计">重开面板可看单日 · 暂示全周期</span>' : ''}
+        ${!hasSelectedDay ? '<span class="id-hint">点选上方日历格子可看单日 24H</span>' : ''}
+      </div>
+      <div class="intraday-right">
+        ${scopeSwitchHtml}
+        <div class="intraday-readout" data-intraday-readout="1">
+          <span class="idr-time">${fStart}:00–${fEnd}:00</span>
+          ${focusHr === peakHr ? '<span class="idr-pk">峰值</span>' : ''}
+          <span class="idr-val">${escapeHtml(fmtNum(vals[focusHr]))} <small>${escapeHtml(metricLabel)}</small></span>
+          <span class="idr-calls">${Number(calls[focusHr] || 0).toLocaleString()} 次</span>
+        </div>
+      </div>
+    </div>
+    <div class="intraday-grid" role="group" aria-label="24小时日内能量热力分布">${colsHtml}</div>
+    <div class="intraday-periods">
+      ${periods
+        .map(
+          (p) => `<button type="button" class="id-period-pill${state.intradayPhase === p.idx ? ' is-active' : ''}" data-id-phase="${p.idx}" data-phase-peak="${p.peak}" style="--ph-col:${p.col}" title="悬停高亮 ${p.lbl} (${p.range})，点击锁定峰值 ${String(p.peak).padStart(2, '0')}:00">
+            <span class="idp-top"><span class="idp-ico">${uiIcon(p.ico, 11)}</span><span class="idp-lbl">${p.lbl}</span><small class="idp-rng">${p.range}</small><strong>${p.pct.toFixed(1)}%</strong></span>
+            <span class="idp-bar"><i style="width:${p.pct > 0 ? Math.max(4, Math.min(100, p.pct)) : 0}%"></i></span>
+          </button>`
+        )
+        .join('')}
+    </div>
+  </div>`;
 }
 
 export function renderHeatmapSection(data, { state }) {
@@ -213,9 +386,11 @@ export function renderHeatmapSection(data, { state }) {
   `;
 
   const revealed = isModuleRevealed(state, 'sec-heatmap');
+  const intradayOpen = Boolean(state.intradayOpen);
+  const intradayHtml = intradayOpen ? renderIntradayHeatmapHtml(data, { state, metric, isLight }) : '';
   const dayHtml = !selectedKey ? '' : `
     <div class="day-strip">
-      ${buildDayStripInnerHtml(data, selectedKey, revealed, metric)}
+      ${buildDayStripInnerHtml(data, selectedKey, revealed, metric, intradayOpen)}
     </div>
   `;
 
@@ -236,6 +411,7 @@ export function renderHeatmapSection(data, { state }) {
           </div>
         </div>
         <div class="head-controls">
+          <button type="button" class="hm-intraday-btn ${intradayOpen ? 'active' : ''}" data-toggle-intraday="1" aria-pressed="${intradayOpen ? 'true' : 'false'}" title="切换日内 24 小时热力分布（支持点选单日或全周期）">${uiIcon('clock', 12)}<span>日内热力</span></button>
           <div class="range-switch" data-seg-id="hm-metric" role="tablist" aria-label="热力图指标维度">
             ${metricOptions
               .map(
@@ -257,6 +433,7 @@ export function renderHeatmapSection(data, { state }) {
 
       <div class="heatmap-split">
         ${matrixHtml}
+        ${intradayHtml}
         ${dayHtml}
       </div>
     </section>
@@ -286,6 +463,15 @@ function fmtDelta(b) {
   return Number.isInteger(d) ? String(d) : String(Number(d.toFixed(2)));
 }
 
+export function computeMedalCols(containerWidth) {
+  const w = Number(containerWidth || 0);
+  if (w <= 0) return 5;
+  const gap = w <= 640 ? 9 : 11;
+  const minCard = w <= 640 ? 154 : 175;
+  const inner = Math.max(200, w - 32);
+  return Math.max(2, Math.min(6, Math.floor((inner + gap) / (minCard + gap))));
+}
+
 export function renderAchievementsSection(data, { state }) {
   const badges = Array.isArray(data.achievements) ? data.achievements : [];
   if (!badges.length) return '';
@@ -306,6 +492,22 @@ export function renderAchievementsSection(data, { state }) {
   const activeCat = state.medalCategory || 'all';
   const ordered = getFilteredSortedMedals(badges, pinnedIds);
   const filtered = activeCat === 'all' ? ordered : ordered.filter((b) => b.category === activeCat);
+  const cols = Number(state.medalCols || 0) > 0
+    ? Number(state.medalCols)
+    : computeMedalCols(
+        typeof document !== 'undefined'
+          ? (document.getElementById('sec-medals')?.clientWidth ||
+             document.querySelector('.shell-main')?.clientWidth ||
+             (typeof window !== 'undefined' ? window.innerWidth : 960))
+          : 960
+      );
+  const perPage = cols * 2;
+  const totalFiltered = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / perPage));
+  const page = Math.min(totalPages, Math.max(1, Number(state.medalPage || 1)));
+  const startIdx = (page - 1) * perPage;
+  const pageItems = filtered.slice(startIdx, startIdx + perPage);
+  const endIdx = startIdx + pageItems.length;
 
   const catKeys = ['all', ...Object.keys(MEDAL_CAT_META).filter((k) => badges.some((b) => b.category === k))];
   const catFilterHtml = expanded
@@ -319,9 +521,26 @@ export function renderAchievementsSection(data, { state }) {
         .join('')}</div>`
     : '';
 
+  const pagerHtml =
+    expanded && totalPages > 1
+      ? `<nav class="medal-pager" aria-label="勋章分页">
+          <span class="medal-page-info">第 ${startIdx + 1}–${endIdx} / ${totalFiltered} 枚</span>
+          <div class="medal-page-nums">
+            <button type="button" class="medal-pg-btn" data-medal-page="${page - 1}" ${page <= 1 ? 'disabled' : ''} title="上一页">${uiIcon('chevL', 12)}</button>
+            ${Array.from({ length: totalPages }, (_, i) => {
+              const p = i + 1;
+              return `<button type="button" class="medal-pg-btn ${p === page ? 'active' : ''}" data-medal-page="${p}" ${p === page ? 'aria-current="page"' : ''}>${p}</button>`;
+            }).join('')}
+            <button type="button" class="medal-pg-btn" data-medal-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''} title="下一页">${uiIcon('chevR', 12)}</button>
+          </div>
+        </nav>`
+      : expanded
+        ? `<span class="medal-page-info">共 ${totalFiltered} 枚</span>`
+        : '';
+
   const gridHtml = expanded
-    ? `${catFilterHtml}<div class="medal-grid">
-        ${filtered
+    ? `${catFilterHtml}<div class="medal-grid" style="--medal-cols:${cols}">
+        ${pageItems
           .map((b) => {
             const lv = Number(b.level || 0);
             const maxLv = Number(b.maxLevel || 10);
@@ -354,7 +573,7 @@ export function renderAchievementsSection(data, { state }) {
           })
           .join('')}
       </div>
-      <div class="medal-more-wrap"><button type="button" class="btn subtle medal-more-btn" id="btn-medals-expand-foot">收起为紧凑陈列栏 ▴</button></div>`
+      <div class="medal-foot-bar">${pagerHtml}<button type="button" class="btn subtle medal-more-btn" id="btn-medals-expand-foot">收起为紧凑陈列栏 ▴</button></div>`
     : '';
 
   return `

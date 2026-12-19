@@ -42,11 +42,10 @@ import {
   renderKpiSection,
   buildRadarInspectorHtml,
   renderPulseRadarSection,
-  buildHourlyFocusHtml,
-  renderHourlySection,
 } from './components/kpi_pulse.js';
 import {
   applyLiveGranularityDom,
+  computeMedalCols,
   normalizeHeatmapMetric,
   renderHeatmapSection,
   renderAchievementsSection,
@@ -57,9 +56,7 @@ import {
   renderLangDnaRibbon,
   bindLanguageZoo,
   renderBattlegroundsCard,
-  renderWeeklyTrendsCard,
   bindBattlePileCanvas,
-  bindElementTrendsEvents,
   generatePosterCanvas,
   renderPosterModal,
 } from './components/engineering.js';
@@ -82,8 +79,7 @@ import {
 import { renderStoriesModal } from './components/stories_modal.js';
 import { renderUpdateModal, resolveInstallCommand } from './components/update_modal.js';
 import { renderLiveSection, renderLiveInner, renderLiveStageHtml } from './components/live_cockpit.js';
-import { bindCurveInteractions } from './visual/live_curve_chart.js';
-import { bindRhythmStages } from './visual/rhythm_stage.js';
+import { bindCurveInteractions, flyCurve } from './visual/live_curve_chart.js';
 import { setSceneHostSurface, setSceneModalBlocked } from './visual/scene.js';
 import { initStageResizers } from './utils/stage_resize.js';
 
@@ -92,7 +88,20 @@ const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
 const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 
 const HM_METRIC_LS_KEY = 'ag-token-heatmap:hm-metric';
+const HM_INTRADAY_LS_KEY = 'ag-token-heatmap:hm-intraday';
 const ARS_DOCK_LS_KEY = 'ag-token-heatmap:arsenal-dock-collapsed';
+function readLocalIntradayOpen() {
+  try {
+    return localStorage.getItem(HM_INTRADAY_LS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function writeLocalIntradayOpen(v) {
+  try {
+    localStorage.setItem(HM_INTRADAY_LS_KEY, v ? '1' : '0');
+  } catch {}
+}
 function readLocalArsenalDockCollapsed() {
   try {
     return localStorage.getItem(ARS_DOCK_LS_KEY) === '1';
@@ -147,12 +156,18 @@ const state = {
   flipError: '',
   medalsExpanded: false,
   medalCategory: 'all',
+  medalPage: 1,
+  medalCols: 0,
   pinnedBadges: readPinnedBadges(),
   pinnedDirty: false,
   collapsedSections: readLocalCollapsedSections(),
   collapseDirty: false,
   selectedBadgeId: null,
   selectedHour: null,
+  intradayOpen: readLocalIntradayOpen(),
+  intradayScope: 'day',
+  intradayHour: null,
+  intradayPhase: null,
   maskedModules: new Set(),
   sessionRevealed: true,
   badgeRevealed: true,
@@ -163,7 +178,8 @@ const state = {
   posterCanvas: null,
   posterLayout: 'portrait',
   posterTheme: 'dark',
-  posterPrivacy: false,
+  posterPrivacy: true,
+  posterEdition: null,
   posterAnnual: false,
   activeRadarKey: '',
   kpiStep: 0,
@@ -200,7 +216,7 @@ const state = {
 };
 let _playedPileDropSeq = 0;
 let _battlePileCtrl = null;
-let _rhythmCtrl = null;
+let _medalResizeObs = null;
 let _lastLiveFingerprint = '';
 
 function buildLiveFingerprint(payload, selectedId) {
@@ -482,9 +498,7 @@ function renderCockpitNav() {
     ['sec-insights', '等效金库'],
     ...(state.data?.languages?.length || state.data?.actionBreakdown?.length || state.data?.workDomains?.length ? [['sec-lang-dna', '语言动物园']] : []),
     ['sec-engineering', '星海×曲线'],
-    ['sec-eng-trends-wrap', '元素展柜'],
     ...(state.data?.achievements?.length ? [['sec-medals', '成就殿堂']] : []),
-    ['sec-rhythm', '作息节律'],
   ];
   const cur = state.activeSection || 'kpi-bar';
   const collapsedCnt = (state.collapsedSections || []).length;
@@ -544,8 +558,6 @@ function syncUpdateButton(){
 }
 
 function render() {
-  _rhythmCtrl?.dispose?.();
-  _rhythmCtrl = null;
   const root = document.getElementById('app');
   if (!root) return;
 
@@ -603,12 +615,7 @@ function render() {
           <div id="sec-eng-convs-wrap">${renderBattlegroundsCard(data, { state, effectiveTheme: effTheme })}</div>
           ${renderLiveSection(data, state)}
         </div>
-        <div id="sec-eng-trends-wrap">${renderWeeklyTrendsCard(data, { state })}</div>
         <div id="sec-medals-wrap">${renderAchievementsSection(data, { state })}</div>
-
-        <div id="sec-rhythm">
-          ${renderHourlySection(data, { state })}
-        </div>
       </main>
     </div>
     <div id="ag-toast" class="ag-toast" role="status" aria-live="polite"></div>
@@ -779,10 +786,6 @@ const _MOD_RENDERERS = {
     rerenderSection('sec-eng-convs-wrap', renderBattlegroundsCard(d, { state, effectiveTheme: resolveEffectiveTheme() }), d, (wrap, dd) => {
       bindBattlegroundsEvents(wrap, dd, { playDrop: false });
     }),
-  'sec-eng-trends': (d) =>
-    rerenderSection('sec-eng-trends-wrap', renderWeeklyTrendsCard(d, { state }), d, (wrap, dd) => {
-      bindElementTrendsEvents(wrap, dd, { state, onModeChange: () => _MOD_RENDERERS['sec-eng-trends'](dd) });
-    }),
   'sec-live': (d) => d && rerenderSection('sec-live', renderLiveInner(d, state), d, bindLiveEvents),
 };
 
@@ -808,7 +811,7 @@ function trackAnimationVisibility(){
   for(const el of tracked)if(!el.isConnected){
     motionObserver.unobserve(el);tracked.delete(el);inView.delete(el);
   }
-  for(const el of document.querySelectorAll('#sec-eng-trends,#sec-live,#sec-medals,#sec-rhythm,#kpi-bar')){
+  for(const el of document.querySelectorAll('#sec-live,#sec-medals,#kpi-bar')){
     if(tracked.has(el))continue;
     tracked.add(el);motionObserver.observe(el);
   }
@@ -859,6 +862,9 @@ function bindEyeEvents(scope, data) {
 
 function selectDayPartial(data, dayKey) {
   state.selectedDate = dayKey || null;
+  if (state.selectedDate) state.intradayScope = 'day';
+  state.intradayHour = null;
+  state.intradayPhase = null;
   rerenderHeatmap(data);
 }
 
@@ -871,6 +877,104 @@ function bindHeatmapEvents(scope, data) {
       selectDayPartial(data, el.matches('.sq') && state.selectedDate===key ? null : key);
     });
   });
+  scope.querySelectorAll('[data-toggle-intraday]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.intradayOpen = !state.intradayOpen;
+      writeLocalIntradayOpen(state.intradayOpen);
+      if (state.intradayOpen) {
+        state.intradayScope = state.selectedDate ? 'day' : 'all';
+        state.intradayHour = null;
+        state.intradayPhase = null;
+      }
+      rerenderHeatmap(data);
+    });
+  });
+  scope.querySelectorAll('[data-intraday-scope]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = btn.getAttribute('data-intraday-scope') === 'all' ? 'all' : 'day';
+      if (next === state.intradayScope) return;
+      state.intradayScope = next;
+      state.intradayHour = null;
+      state.intradayPhase = null;
+      rerenderHeatmap(data);
+    });
+  });
+
+  const panel = scope.querySelector('[data-intraday-panel]');
+  if (panel) {
+    const readoutEl = panel.querySelector('[data-intraday-readout]');
+    const cols = [...panel.querySelectorAll('[data-id-hour]')];
+    const phaseBtns = [...panel.querySelectorAll('[data-id-phase]')];
+    const defaultHr = Number(panel.getAttribute('data-default-hr') || 0);
+    const phaseRanges = [[0, 5], [6, 11], [12, 18], [19, 23]];
+
+    const showReadoutForCol = (col) => {
+      if (!col || !readoutEl) return;
+      const h = Number(col.getAttribute('data-id-hour') || 0);
+      const valStr = col.getAttribute('data-val-str') || '0';
+      const metricLbl = col.getAttribute('data-metric-lbl') || '综合';
+      const callsStr = col.getAttribute('data-calls-str') || '0';
+      const isPk = col.classList.contains('is-peak');
+      const hrSpan = `${String(h).padStart(2, '0')}:00–${String((h + 1) % 24).padStart(2, '0')}:00`;
+      readoutEl.innerHTML = `<span class="idr-time">${hrSpan}</span>${isPk ? '<span class="idr-pk">峰值</span>' : ''}<span class="idr-val">${escapeHtml(valStr)} <small>${escapeHtml(metricLbl)}</small></span><span class="idr-calls">${escapeHtml(callsStr)} 次</span>`;
+    };
+
+    const syncHourFocus = (hr) => {
+      cols.forEach((c) => c.classList.toggle('is-focus', Number(c.getAttribute('data-id-hour')) === hr));
+      showReadoutForCol(cols.find((c) => Number(c.getAttribute('data-id-hour')) === hr) || cols[0]);
+    };
+
+    const applyPhaseHighlight = (pIdx) => {
+      const hasPhase = pIdx !== null && pIdx !== undefined && pIdx >= 0 && pIdx < 4;
+      const [lo, hi] = hasPhase ? phaseRanges[pIdx] : [-1, -1];
+      cols.forEach((c) => {
+        const h = Number(c.getAttribute('data-id-hour'));
+        c.classList.toggle('is-phase-hi', hasPhase && h >= lo && h <= hi);
+      });
+      phaseBtns.forEach((b) => {
+        const bi = Number(b.getAttribute('data-id-phase'));
+        b.classList.toggle('is-active', hasPhase && bi === pIdx);
+      });
+    };
+
+    cols.forEach((col) => {
+      col.addEventListener('pointerenter', () => showReadoutForCol(col));
+      col.addEventListener('focus', () => showReadoutForCol(col));
+      col.addEventListener('click', () => {
+        const h = Number(col.getAttribute('data-id-hour'));
+        state.intradayHour = state.intradayHour === h ? null : h;
+        syncHourFocus(state.intradayHour ?? defaultHr);
+      });
+    });
+
+    const grid = panel.querySelector('.intraday-grid');
+    grid?.addEventListener('pointerleave', () => {
+      syncHourFocus(state.intradayHour ?? defaultHr);
+    });
+
+    phaseBtns.forEach((btn) => {
+      const pIdx = Number(btn.getAttribute('data-id-phase'));
+      btn.addEventListener('pointerenter', () => applyPhaseHighlight(pIdx));
+      btn.addEventListener('pointerleave', () => applyPhaseHighlight(state.intradayPhase));
+      btn.addEventListener('click', () => {
+        if (state.intradayPhase === pIdx) {
+          state.intradayPhase = null;
+          state.intradayHour = null;
+          applyPhaseHighlight(null);
+          syncHourFocus(defaultHr);
+          return;
+        }
+        state.intradayPhase = pIdx;
+        const pk = Number(btn.getAttribute('data-phase-peak'));
+        state.intradayHour = Number.isFinite(pk) ? pk : defaultHr;
+        applyPhaseHighlight(pIdx);
+        syncHourFocus(state.intradayHour);
+      });
+    });
+  }
+
   scope.querySelectorAll('[data-hm-metric]').forEach((el) => {
     el.addEventListener('click', () => {
       const m = normalizeHeatmapMetric(el.getAttribute('data-hm-metric'));
@@ -1006,8 +1110,9 @@ function toggleCurveReplay(data) {
   // Keep the full axes and one SVG in memory. Clip just the series as it grows.
   const group=graph.querySelector('.curve-reveal')||graph;
   const animation=group.animate([{clipPath:'inset(0 100% 0 0)'},{clipPath:'inset(0 0% 0 0)'}],
-    {duration:3000,easing:'linear'});
+    {duration:5600,easing:'linear'});
   replayAnimation=animation;
+  flyCurve(graph,animation);
   animation.onfinish=()=>{
     if(replayAnimation!==animation)return;
     stopCurveReplay();rerenderLiveStageOnly(state.data||data);
@@ -1399,32 +1504,6 @@ function bindLiveEvents(scope, data) {
   bindLiveStageEvents(scope.querySelector('.live-stage') || scope, data);
 }
 
-function selectHourPartial(data, hr, { force = false } = {}) {
-  const chrono = data.chronotype || {};
-  const hourlyCalls = Array.isArray(chrono.hourlyCalls) ? chrono.hourlyCalls : new Array(24).fill(0);
-  const hourlyFresh = Array.isArray(chrono.hourlyFresh) ? chrono.hourlyFresh : new Array(24).fill(0);
-  const peakHr = hourlyCalls.indexOf(Math.max(...hourlyCalls));
-
-  state.selectedHour = !force && state.selectedHour === hr ? null : hr;
-  const focusHr = state.selectedHour !== null && state.selectedHour !== undefined ? state.selectedHour : peakHr;
-
-  document.querySelectorAll('.hr-col[data-hour]').forEach((col) => {
-    col.classList.toggle('active', Number(col.getAttribute('data-hour')) === focusHr);
-  });
-  document.querySelectorAll('.rhythm-phases .phase-pod').forEach((btn, idx) => {
-    const ranges = [[0, 5], [6, 11], [12, 18], [19, 23]];
-    const [lo, hi] = ranges[idx] || [0, 23];
-    btn.classList.toggle('is-active', focusHr >= lo && focusHr <= hi);
-  });
-  _rhythmCtrl?.syncFocus?.();
-  const focusBar = document.getElementById('hourly-focus-bar');
-  if (focusBar) {
-    focusBar.innerHTML = buildHourlyFocusHtml(focusHr, peakHr, hourlyCalls, hourlyFresh);
-    upgradeNativeTooltips(focusBar);
-  }
-  hideSmartTooltip(true);
-}
-
 function rerenderMedals(data) {
   const wrap = document.getElementById('sec-medals-wrap');
   if (!wrap) return;
@@ -1437,8 +1516,32 @@ function rerenderMedals(data) {
 
 function bindMedalEvents(scope, data) {
   if (!scope) return;
+  _medalResizeObs?.disconnect();
+  _medalResizeObs = null;
+  const sec = scope.querySelector('#sec-medals') || document.getElementById('sec-medals');
+  if (sec && state.medalsExpanded && typeof ResizeObserver !== 'undefined') {
+    const measured = computeMedalCols(sec.clientWidth);
+    if (measured > 0 && measured !== state.medalCols) {
+      state.medalCols = measured;
+    }
+    _medalResizeObs = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect?.width || sec.clientWidth;
+      const nextCols = computeMedalCols(w);
+      if (state.medalsExpanded && nextCols !== state.medalCols) {
+        state.medalCols = nextCols;
+        rerenderMedals(data);
+      }
+    });
+    _medalResizeObs.observe(sec);
+  }
   const toggleExpand = () => {
     state.medalsExpanded = !state.medalsExpanded;
+    if (state.medalsExpanded) {
+      const host = document.getElementById('sec-medals') || document.querySelector('.shell-main');
+      state.medalCols = computeMedalCols(host?.clientWidth || window.innerWidth);
+    } else {
+      state.medalPage = 1;
+    }
     rerenderMedals(data);
   };
   scope.querySelector('#btn-medals-expand')?.addEventListener('click', toggleExpand);
@@ -1448,7 +1551,21 @@ function bindMedalEvents(scope, data) {
       const cat = btn.getAttribute('data-medal-cat') || 'all';
       if (cat === (state.medalCategory || 'all')) return;
       state.medalCategory = cat;
+      state.medalPage = 1;
       rerenderMedals(data);
+    });
+  });
+  scope.querySelectorAll('[data-medal-page]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextPage = Math.max(1, Number(btn.getAttribute('data-medal-page') || 1));
+      if (nextPage === Number(state.medalPage || 1)) return;
+      state.medalPage = nextPage;
+      rerenderMedals(data);
+      const tabs = document.querySelector('#sec-medals .medal-cat-tabs');
+      if (tabs) {
+        const top = tabs.getBoundingClientRect().top;
+        if (top < 64) tabs.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     });
   });
   scope.querySelectorAll('[data-badge-id]').forEach((el) => {
@@ -1495,14 +1612,23 @@ function bindArsenalDockToggle(scope) {
   });
 }
 
+async function openPoster(data) {
+  state.posterEdition??=Math.min(window.innerWidth,window.innerHeight)<600?'phone':'detail';
+  try {
+    state.posterCanvas = await generatePosterCanvas(data, { state });
+    state.storiesOpen = false;
+    renderModals();
+  } catch (e) {
+    state.errorMsg = `生成海报失败：${e?.message || e}`;
+    render();
+  }
+}
+
 function bindEvents(data) {
   initStageResizers(document.getElementById('app') || document);
   bindArsenalDockToggle(document);
   bindHeatmapEvents(document.getElementById('sec-heatmap-wrap'), data);
   bindEyeEvents(document.getElementById('app'), data);
-  document.querySelectorAll('[data-hour]').forEach((el) => {
-    el.addEventListener('click', () => selectHourPartial(data, Number(el.getAttribute('data-hour'))));
-  });
   bindMedalEvents(document.getElementById('sec-medals-wrap'), data);
   document.getElementById('btn-refresh')?.addEventListener('click', () => refresh(state.windowDays, { manual: true }));
   document.getElementById('btn-update')?.addEventListener('click', () => {
@@ -1513,15 +1639,7 @@ function bindEvents(data) {
       checkPluginUpdate(true, false);
     }
   });
-  document.getElementById('btn-export-png')?.addEventListener('click', () => {
-    try {
-      state.posterCanvas = generatePosterCanvas(data, { state });
-      renderModals();
-    } catch (e) {
-      state.errorMsg = `生成海报失败：${e?.message || e}`;
-      render();
-    }
-  });
+  document.getElementById('btn-export-png')?.addEventListener('click', () => openPoster(data));
 
   document.querySelectorAll('[data-theme-set]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -1538,15 +1656,7 @@ function bindEvents(data) {
   const engConvsEl = document.getElementById('sec-eng-convs-wrap');
   const shouldDropPile = state.pileDropSeq !== _playedPileDropSeq;
   bindBattlegroundsEvents(engConvsEl, data, { playDrop: shouldDropPile });
-  bindElementTrendsEvents(document.getElementById('sec-eng-trends-wrap'), data, {
-    state,
-    onModeChange: () => _MOD_RENDERERS['sec-eng-trends'](data),
-  });
   bindLiveEvents(document.getElementById('sec-live'), data);
-  _rhythmCtrl = bindRhythmStages(document.getElementById('sec-rhythm'), data, {
-    state,
-    onSelectHour: (hr, opts) => selectHourPartial(data, hr, opts),
-  });
   bindLanguageZoo(document);
   if (data?.liveSessions) {
     _lastLiveFingerprint = buildLiveFingerprint(data.liveSessions, state.liveSelectedId || data.liveSessions.selectedId || '');
@@ -1803,11 +1913,7 @@ function bindModalEvents(data) {
   });
   document.getElementById('btn-flip-open')?.addEventListener('click', () => launchFlipbook(false));
   document.getElementById('btn-flip-share')?.addEventListener('click', () => launchFlipbook(true));
-  document.getElementById('btn-story-to-poster')?.addEventListener('click', () => {
-    state.storiesOpen = false;
-    state.posterCanvas = generatePosterCanvas(data, { state });
-    renderModals();
-  });
+  document.getElementById('btn-story-to-poster')?.addEventListener('click', () => openPoster(data));
 
   const closeSession = () =>
     closeModalWithMotion('session-backdrop', () => {
@@ -1991,7 +2097,7 @@ function resetSnapshotState(next, external) {
   });
   if (external) {
     clearTimeout(prefsSaveTimer);
-    Object.assign(state,{selectedDate:null,selectedHour:null,rangeMode:'auto',wtProgress:1,langRibbonExpanded:false});
+    Object.assign(state,{selectedDate:null,selectedHour:null,intradayHour:null,intradayPhase:null,rangeMode:'auto',wtProgress:1,langRibbonExpanded:false});
     if (next.prefs?.saved) {
       Object.assign(state,{prefsDirty:false,themeDirty:false,collapseDirty:false,pinnedDirty:false});
     }
@@ -2037,11 +2143,11 @@ function startKpiTicker() {
     document.querySelectorAll('.kpi-cell[data-kpi-idx]').forEach((cell) => {
       const idx = Number(cell.getAttribute('data-kpi-idx'));
       const item = defs[idx];
-      if (!item || item.slides.length <= 1) return;
-      const slideIdx = getKpiSlideIdx(idx, item.slides.length, state.kpiStep);
+      if (!item || item.slideCount <= 1) return;
+      const slideIdx = getKpiSlideIdx(idx, item.slideCount, state.kpiStep);
       setTimeout(() => {
         if (!cell.isConnected) return;
-        transitionKpiCell(cell, item.slides[slideIdx]);
+        transitionKpiCell(cell, item.slideAt(slideIdx));
       }, idx * 90);
     });
   }, 3600);

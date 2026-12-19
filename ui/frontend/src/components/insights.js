@@ -21,7 +21,7 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
   // Spoiler-free: ONLY show already-reached tiers (just like World Tree's 已达高度!)
   const reached = VAULT_MILESTONES.filter((m) => total >= m.minUsd);
   const milestoneHtml = reached.length
-    ? `<span class="vault-ms-prefix">已达形态</span>` +
+    ? `<span class="vault-ms-prefix">里程碑</span>` +
       reached
         .map((m) => {
           const isCur = vm.tier.minUsd === m.minUsd;
@@ -29,7 +29,7 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
           return `<button type="button" class="vault-ms-btn is-reached ${isCur ? 'is-current' : ''}" data-vault-milestone="${m.minUsd}" style="--ms-col:${m.color}" title="回看已达成 · Lv.${m.level} ${m.label} (${usdLbl})"><span class="vault-ms-ico">${m.icon}</span><span class="vault-ms-name">${m.short}</span></button>`;
         })
         .join('')
-    : '<span class="vault-ms-prefix">累计满 $1 解锁首阶形态</span>';
+    : '<span class="vault-ms-prefix"></span>';
 
   return `<section id="sec-insights" class="insights-single">
     <section class="surface" data-mod-id="sec-insights-brief">
@@ -47,21 +47,18 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
           ${ch.totalCheckpoints != null ? `<span>压缩 <b>${Number(ch.totalCheckpoints).toLocaleString()} 次</b></span>` : ''}
         </div>
         <div class="cash-vault-stage" data-cash-vault>
-          <canvas class="cash-vault-canvas" data-cash-canvas aria-label="总额折算为 ${escapeHtml(vm.wealth.summaryText)}"></canvas>
+          <canvas class="cash-vault-canvas" data-cash-canvas aria-label="等效金额逐张叠钞"></canvas>
           <div class="cash-vault-top">
             <div class="vault-hud-left">
-              <div class="vault-tier-wrap">
-                <span class="vault-tier-pill" data-vault-tier style="--tier-col:${vm.tier.color}">${escapeHtml(vm.tierBadge)} · 填舱 ${vm.fillPct}%</span>
-                <span class="vault-fill-track"><span class="vault-fill-bar" data-vault-fillbar style="width:${Math.max(total > 0 ? 3 : 0, vm.fillPct)}%"></span></span>
-              </div>
-              <span class="cash-bill-pill" data-vault-breakdown>${escapeHtml(vm.wealth.summaryText)}</span>
+              <strong data-vault-value></strong>
+              <span class="cash-bill-pill" data-vault-breakdown></span>
             </div>
             <div class="vault-hud-right">
-              <span class="cash-fired-pill" data-vault-replay-banner hidden></span>
-              ${total >= 1 ? '<button type="button" class="vault-ctrl-btn is-primary" data-vault-replay title="从 $0 回放至今的堆金历程">▶ 演出堆金</button>' : ''}
+              <button type="button" class="vault-ctrl-btn" data-note-speed aria-label="切换叠钞速度">1×</button>
+              ${total >= 1 ? '<button type="button" class="vault-ctrl-btn is-primary" data-vault-replay title="从零开始逐张叠钞">▶ 逐张叠钞</button>' : ''}
             </div>
           </div>
-          <div class="vault-bottom-hint">点击画布触发金潮喷涌 · 拖动下方进度条自由回看堆金过程</div>
+          <button type="button" class="vault-ctrl-btn reset-money-cam" data-cash-view title="拖动钞票转动视角">↺ 复位</button>
         </div>
         <div class="vault-growth-dock">
           <div class="vault-rail-row">
@@ -72,7 +69,7 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
           <div class="vault-ms-row">
             <div class="vault-ms-list">${milestoneHtml}</div>
             <div class="vault-ms-right">
-              <span class="vault-rail-status" data-vault-rail-label></span>
+              
               <button type="button" class="vault-reset-btn" data-vault-reset hidden>回到当前</button>
             </div>
           </div>

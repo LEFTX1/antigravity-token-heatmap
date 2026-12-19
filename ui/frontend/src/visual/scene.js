@@ -412,13 +412,20 @@ export function scene(el, paint, dispose = () => {}, fps = 60, ambientFps = 30, 
   }
 
   function resizeBuffer() {
-    const cap = el.dataset.gl ? 1.15 : el.classList.contains('cash-vault-canvas') ? 1 : 1.25;
-    const d = Math.min(cap, window.devicePixelRatio || 1, 1440 / Math.max(1, w));
+    // Render small details above CSS resolution. Bound pixel area as well
+    // as width, particularly for tall stages and very wide desktop windows.
+    const vault = el.hasAttribute('data-cash-canvas');
+    const pixelBudget = vault ? 4350000 : el.dataset.gl ? 2400000 : 2050000;
+    const d = Math.min(vault ? 3 : 2.25, Math.max(vault ? 2.25 : 1.55, window.devicePixelRatio || 1),
+      Math.sqrt(pixelBudget / Math.max(1, w*h)), (vault ? 4096 : 3072)/Math.max(1,w,h));
     needsSize = false;
     const width = Math.max(1, Math.round(d * w)), height = Math.max(1, Math.round(d * h));
     if (el.width !== width) el.width = width;
     if (el.height !== height) el.height = height;
-    if (!el.dataset.gl) el.getContext('2d')?.setTransform(el.width / w, 0, 0, el.height / h, 0, 0);
+    if (!el.dataset.gl) {
+      const c=el.getContext('2d');
+      if(c){ c.setTransform(el.width/w,0,0,el.height/h,0,0); c.imageSmoothingQuality='high'; }
+    }
   }
 
   function rate(now) {

@@ -28,7 +28,7 @@ export function identity(id){
   h=Math.imul(h^(h>>>15),0x846ca68b);
   return (h^(h>>>16))>>>0;
 }
-export function surface(p,n){
+export function surface(p,n,unlit=false){
   const c=bitmap(n,n),im=c.createImageData(n,n),d=im.data;
   const art=identity(p.id),rng=random(art);
   const pal=pigments[p.type*6+art%6],a=(art>>>6&127)*1024,b=(art>>>13&127)*1024;
@@ -67,13 +67,16 @@ export function surface(p,n){
     const idx=t|0,shade=-.76*x+.46*y+.37*z;
     // Half-vector highlight over open sea, emissive coastlines on the dark side.
     const sea=p.type===0&&h<edge;
-    const glint=sea?(1-cloud)*Math.pow(Math.max(0,-.456*x+.274*y+.846*z),64):0;
-    const lights=p.type===0&&!sea&&shade<0&&h-edge<.056&&fine>.62?(fine-.62)*2.85:0;
+    const glint=sea&&!unlit?(1-cloud)*Math.pow(Math.max(0,-.456*x+.274*y+.846*z),64):0;
+    const lights=!unlit&&p.type===0&&!sea&&shade<0&&h-edge<.056&&fine>.62?(fine-.62)*2.85:0;
     const frost=p.type===2?Math.max(0,1-50*Math.abs(local-.48))*Math.max(0,shade):0;
-    const light=.09+Math.pow(Math.max(0,shade),.68),rim=(1-z)**2.6*(.4+Math.max(shade,0));
+    // Small-scale albedo, cloud shadow and a continuous twilight terminator.
+    const micro=n>96 ? sample(b,73*x+local*2,79*y+q*2)-.5 : 0;
+    const diffuse=Math.max(0,shade+(gas?.04:.17)*micro);
+    const light=unlit?(.7+.36*z)*(1+.24*micro):.085+Math.pow(diffuse,.68)*(1+(gas?.07:.21)*micro),rim=unlit?0:(1-z)**2.6*(.4+Math.max(shade,0));
     for(let m=0;m<3;m++){
       const col=pal[idx][m]+(pal[idx+1][m]-pal[idx][m])*(t-idx);
-      d[(j*n+i)*4+m]=(col*tint[m]*(1-cloud)+245*cloud)*Math.max(light,emit*.99)+pal[3][m]*rim+[2,4,10][m]+glint*188+lights*[255,156,83][m]+frost*[64,120,145][m];
+      d[(j*n+i)*4+m]=(col*tint[m]*(1-cloud)+245*cloud)*Math.max(light,emit*.99)+pal[3][m]*rim+[2,4,10][m]+Math.max(0,shade)*Math.pow(1-z,4)*[29,55,83][m]+glint*188+lights*[255,156,83][m]+frost*[64,120,145][m];
     }
     d[(j*n+i)*4+3]=Math.min(255,255*(1-r2)*n/3);
   }

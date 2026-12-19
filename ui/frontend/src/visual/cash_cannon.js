@@ -1,5 +1,6 @@
 import { scene, bitmap, releaseCanvas, glow, random, tau, clamp } from './scene.js';
 
+const reserveAmount=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2});
 const money = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -12,8 +13,8 @@ export const VAULT_CAPACITY_USD = 150000;
 
 export const VAULT_MILESTONES = [
   { id: 'mint', level: 1, label: '初鸣试印', short: '试印', minUsd: 1, previewUsd: 36, fillAt: 0.04, face: 1, icon: '💵', color: '#4ade80' },
-  { id: 'carpet', level: 2, label: '钞雨铺地', short: '铺地', minUsd: 100, previewUsd: 480, fillAt: 0.12, face: 10, icon: '💸', color: '#34d399' },
-  { id: 'bricks', level: 3, label: '扎捆成丘', short: '钞砖', minUsd: 1000, previewUsd: 2800, fillAt: 0.25, face: 100, icon: '🧱', color: '#2dd4bf' },
+  { id: 'carpet', level: 2, label: '首摞入柜', short: '入柜', minUsd: 100, previewUsd: 480, fillAt: 0.12, face: 10, icon: '💸', color: '#34d399' },
+  { id: 'bricks', level: 3, label: '分格封存', short: '封存', minUsd: 1000, previewUsd: 2800, fillAt: 0.25, face: 100, icon: '🧱', color: '#2dd4bf' },
   { id: 'bullion', level: 4, label: '熔金入库', short: '金条', minUsd: 5000, previewUsd: 12500, fillAt: 0.40, face: 100, icon: '🪙', color: '#facc15' },
   { id: 'fortress', level: 5, label: '金砖筑城', short: '筑城', minUsd: 20000, previewUsd: 42000, fillAt: 0.59, face: 1000, icon: '🏛', color: '#fbbf24' },
   { id: 'critical', level: 6, label: '临界溢舱', short: '临界', minUsd: 60000, previewUsd: 105000, fillAt: 0.80, face: 1000, icon: '💎', color: '#38bdf8' },
@@ -173,17 +174,7 @@ export function vaultMetrics(totalUsd) {
           : tier.label;
 
   const wealth = decomposeWealth(total);
-  const noteFace =
-    total >= VAULT_CAPACITY_USD
-      ? 10000
-      : total >= 20000
-        ? 1000
-        : total >= 1000
-          ? 100
-          : total >= 100
-            ? 10
-            : 1;
-
+  const noteFace = 1;
   return {
     total,
     fill,
@@ -205,7 +196,7 @@ export function ledger(finops) {
   const net = cents(finops.totalActualUsd);
   const discount = cents(finops.totalSavedUsd);
   const total = finops.totalWithoutCacheUsd == null ? net + discount : cents(finops.totalWithoutCacheUsd);
-  const face = total < 1000 ? 1 : total < 100000 ? 10 : total < 2000000 ? 100 : total < 15000000 ? 1000 : 10000;
+  const face = 1;
   const unit = face * 100;
   return {
     total: total / 100,
@@ -669,181 +660,706 @@ function treasureSprites() {
   return cachedSprites;
 }
 
-// ── Vault Chamber Architecture (Cached per canvas size) ─────────────────────
-function chamber(w, h) {
-  const c = bitmap(w, h);
-  const rng = random(815);
-  c.fillStyle = '#04111c';
-  c.fillRect(0, 0, w, h);
+// Each full sheet represents one denomination. The remainder stays in the
+// balance, so moving the slider never creates a fictitious partial bill.
+const perStack=100;
+const easeBill=x=>{x=clamp(x,0,1);return x*x*(3-2*x)};
+// Time is independent of frame rate. No event array proportional to the balance.
+function cashPlan(total){
+  const n=Math.floor(total+1e-6),steps=[[0,0]];
+  const add=(to,seconds)=>{
+    const [start,t]=steps.at(-1);
+    if(to>start)steps.push([to,t+seconds]);
+  };
+  add(Math.min(6,n),Math.min(n,6)*.445);
+  const intro=Math.min(100,n);
+  if(intro>6)add(intro,Math.min(3.9,Math.sqrt(intro-6)*.405));
+  if(n>100){
+    const tail=Math.min(52,Math.floor((n-100)*.4));
+    const mid=n-tail;
+    add(Math.min(mid,200),.45+Math.min(100,mid-100)*.012);
+    add(Math.min(mid,1000),.22+Math.min(800,mid-200)*.0033);
+    const dur=clamp(6+5*Math.log10(Math.max(1,(mid-1000)/100)),6,23);
+    if(mid>1000)for(let j=1;j<=32;j++){
+      const f=j/32;
+      add(1000+(mid-1000)*(.08*f+.92*easeBill(f)),dur/32);
+    }
+    add(n,tail*.052);
+  }
+  function map(x,from){
+    let i=1;
+    while(i<steps.length&&steps[i][from]<x)i++;
+    if(i===steps.length)return steps.at(-1)[1-from];
+    const a=steps[i-1],b=steps[i];
+    return a[1-from]+(b[1-from]-a[1-from])*clamp((x-a[from])/(b[from]-a[from]),0,1);
+  }
+  const first=map(100,0),pause=n>100?1.32:0;
+  const at=t=>map(t-clamp(t-first,0,pause),1);
+  const time=index=>map(index,0)+(index>100?pause:0);
+  return {face:1,n,at,time,first,pause,duration:steps.at(-1)[1]+pause+.54};
+}
+// One unit is the long edge of a note. Build outward from the central spire.
+// The aperture widens ahead of each new tier, continuously in both directions.
+function geometry(w,h,plan){
+  const small=w<510;
+  const rows=small?[[7,12,15,12,7],[6,9,12,9,6],[8,6,10,6,8],[4,7,8,7,4],[5,6,7,6,5],[3,4,5,4,3],[2,3,2]]:
+    [[7,9,13,16,13,9,7],[9,6,10,13,10,6,9],[4,7,6,9,6,7,4],[3,4,5,7,5,4,3],[2,3,4,3,2]];
+  const slots=[];
+  rows.forEach((row,r)=>row.forEach((weight,i)=>{
+    const k=i-(row.length-1)/2;
+    slots.push({x:k*1.089,z:r*.615+.072*Math.abs(k),a:-.049*k+.035*Math.sin(3*r+k),weight,r,k,height:0});
+  }));
+  // A sealed pack is a single instance with paper-edge shading. Only the
+  // exposed stack and the incoming stream need individual sheet geometry.
+  const unit=100*Math.max(1,Math.ceil(plan.n/180000));
+  const size=Math.ceil(plan.n/unit);
+  const packs=[];
+  for(let i=0;i<size;i++){
+    let slot,best=Infinity;
+    for(const s of slots){
+      const rank=(s.height+.44+.05*Math.abs(s.k)+s.r*.118)/s.weight;
+      if(rank<best){slot=s;best=rank}
+    }
+    packs.push({...slot,a:slot.a+.025*Math.sin(i*8.72),id:i});
+    slot.height++;
+  }
+  const keys=[1,3,6,10,17,28,48,73,105,140,175,210,260,340,480,620,780,980,1250,1500,1800].filter(x=>x<size);
+  keys.push(size);
+  let lastKey='',frames;
+  function frame(v,cam){
+    const yaw=.092+cam.yaw,pitch=clamp((small?.59:.465)+cam.pitch,.215,1.05);
+    const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    const key=yaw+'/'+pitch;
+    if(lastKey!==key){
+      frames=keys.map((limit,idx)=>{
+        const tops=new Map();
+        for(let i=0;i<limit;i++)tops.set(packs[i].x+'/'+packs[i].z,packs[i]);
+        const high=Math.max(1,...[...tops.values()].map(s=>s.height+1));
+        const level=Math.min(.184,(small?4.35:clamp(5.52*h/w,1.85,3.2))/high);
+        const center=Math.max(0,...[...tops.values()].map(p=>p.z))*.5;
+        let left=-.55,right=.55,top=.35,bot=-.22;
+        for(const s of tops.values())for(const dx of [-.56,.56])for(const dz of [-.32,.32])for(const y of [0,(s.height+1)*level]){
+          const x=s.x+dx,z=s.z+dz-center,Z=x*sy+z*cy,q=1-(Z*cp+y*sp)/13;
+          const X=(x*cy-z*sy)/q,Y=(y*cp-Z*sp)/q;
+          left=Math.min(left,X);right=Math.max(right,X);
+          top=Math.max(top,Y);bot=Math.min(bot,Y);
+        }
+        const large=easeBill((limit-4)/60);
+        const head=small?.257:.275-large*.142+Math.min(.09,Math.abs(cam.yaw)*.13);
+        const area=h*(.934-head);
+        const scale=Math.min(.937*w/(right-left),area/(top-bot),h*.775);
+        const slack=Math.max(0,area-scale*(top-bot));
+        const at=idx===0?0:idx===1?1:keys[idx-1]-.38;
+        return {at,level,center,scale,ox:w*.5-scale*(right+left)*.5,oy:h*(.934+head)*.5+scale*(top+bot)*.5+slack*.153};
+      });
+      lastKey=key;
+    }
+    let i=1;
+    while(i<frames.length&&v>frames[i].at)i++;
+    const b=frames[i]||frames.at(-1),a=frames[i-1]||b;
+    const f=a===b?0:easeBill((v-a.at)/(b.at-a.at));
+    const view={yaw,pitch,cp,sp,cy,sy};
+    for(const k of ['level','center','scale','ox','oy'])view[k]=a[k]+(b[k]-a[k])*f;
+    view.project=(x,y,z)=>{
+      const Z=x*sy+(z-view.center)*cy,s=view.scale/(1-(Z*cp+y*sp)/13);
+      return {x:view.ox+s*(x*cy-(z-view.center)*sy),y:view.oy-s*(y*cp-Z*sp),s};
+    };
+    return view;
+  }
+  const cameraTime=(count,play)=>{
+    if(unit>100)return count/unit;
+    if(count>unit||(!play&&count===unit))return count/unit;
+    return play&&unit===100?clamp((play.t-plan.first-.26)/.85,0,1):0;
+  };
+  return {unit,packs,frame,cameraTime};
+}
 
-  // Perspective vault chamber sidewalls & ceiling ribs
-  const wallG = c.createLinearGradient(0, 0, w, 0);
-  wallG.addColorStop(0, '#020b12');
-  wallG.addColorStop(0.14, '#07202c');
-  wallG.addColorStop(0.5, '#051926');
-  wallG.addColorStop(0.86, '#07202c');
-  wallG.addColorStop(1, '#020b12');
-  c.fillStyle = wallG;
-  c.fillRect(0, 0, w, h);
 
-  const x = w * 0.5;
-  const y = h * 0.45;
-  glow(c, x, y, h * 0.85, '#0a786e', 0.82);
-
-  // Subtle architectural vault corner seams & ceiling beams
-  c.save();
-  c.strokeStyle = 'rgba(110,231,183,0.08)';
-  c.lineWidth = 1.2;
-  c.beginPath();
-  c.moveTo(0, 0);
-  c.lineTo(w * 0.14, h * 0.14);
-  c.lineTo(w * 0.86, h * 0.14);
-  c.lineTo(w, 0);
-  c.moveTo(w * 0.14, h * 0.14);
-  c.lineTo(w * 0.14, h * 0.9);
-  c.moveTo(w * 0.86, h * 0.14);
-  c.lineTo(w * 0.86, h * 0.9);
-  c.stroke();
+function ink(c,x,y,u,v,...colors){
+  const g=c.createLinearGradient(x,y,u,v);
+  colors.forEach((a,i)=>g.addColorStop(i/(colors.length-1),a));return g;
+}
+// Engrave in vector coordinates before mip generation. The 2.25x plate
+// stays below WebGL 2's guaranteed 2048 texture-size limit.
+function certificate(face){
+  const c=bitmap(2025,882);
+  c.scale(2.25,2.25);
+  const forest='#073e37',deep='#032f2c',green='#14715c',cream='#fff5c9',gold='#e4b658';
+  const foil=ink(c,0,24,0,365,'#9b6520','#fff2a5','#bc7c1d','#ffe596','#a7721a','#fff2ae');
+  const box=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(x,y,w,h)};
+  const ring=(x,y,rx,ry,col,stroke=0)=>{
+    c.beginPath();c.ellipse(x,y,rx,ry,0,0,tau);
+    if(stroke){c.strokeStyle=col;c.lineWidth=stroke;c.stroke()}
+    else{c.fillStyle=col;c.fill()}
+  };
+  const type=(v,x,y,size,col,stroke=0)=>{
+    c.font='bold '+size+'px Georgia,serif';
+    if(stroke){c.strokeStyle=col;c.lineWidth=stroke;c.strokeText(v,x,y)}
+    else {c.fillStyle=col;c.fillText(v,x,y)}
+  };
+  // Nested spirographs give the printing small-scale linework with a
+  // distinct silhouette even after minification.
+  function lace(x,y,rx,ry,n,depth,col,weight,turns=6){
+    c.strokeStyle=col;c.lineWidth=weight;
+    for(let i=0;i<turns;i++){
+      const phase=tau*i/turns;
+      c.beginPath();
+      for(let j=0;j<=n*14;j++){
+        const a=j*tau/(n*14),k=1+depth*Math.sin(n*a+phase);
+        c.lineTo(x+rx*k*Math.cos(a),y+ry*k*Math.sin(a));
+      }
+      c.closePath();c.stroke();
+    }
+  }
+  c.textAlign='center';c.textBaseline='middle';c.lineJoin='round';
+  box(0,0,900,392,ink(c,0,0,890,390,'#e6e3b8','#fff8de','#cae2c7','#fff9de','#d4d8a8'));
+  for(const [d,col,stroke] of [[9,deep,3],[15,forest,5],[25,green,10],[31,gold,2],[37,forest,3],[43,forest,1]]){
+    c.lineWidth=stroke;c.strokeStyle=col;c.strokeRect(d,d,900-2*d,392-2*d);
+  }
+  for(let i=0;i<2;i++){
+    const y=i?367:25,x=i?875:25;
+    for(let j=34;j<870;j+=12)ring(j,y,4,2.4,cream,.9);
+    for(let j=34;j<361;j+=12)ring(x,j,2.4,4,cream,.9);
+  }
+  c.save();c.beginPath();c.rect(40,40,820,312);c.clip();
+  for(let i=0;i<94;i++){
+    c.beginPath();
+    for(let x=40;x<=860;x+=2)c.lineTo(x,18+i*3.94+Math.sin(x*.047+i*.256)*25+Math.cos(x*.026-i*.18)*16);
+    c.strokeStyle=i%3?'#1474596b':'#0864579e';c.lineWidth=.9;c.stroke();
+  }
   c.restore();
-
-  // Central mechanical bank vault door
-  c.save();
-  c.translate(x, y);
-  const rim = c.createLinearGradient(-h * 0.32, -h * 0.4, h * 0.32, h * 0.4);
-  ['#122731', '#60a69c', '#123339', '#03171f', '#3d8279', '#102b38'].forEach((v, i) => rim.addColorStop(i / 5, v));
-  c.lineWidth = h * 0.047;
-  c.strokeStyle = rim;
-  c.beginPath();
-  c.arc(0, 0, h * 0.415, 0, tau);
-  c.stroke();
-  for (let k = 0; k < 12; k++) {
-    c.rotate(tau / 12);
-    c.fillStyle = '#02111c';
-    c.beginPath();
-    c.arc(0, h * 0.415, h * 0.014, 0, tau);
-    c.fill();
-    c.fillStyle = rim;
-    c.beginPath();
-    c.arc(-0.7, h * 0.415 - 1, h * 0.011, 0, tau);
-    c.fill();
-    c.fillStyle = '#b1f5cd9c';
-    c.fillRect(-1, h * 0.406, 2, h * 0.006);
+  for(const side of [-1,1]){
+    const x=450+side*337,mid=450+side*219;
+    for(const y of [100,292]){
+      ring(x,y,80,63,deep);
+      lace(x,y,75,59,24,.092,forest,2.1);
+      lace(x,y,66,53,24,.115,'#cde8ba',1.04);
+      ring(x,y,54,45,foil,2);
+      type(String(face),x,y+4,87,cream);
+    }
+    for(let i=0;i<6;i++){
+      const r=64+i*4;
+      ring(mid,196,r,r,green,.85);
+    }
+    lace(mid,196,64,64,18,.24,forest,1.3,9);
+    ring(mid,196,44,44,deep);
+    ring(mid,196,40,40,foil,2);
+    type('✦',mid,201,57,cream);
+    for(const y of [78,314]){
+      c.save();c.translate(mid,y);c.scale(side,1);
+      for(let k=0;k<7;k++){
+        c.save();c.translate(k*11-51,Math.sin(k*.5)*9);
+        c.rotate(-.94+k*.23);ring(0,0,12,3.4,green);c.restore();
+      }
+      c.restore();
+    }
+    const band=450+side*143;
+    box(band-6,40,12,312,foil);
+    for(let y=48;y<350;y+=12)box(band-4,y,8,2,'#55351199');
   }
-  for (let i = 0; i < 66; i++) {
-    c.rotate(tau / 66);
-    const r = h * (0.14 + rng() * 0.29);
-    c.fillStyle = i % 5 ? '#37cabb13' : '#ffdf8744';
-    c.fillRect(-0.6, r, 1.3, h * rng() * 0.84);
+  ring(450,196,158,151,deep);
+  lace(450,196,151,143,40,.065,forest,2.3);
+  lace(450,196,143,136,40,.062,'#a6caaa',1.1);
+  ring(450,196,130,124,foil,4);
+  ring(450,196,122,116,green,2);
+  lace(450,196,94,92,27,.26,'#5ab39899',1.2,10);
+  ring(450,196,79,78,deep);
+  ring(450,196,78,77,'#f5d0779e',1.7);
+  const label='$'+face;
+  type(label,451,205,135,deep,12);
+  type(label,450,201,135,foil,4);
+  type(label,450,200,135,cream);
+  for(const y of [53,339]){
+    box(322,y-13,256,26,forest);
+    c.strokeStyle=foil;c.lineWidth=1.7;c.strokeRect(322,y-13,256,26);
+    type(y===53?'T O K E N   R E S E R V E':'S P E C I M E N',450,y+1,16,cream);
   }
-  for (let j = 0; j < 5; j++) {
-    c.beginPath();
-    c.arc(0, 0, h * (0.29 + j * 0.026), 0, tau);
-    c.lineWidth = j === 2 ? 6 : 1;
-    c.strokeStyle = j % 2 ? '#90ffed66' : '#0f484d';
-    c.stroke();
+  for(const x of [104,796]){
+    box(x-52,185,104,22,'#fff7d5e0');
+    type('A 6381027',x,197,17,deep);
   }
-  for (let i = 0; i < 80; i++) {
-    c.rotate(tau / 80);
-    c.fillStyle = i % 4 ? '#99ffef5a' : '#ffeab2a0';
-    c.fillRect(-1, h * 0.36, i % 4 ? 1 : 3, h * (i % 4 ? 0.014 : 0.032));
+  return c.canvas;
+}
+function chamber(w,h,canvas){
+  const c=bitmap(canvas.width,canvas.height);
+  c.scale(canvas.width/w,canvas.height/h);
+  const rng=random(67);
+  const floor=h*.55;
+  c.fillStyle=ink(c,0,0,0,h,'#060c13','#101b23','#151417','#211f1a','#070f17');
+  c.fillRect(0,0,w,h);
+  // Tall brass ribs and pools of warm light behind the piles.
+  for(let i=-14;i<=14;i++){
+    const x=w*.5+i*w/25,dx=w/25,y=floor;
+    c.fillStyle=ink(c,x,0,x+dx,0,'#070f16','#252829','#172126','#080f17');
+    c.fillRect(x,0,dx+.5,y);
+    c.fillStyle=ink(c,x,0,x,y,'#3f3930','#af8350','#ffd997');
+    c.fillRect(x,0,1.2,y);
+    if(i%3===0||i%3===2){
+      c.fillStyle=ink(c,x,h*.08,x,y,'#ffdb8e00','#d8893280','#ffe4a6');
+      c.fillRect(x+3,0,1.7,y);
+      c.save();c.translate(x+3,y);c.scale(1,3.5);
+      glow(c,0,0,w*.081,'#ffad4e',.44);c.restore();
+    }
+  }
+  for(let i=-3;i<=3;i++){
+    const x=w*(.5+i*.165);
+    c.save();c.translate(x,floor);c.scale(1,1.65);
+    glow(c,0,0,w*.21,'#ffa32c',.21);c.restore();
+  }
+  c.fillStyle=ink(c,0,0,0,floor,'#050a11ff','#060d16c9','#15130f33','#41221205');
+  c.fillRect(0,0,w,floor);
+  c.fillStyle=ink(c,0,floor,0,h,'#322719','#1b1f20','#0a151b','#0a1013');
+  c.fillRect(0,floor,w,h-floor);
+  for(let i=0;i<74;i++){
+    const x=rng()*w,b=2+rng()*w*.032;
+    c.fillStyle=ink(c,x,floor,x,h,'#ffc16721','#ff9f3210','#ffc16700');
+    c.fillRect(x,floor,b,h-floor);
+  }
+  c.fillStyle=ink(c,0,floor-2,0,floor+4,'#1a1c21','#fed398','#9c652b','#151515');
+  c.fillRect(0,floor-2,w,6);
+  for(let i=-2;i<=2;i++){
+    const x=w*(.5+i*.199);
+    c.save();c.translate(x,floor-1);c.scale(1,.036);
+    glow(c,0,0,w*.22,'#ffb033',.86);c.restore();
+    glow(c,x,floor-1,w*.09,'#f89835',.48);
+  }
+  c.save();c.translate(w*.5,h*.766);c.scale(1,h/w*.383);
+  for(let j=0;j<2;j++){
+    const r=w*(.583-j*.016);
+    c.beginPath();c.ellipse(0,j?-14:0,r,r,0,0,tau);
+    c.fillStyle=ink(c,0,-r,0,r,'#345250','#182d30','#0a151b');c.fill();
+    c.lineWidth=j?3:5;c.strokeStyle=ink(c,-r,0,r,0,'#523520','#fdd08a','#5f4926','#ffe4ac','#574127','#ffd589','#78552b');c.stroke();
+  }
+  for(const r of [.365,.46,.487,.538,.55]){
+    c.strokeStyle='#ffc97a65';c.lineWidth=1.5;c.beginPath();c.arc(0,0,w*r,0,tau);c.stroke();
+  }
+  for(let i=0;i<180;i++){
+    c.rotate(tau/180);c.fillStyle=i%5?'#f5c88863':'#fce9ac';
+    c.fillRect(w*.487,0,w*(i%5?.006:.023),1.35);
   }
   c.restore();
-
-  glow(c, x, y, h * 0.35, '#ffe699', 0.46);
-  for (let i = 0; i < 120; i++) glow(c, w * rng(), h * rng(), 1 + rng() * 2.8, '#ffe796', 0.82);
-
-  // Subtle etched glass fill-height gauge along right vault edge
-  c.save();
-  c.font = '700 9px Consolas, monospace';
-  c.textAlign = 'right';
-  c.textBaseline = 'middle';
-  for (const pct of [25, 50, 75, 100]) {
-    const gy = h * (0.98 - (pct / 100) * 0.91);
-    c.strokeStyle = pct === 100 ? 'rgba(251,191,36,0.45)' : 'rgba(148,242,226,0.22)';
-    c.lineWidth = pct === 100 ? 1.4 : 1;
-    c.beginPath();
-    c.moveTo(w - 18, gy);
-    c.lineTo(w - 5, gy);
-    c.stroke();
-    c.fillStyle = pct === 100 ? 'rgba(253,224,71,0.68)' : 'rgba(148,242,226,0.38)';
-    c.fillText(`${pct}%`, w - 21, gy);
+  const shade=c.createRadialGradient(w*.5,h*.56,w*.16,w*.5,h*.49,w*.65);
+  shade.addColorStop(0,'#00131700');shade.addColorStop(1,'#010810ce');
+  c.fillStyle=shade;c.fillRect(0,0,w,h);
+  for(let i=0;i<130;i++){
+    const x=rng()*w,y=rng()*floor;
+    glow(c,x,y,1+3*rng(),'#ffc570',.08+.6*rng());
   }
-  c.restore();
-
-  const shade = c.createLinearGradient(0, h * 0.68, 0, h);
-  shade.addColorStop(0, '#02111c00');
-  shade.addColorStop(1, '#02111c');
-  c.fillStyle = shade;
-  c.fillRect(0, 0, w, h);
   return c.canvas;
 }
 
-function medallion(c, w, h, intensity = 1) {
-  const x = w / 2;
-  const y = h * 0.45;
-  const r = Math.min(w, h) * 0.165;
-  c.save();
-  c.translate(x, y);
-  c.globalCompositeOperation = 'lighter';
-  glow(c, 0, 0, r * (2.1 + 0.45 * (intensity - 1)), '#f99921', Math.min(0.95, 0.72 * intensity));
-  glow(c, 0, 0, r * 1.45, '#ffd058', Math.min(0.95, 0.69 * intensity));
-  c.globalCompositeOperation = 'source-over';
-  const gold = c.createLinearGradient(-r, -r, r, r);
-  ['#a74d07', '#fff8bc', '#f7c344', '#8c3e09', '#ffcf52', '#fffac3', '#a45108'].forEach((v, i) => gold.addColorStop(i / 6, v));
-  c.save();
-  c.transform(0.97, 0, -0.08, 1, 0, 0);
-  c.fillStyle = '#9f4e16';
-  c.beginPath();
-  c.arc(r * 0.092, r * 0.045, r, 0, tau);
-  c.fill();
-  for (let i = 0; i < 32; i++) {
-    const a = i * 0.081 - 1.17;
-    c.strokeStyle = i % 2 ? '#ffcd64' : '#dc7126';
-    c.lineWidth = r * 0.027;
-    c.beginPath();
-    c.moveTo(r * 0.98 * Math.cos(a), r * 0.98 * Math.sin(a));
-    c.lineTo(r * (Math.cos(a) + 0.09), r * (Math.sin(a) + 0.04));
-    c.stroke();
+function shadow(c,g,y,k=1){
+  c.save();c.translate(g.x,y);c.rotate(g.turn);c.scale(g.s,g.s*.31);
+  c.globalAlpha=k;
+  const r=c.createRadialGradient(0,0,.21,0,0,.74);
+  r.addColorStop(0,'#00100fff');r.addColorStop(1,'#00090000');c.fillStyle=r;c.fillRect(-.77,-.77,1.54,1.54);c.restore();
+}
+// Use the same projected corners for the face, front edge, short edge and
+// gold band. Stacks build vertically even when a note lies at an angle.
+function sheaf(c,g,paper,notes,bound=0,seed=0){
+  if(!notes)return;
+  const s=g.s,d=g.depth*s/2,b=g.b*notes/perStack,dx=g.slant*s*.5;
+  const top=g.y-b;
+  const rng=random(42+seed*153);
+  c.save();c.translate(g.x,top);c.rotate(g.turn);c.transform(1,0,Math.tan(g.turn),1,0,0);
+  const x=-s*.5+dx;
+  c.fillStyle=ink(c,x,d,x+s,d,'#728e6c','#f9f2bb','#98ba89','#e4dd9b','#75966a');
+  c.fillRect(x,d-.6,s,b+1);
+  const side=dx<0?x+s:x;
+  c.beginPath();c.moveTo(side,d);c.lineTo(side-2*dx,-d);c.lineTo(side-2*dx,b-d);c.lineTo(side,b+d);c.closePath();
+  c.fillStyle=ink(c,0,-d,0,b+d,'#446a58','#b5c589','#51745a');c.fill();
+  const edges=Math.min(notes,Math.max(1,Math.ceil(b)));
+  for(let i=0;i<edges;i++){
+    const yy=i*b/edges;
+    c.lineWidth=Math.min(.85,b/edges*.58);
+    c.strokeStyle=i%3===2?'#092f23bb':'#34553e9e';
+    c.beginPath();c.moveTo(x-rng()*1.7,d+yy);c.lineTo(x+s+rng()*1.4,d+yy);c.stroke();
+    c.strokeStyle='#0e3028ad';c.beginPath();c.moveTo(side,d+yy);c.lineTo(side-2*dx,yy-d);c.stroke();
+    c.fillStyle='#fff7c39c';c.fillRect(x+rng()*s*.4,d+yy+.6,s*.39,.45);
   }
-  c.fillStyle = gold;
-  c.beginPath();
-  c.arc(0, 0, r, 0, tau);
-  c.fill();
-  c.fillStyle = '#924310';
-  c.beginPath();
-  c.arc(0, 0, r * 0.91, 0, tau);
-  c.fill();
-  c.strokeStyle = gold;
-  c.lineWidth = r * 0.07;
-  c.setLineDash([r * 0.029, r * 0.046]);
-  c.beginPath();
-  c.arc(0, 0, r * 0.85, 0, tau);
-  c.stroke();
-  c.setLineDash([]);
-  const g = c.createRadialGradient(-r * 0.29, -r * 0.3, 2, 0, 0, r);
-  g.addColorStop(0, '#ffdf70');
-  g.addColorStop(0.72, '#dc8118');
-  g.addColorStop(1, '#914109');
-  c.fillStyle = g;
-  c.beginPath();
-  c.arc(0, 0, r * 0.774, 0, tau);
-  c.fill();
-  c.lineWidth = r * 0.028;
-  c.stroke();
-  c.textAlign = 'center';
-  c.textBaseline = 'middle';
-  c.font = `900 ${r * 1.32}px Georgia`;
-  c.fillStyle = '#8a3b0b';
-  c.fillText('$', 1, r * 0.13);
-  c.fillStyle = '#fff3a2';
-  c.fillText('$', 0, r * 0.06);
-  c.strokeStyle = '#fff8beaf';
-  c.lineWidth = 1.5;
-  c.beginPath();
-  c.arc(0, 0, r * 0.71, 3.21, 4.79);
-  c.stroke();
+  c.fillStyle='#001d1a82';c.fillRect(x,d+b-1.6,s,1.6);
+  const band=s*.166;
+  if(bound>0){
+    c.fillStyle='#221a0c7a';c.fillRect(dx-band*.5-1,d,band+3,b*bound);
+    c.fillStyle=ink(c,0,d,0,d+b,'#ffee99','#cc871c','#efc454','#95601a');c.fillRect(dx-band*.5,d,band,b*bound);
+  }
+  c.transform(1,0,dx/d,1,0,0);c.drawImage(paper,-s*.5,-d,s,d*2+.6);
+  if(bound>0){
+    c.save();c.beginPath();c.rect(-band*.5-3,-d,band+6,2*d*bound+1);c.clip();
+    c.fillStyle='#05211c70';c.fillRect(-band*.5-2,-d,band+5,d*2);
+    c.fillStyle=ink(c,-band*.5,0,band*.5,0,'#aa641d','#ffd75f','#fff2b6','#e9b446','#ffdf75','#a96916');
+    c.fillRect(-band*.5,-d,band,d*2+.6);
+    for(const dir of [-1,1]){c.fillStyle='#9b4b11';c.fillRect(band*.425*dir,-d,1,d*2)}
+    c.beginPath();c.arc(0,0,band*.35,0,tau);c.fillStyle='#95401d';c.fill();c.strokeStyle='#fff0a2';c.lineWidth=1.6;c.stroke();
+    c.fillStyle='#ffed9e';c.textAlign='center';c.textBaseline='middle';c.font='bold '+band*.48+'px Georgia';c.fillText('✦',0,0);
+    c.restore();
+  }
   c.restore();
+}
+function dropSheet(c,base,g,p,index){
+  const u=1-p,sgn=index%2?1:-1;
+  const s=g.s;const flutter=Math.sin(p*Math.PI);
+  const y=g.y-g.b/perStack-(Math.min(.356*base.h,Math.max(.16*base.h,g.y-.235*base.h))*u**1.4+s*.058*flutter);
+  const x=g.x+sgn*s*(.248*u+.045*flutter);
+  shadow(c,g,g.y,.11+p*.32);
+  c.save();c.globalAlpha=Math.min(1,p*6);c.translate(x,y);
+  c.rotate(g.turn+sgn*(.26*u-.047*flutter));c.scale(1+.17*u,1+.15*u);
+  c.transform(1,0,g.slant/g.depth*(1-u*.64)+Math.tan(g.turn),1,0,0);
+  const height=g.depth*s*(1+u*.39);
+  const slices=46,step=s/slices;
+  for(let i=0;i<slices;i++){
+    const v=i/slices;
+    const curl=flutter*s*.057*Math.sin(v*5+u*4+index);
+    c.drawImage(base.note,base.note.width*v,0,base.note.width/slices,base.note.height,
+      -s/2+v*s,-height/2+curl,step+.63,height);
+  }
   c.restore();
+}
+function cashFrame(c,base,amount,motion,reduce){
+  const {geom,plan,w,h}=base;
+  const {unit,packs}=geom;
+  const count=Math.min(plan.n,Math.floor(amount+.000001));
+  const view=geom.frame(geom.cameraTime(count,motion),{yaw:0,pitch:0});
+  const full=Math.floor(count/unit),rest=count%unit;
+  c.drawImage(base.table,0,0,w,h);
+  const all=[];
+  for(let j=0;j<full+Number(!!rest);j++){
+    const p=packs[j],g=view.project(p.x,view.level*p.height,p.z);
+    g.depth=.436*view.sp;g.b=view.level*view.cp*g.s;g.slant=-.05;g.turn=p.a*.4;
+    all.push({g,p});
+  }
+  all.sort((a,b)=>a.p.r-b.p.r||a.p.height-b.p.height);
+  for(const {g,p} of all){
+    const j=p.id;
+    if(!p.height)shadow(c,g,g.y+g.s*.04);
+    sheaf(c,g,base.note,j===full?Math.ceil(rest*100/unit):100,j===full?0:1,j);
+  }
+  if(motion&&!reduce&&count<plan.n){
+    const p=packs[full],g=view.project(p.x,view.level*(p.height+rest/unit),p.z);
+    g.depth=.436*view.sp;g.b=view.level*view.cp*g.s;g.slant=-.05;g.turn=p.a*.4;
+    const flight=clamp(1-(plan.time(count+1)-motion.t)/.39,0,1);
+    if(flight>0)dropSheet(c,base,g,flight,count);
+  }
+}
+
+
+const paperVertex=`#version 300 es
+precision highp float;
+layout(location=0) in vec4 mesh;
+layout(location=1) in vec4 origin; // anchor, yaw
+layout(location=2) in vec4 travel; // seed, contact progress, strap, thickness
+uniform vec4 camera; // yaw, pitch, scale, depth centre
+uniform vec4 frame; // width, height, centre, ground
+uniform float shadow;
+out vec2 uv;
+out vec3 N;
+out vec4 data;
+out float light;
+out float appear;
+vec2 rotate2(vec2 v,float a){float c=cos(a),s=sin(a);return mat2(c,s,-s,c)*v;}
+vec3 shape(vec2 p){
+  float seed=travel.x,t=travel.y,u=1.-t;
+  vec2 q=rotate2(p,origin.w);
+  if(t>=1.)return vec3(origin.x+q.x,origin.y,origin.z+q.y);
+  float side=sign(sin(seed));
+  float contact=clamp(t*1.17+.123*p.x*side+.21*p.y,0.,1.);
+  float lag=1.-contact;
+  float lift=(1.-contact*contact)*(.54+.073*sin(seed))*clamp(190./camera.z,1.,3.2);
+  float curl=.105*sin(4.7*p.x+seed+3.6*t)*sin(2.68*lag+.04)*lag
+            +.24*p.y*lag*cos(seed+6.*t)+.18*p.x*side*lag;
+  float bounce=sin(3.14159265*clamp((t-.81)/.19,0.,1.))*.019*(.6+p.x*p.x);
+  q=rotate2(p,origin.w+u*(side*.35+sin(t*4.+seed)*.18));
+  q+=origin.xz+u*vec2(.245*side+.084*sin(seed+t*3.2),.096*cos(seed));
+  return vec3(q.x,origin.y+max(0.,lift+curl+bounce),q.y);
+}
+void main(){
+  appear=smoothstep(0.,.18,travel.y);
+  uv=mesh.xy/vec2(1.,.436)+.5;
+  vec3 p=shape(mesh.xy);
+  vec3 dx=shape(mesh.xy+vec2(.002,0.))-p;
+  vec3 dz=shape(mesh.xy+vec2(0.,.002))-p;
+  N=normalize(cross(dz,dx));
+  if(mesh.w==1.)N=normalize(dz)*sign(mesh.y);
+  if(mesh.w==2.)N=normalize(dx)*sign(mesh.x);
+  if(mesh.w==0.&&mesh.z<0.)N=-N;
+  p.y+=travel.w*(.5+mesh.z*.4999);
+  data=vec4(mesh.w,mesh.z*.5+.5,travel.z,travel.x);
+  light=.78+.16*sin(p.x*3.3+.46*p.y)+.055*cos(p.z*3.)+.04*sin(travel.x)+.16*min(p.y,1.4);
+  if(shadow>0.){
+    p.xz+=vec2(.17,.09)*p.y;
+    p.y=0.;
+  }
+  p.xz=rotate2(p.xz-vec2(0.,camera.w),camera.x);
+  vec2 yz=rotate2(p.yz,camera.y);
+  float q=1.-yz.y/13.;
+  gl_Position=vec4(p.x*camera.z*2./frame.x+(2.*frame.z/frame.x-1.)*q,(1.-2.*frame.w/frame.y)*q+yz.x*camera.z*2./frame.y,-yz.y*.13,q);
+}`;
+const paperFragment=`#version 300 es
+precision highp float;
+in vec2 uv;
+in vec3 N;
+in vec4 data;
+in float light;
+in float appear;
+uniform sampler2D paper;
+uniform float shadow;
+uniform vec4 camera;
+out vec4 color;
+void main(){
+  if(shadow>0.){color=vec4(0.,.008,.012,.16);return;}
+  vec3 n=normalize(N);
+  float lambert=max(0.,dot(n,normalize(vec3(-.55,.91,.51))));
+  vec3 pigment=texture(paper,vec2(n.y<-.1?1.-uv.x:uv.x,uv.y)).rgb;
+  vec3 albedo=pigment*(.55+.64*lambert);
+  float f=data.y;
+  bool edge=data.x>.1;
+  // Screen-space coverage for the strap, foil rules, wax seal and paper
+  // laminations. Keep derivatives outside divergent fragment branches.
+  float du=max(fwidth(uv.x)*.59,.0001);
+  float dv=max(fwidth(uv.y)*.59,.0001);
+  float df=fwidth(f);
+  float a=abs(uv.x-.5+.046*sin(data.w));
+  vec2 star=vec2(a,abs(uv.y-.5)*.436);
+  float seal=length(star),ds=max(.0001,.59*fwidth(seal));
+  float diamond=sqrt(star.x)+sqrt(star.y);
+  float dd=max(.0001,.59*fwidth(diamond));
+  if(edge){
+    float u=(data.x>1.5?uv.y:uv.x);
+    float ripple=.028*sin(18.*u+data.w)+.017*sin(u*39.+f*11.);
+    float rows=6.2831853*(100.*f+ripple);
+    float hair=cos(rows)*(1.-smoothstep(.18,.55,100.*df));
+    float grain=cos(rows*.25+data.w)*(1.-smoothstep(.18,.52,25.*df));
+    float broad=sin(37.7*f+.54*sin(6.*u)+data.w)*(1.-smoothstep(.2,.56,6.*df));
+    float fibres=.70+.15*hair+.075*grain+.072*broad+.071*sin(9.*u+data.w);
+    pigment=mix(vec3(.19,.33,.26),vec3(.99,.975,.78),fibres);
+    albedo=pigment*(.48+.81*lambert)*light;
+  }
+  if(a<.086+du&&uv.y<data.z+dv&&data.z>.001){
+    float gloss=pow(max(0.,cos(uv.x*44.+uv.y*3.+.38*f+camera.x*4.+data.w*.4)),4.);
+    vec3 gold=mix(vec3(.69,.33,.045),vec3(1.,.88,.46),.41+.55*lambert);
+    if(edge)gold=vec3(1.,.61,.15)*(.9+.19*cos(uv.x*69.))*light;
+    float line=smoothstep(.079-du,.079+du,a)+1.-smoothstep(.004-du,.004+du,abs(a-.064));
+    vec3 band=gold*(1.-.56*min(1.,line))+gloss*vec3(.27,.29,.19);
+    if(!edge&&seal<.059+ds){
+      float foil=max(smoothstep(.051-ds,.051+ds,seal),1.-smoothstep(.205-dd,.205+dd,diamond));
+      vec3 wax=mix(vec3(.51,.069,.025),vec3(1.,.915,.53),foil);
+      band=mix(wax,band,smoothstep(.059-ds,.059+ds,seal));
+    }
+    float opacity=(1.-smoothstep(.086-du,.086+du,a))*(data.z>=1.?1.:1.-smoothstep(data.z-dv,data.z+dv,uv.y));
+    albedo=mix(albedo,band,opacity);
+  }
+  if(edge&&data.z<0.){
+    // Sample the edge as one continuous surface across the physical sheets.
+    // Average out subpixel seams to avoid a diagonal beat pattern in motion.
+    float layer=f-1.-data.z;
+    float thin=1.-smoothstep(.19,.58,df);
+    float line=cos(6.2831853*layer)*thin;
+    float grain=cos(1.5707963*layer+.25*sin(18.*uv.x))*(1.-smoothstep(.75,1.97,df));
+    float v=.71-.24*line+.09*grain+.05*sin(.44*layer+uv.x*1.7)+.075*sin(9.*uv.x);
+    albedo=mix(vec3(.24,.33,.24),vec3(.98,.963,.82),v)*(.5+.8*lambert)*light;
+  }else if(edge){
+    albedo*=.39+.61*smoothstep(-.03,.19,f);
+    albedo+=vec3(.29,.226,.125)*smoothstep(.87,1.,f);
+  }
+
+  float flare=max(data.z-1.,0.);
+  albedo+=flare*vec3(.37,.226,.079)*(a<.086?1.8:.62);
+  color=vec4(albedo,appear);
+}`;
+
+
+// A closed mesh per bill. Settled notes use a flat mesh. In flight the
+// same six faces are tessellated so their edges follow the paper curl.
+function noteMesh(nx,nz){
+  const out=[];
+  const quad=(a,b,c,d)=>out.push(...a,...b,...c,...a,...c,...d);
+  const pt=(i,j,f,e)=>[i/nx-.5,(j/nz-.5)*.436,f,e];
+  for(const f of [-1,1]){
+    for(let i=0;i<nx;i++)for(let j=0;j<nz;j++){
+      quad(pt(i,j,f,0),pt(i+1,j,f,0),pt(i+1,j+1,f,0),pt(i,j+1,f,0));
+    }
+    const j=f===1?nz:0;
+    for(let i=0;i<nx;i++)quad(pt(i,j,1,1),pt(i+1,j,1,1),pt(i+1,j,-1,1),pt(i,j,-1,1));
+    const i=f===1?nx:0;
+    for(let k=0;k<nz;k++)quad(pt(i,k,1,2),pt(i,k+1,1,2),pt(i,k+1,-1,2),pt(i,k,-1,2));
+  }
+  return new Float32Array(out);
+}
+function makeCash3D(canvas,note,plan){
+  const surface=document.createElement('canvas');
+  surface.width=canvas.width;surface.height=canvas.height;
+  const gl=surface.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:false});
+  if(!gl)return null;
+  const pr=gl.createProgram();
+  for(const [kind,src] of [[gl.VERTEX_SHADER,paperVertex],[gl.FRAGMENT_SHADER,paperFragment]]){
+    const sh=gl.createShader(kind);gl.shaderSource(sh,src);gl.compileShader(sh);
+    if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
+    gl.attachShader(pr,sh);gl.deleteShader(sh);
+  }
+  gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(pr));
+  gl.useProgram(pr);
+  const uniforms=Object.fromEntries(['camera','frame','shadow'].map(k=>[k,gl.getUniformLocation(pr,k)]));
+  const texture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,texture);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,note);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  const aniso=gl.getExtension('EXT_texture_filter_anisotropic');
+  if(aniso)gl.texParameterf(gl.TEXTURE_2D,aniso.TEXTURE_MAX_ANISOTROPY_EXT,
+    Math.min(8,gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  for(const ax of [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,ax,gl.CLAMP_TO_EDGE);
+  const mesh=(nx,nz)=>{
+    const b=gl.createBuffer(),data=noteMesh(nx,nz);
+    gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+    return {b,n:data.length/4};
+  };
+  const flat=mesh(1,1),bend=mesh(40,9),inst=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,inst);
+  gl.bufferData(gl.ARRAY_BUFFER,(2048)*32,gl.DYNAMIC_DRAW);
+  for(let i=1;i<=2;i++){
+    gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,(i-1)*16);gl.vertexAttribDivisor(i,1);
+  }
+  gl.enableVertexAttribArray(0);
+  const data=new Float32Array((2048)*8);
+  let offset=0;
+  function batch(m){
+    if(!offset)return;
+    gl.bindBuffer(gl.ARRAY_BUFFER,inst);
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,data,0,offset);
+    gl.bindBuffer(gl.ARRAY_BUFFER,m.b);
+    gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
+    gl.drawArraysInstanced(gl.TRIANGLES,0,m.n,offset/8);offset=0;
+  }
+  function put(x,y,z,angle,seed,t,band,level){
+    const a=offset;data[a]=x;data[a+1]=y;data[a+2]=z;data[a+3]=angle;
+    data[a+4]=seed;data[a+5]=t;data[a+6]=band;data[a+7]=level;offset+=8;
+  }
+  let previous='';
+  const draw=(c,base,amount,motion,reduce,cam)=>{
+    const key=motion||cam.wave||amount>=150000?'':[amount,cam.yaw,cam.pitch].join('/');
+    if(key&&key===previous){c.drawImage(base.bg,0,0,base.w,base.h);return}
+    previous=key;
+    const {w,h,geom}=base;
+    const {unit,packs}=geom;
+    const count=clamp(Math.floor(amount+.000001),0,plan.n);
+    const full=Math.floor(count/unit),loose=count%unit;
+    const play=motion&&!reduce;
+    const view=geom.frame(geom.cameraTime(play?motion.v:count,play?motion:null),cam);
+    const {level,scale}=view;
+    const ripple=reduce?null:cam.wave;
+    const crest=p=>{
+      if(!ripple)return 0;
+      const g=view.project(p.x,level*(p.height+1),p.z);
+      const delay=Math.hypot(g.x/w-ripple.x,(g.y/h-ripple.y)*.53)*.92;
+      return Math.sin(Math.PI*clamp((ripple.t-delay)/.46,0,1))**2;
+    };
+    const jump=Math.min(.19,h*.052/scale);
+    gl.viewport(0,0,surface.width,surface.height);
+    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.uniform4f(uniforms.camera,view.yaw,view.pitch,scale,view.center);
+    gl.uniform4f(uniforms.frame,w,h,view.ox,view.oy);
+    gl.uniform1f(uniforms.shadow,1);
+    gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    for(let j=0;j<full+Number(!!loose);j++){
+      const p=packs[j];
+      if(p.height)continue;
+      const g=view.project(p.x,0,p.z);
+      g.turn=(p.a+view.yaw)*view.sp;
+      shadow(c,g,g.y+g.s*.065,.84);
+      put(p.x,level,p.z,p.a,1,1,0,0);
+    }
+    batch(flat);gl.disable(gl.BLEND);gl.enable(gl.DEPTH_TEST);gl.uniform1f(uniforms.shadow,0);
+    for(let j=0;j<full;j++){
+      const p=packs[j],start=(j+1)*unit;
+      const age=play&&j>=full-18?motion.t-plan.time(start):1;
+      const strap=play?easeBill(age/.155):1;
+      const bounce=age<.25?.018*Math.sin(age*12.57):0;
+      const lift=crest(p);
+      put(p.x,p.height*level+bounce+lift*jump,p.z,p.a,17+j*2.4,1,strap+lift,level);
+    }
+    if(loose){
+      const p=packs[full];
+      const top=level*p.height+crest(p)*jump;
+      if(unit===100&&scale>145){
+        for(let i=0;i<loose;i++){
+          const seed=(full*unit+i)*2.4;
+          // A negative strap parameter identifies the layer of a loose sheet.
+          put(p.x+.0006*Math.cos(seed),top+i*level/unit,p.z+.0004*Math.sin(seed),p.a+.001*Math.sin(seed*3),seed,1,-1-i,level/unit);
+        }
+      }else put(p.x,top,p.z,p.a,17+full*2.4,1,0,level*loose/unit);
+    }
+    batch(flat);
+    if(play){
+      // Every dollar has a landing time. Thin the visible stream down to
+      // resolvable sheets when more than 1000 notes land per second.
+      const end=Math.floor(plan.at(motion.t+.39)+1e-6);
+      for(let j=count;j<end;){
+        const k=Math.floor(j/unit),p=packs[k],first=k*unit;
+        const last=Math.min(end,first+unit);
+        // Pick stable indices for the lifetime of each pack. At high speed
+        // the moving edge is sampled, but the landed height uses every bill.
+        const period=plan.time(Math.min(plan.n,first+unit))-plan.time(first+1);
+        const gap=k===0?1:Math.max(1,Math.ceil(.39*unit/(3.5*Math.max(.01,period))));
+        for(let i=first+Math.ceil((j-first)/gap)*gap;i<last;i+=gap){
+          const dt=plan.time(i+1)-motion.t;
+          const span=i<6?.39:i<100?.084:.39;
+          if(dt>span)continue;
+          const t=clamp(1-dt/span,0,1);
+          put(p.x,level*(p.height+(i%unit)/unit)+crest(p)*jump,p.z,p.a,(i%731)*2.4+1,t,0,Math.max(.0018,level/unit));
+        }
+        j=last;
+      }
+      gl.enable(gl.BLEND);
+      batch(bend);gl.disable(gl.BLEND);
+    }
+    c.drawImage(surface,0,0,w,h);
+    if(ripple){
+      // Glints follow the world-space seals, including after a camera drag.
+      const seen=new Set();
+      for(let j=full-1;j>=0;j--){
+        const p=packs[j],cell=p.r*12+p.k;
+        if(seen.has(cell))continue;
+        seen.add(cell);
+        const f=crest(p);
+        if(f<.03)continue;
+        const g=view.project(p.x,(p.height+1)*level+f*jump,p.z);
+        glow(c,g.x,g.y,Math.min(84,g.s*.5),'#ffb329',f*.67);
+        c.save();c.translate(g.x,g.y);c.scale(1,.065);
+        glow(c,0,0,Math.min(75,g.s*.47),'#fff9cb',f);
+        c.restore();
+        for(let k=0;k<4;k++){
+          const a=k*2.4+p.id;
+          glow(c,g.x+Math.cos(a)*g.s*.22,g.y-f*(.14+.066*k)*g.s,2+k,'#ffe28d',f);
+        }
+      }
+    }
+    if(key)base.bg.getContext('2d').drawImage(c.canvas,0,0);
+    if(play){
+      for(let j=full-1;j>=Math.max(full-9,0);j--){
+        const age=motion.t-plan.time((j+1)*unit);
+        if(age>.5)break;
+        const p=packs[j],g=view.project(p.x,(p.height+1)*level,p.z);
+        const f=clamp(age*2,0,1),burst=Math.sin(Math.sqrt(f)*Math.PI);
+        const major=(j+1)%10===0||!j;
+        glow(c,g.x,g.y,g.s*.57,'#ffb427',burst*(major?.64:.28));
+        for(let k=0;k<(major?20:6);k++){
+          const a=k*2.4+j;
+          glow(c,g.x+Math.cos(a)*g.s*(.04+f*.51),g.y+Math.sin(a)*g.s*.28*f-f*.25*g.s,2+k%4,'#ffe69a',burst);
+        }
+        if(major){
+          c.save();c.translate(g.x,g.y);c.scale(1,.035);
+          glow(c,0,0,g.s*1.12,'#fff8c2',burst);c.restore();
+        }
+      }
+    }
+  };
+
+
+  return {draw,ok:()=>!gl.isContextLost(),free(){
+    for(const b of [inst,bend.b,flat.b])gl.deleteBuffer(b);
+    gl.deleteTexture(texture);gl.deleteProgram(pr);surface.width=surface.height=1;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }};
 }
 
 function drawSprite(c, img, x, y, size, a, tilt = 1, skew = 0) {
@@ -853,19 +1369,6 @@ function drawSprite(c, img, x, y, size, a, tilt = 1, skew = 0) {
   c.drawImage(img, -img.width / 2, -img.height / 2);
 }
 
-// Compute the packed pile contour height fraction [0..1.08] at normalized horizontal position u in [0..1]
-function pileHeightAt(u, fill) {
-  if (fill <= 0.02) return 0;
-  const edge = Math.abs(u - 0.5) * 2; // 0 at center, 1 at side walls
-  // Mid stages bank higher on the walls so the central vault medallion shines through;
-  // past 72% fill the valley rapidly closes until 100% fills floor-to-ceiling edge-to-edge!
-  const valleyWeight = Math.max(0, 1 - Math.max(0, (fill - 0.68) / 0.30));
-  const bankBoost = (0.14 * edge * edge + 0.026 * Math.cos(u * 19)) * valleyWeight * Math.min(1, fill * 2.4);
-  const centerBase = fill >= 0.99 ? 1.07 : fill * 0.93 + Math.max(0, fill - 0.78) * 0.65;
-  return Math.min(1.08, Math.max(0.03, centerBase - 0.09 * valleyWeight * (1 - edge * edge) + bankBoost));
-}
-
-// Procedural glass fracture network for Lv.7 MAX OVERFLOW climax
 function buildCrackWeb(w, h) {
   const rng = random(909);
   const cx = w * 0.54;
@@ -954,198 +1457,10 @@ function drawCracks(c, web, progress, alpha) {
   c.restore();
 }
 
-// Compose cached backdrop + packed physical treasure pile + parallax rain sheets for a given wealth state
-function composeVault(w, h, vm, chamberCanvas) {
-  const bg = bitmap(w, h);
-  bg.drawImage(chamberCanvas, 0, 0);
-
-  const { total, fill, noteFace, isOverflow } = vm;
-  const rng = random(321 + Math.round(fill * 97));
-  const scale = Math.min(1.5, Math.sqrt((w * h) / 300000));
-  const sprites = treasureSprites();
-
-  // Select bill palette mix appropriate for tier
-  const primaryBills = banknotes(noteFace);
-  const secondaryFace = noteFace === 10000 ? 1000 : noteFace === 1000 ? 100 : noteFace === 100 ? 10 : noteFace;
-  const secondaryBills = banknotes(secondaryFace);
-
-  // Medallion behind rising pile (extra radiant when approaching/at full capacity)
-  if (total >= 1) {
-    medallion(bg, w, h, 1 + fill * 0.55 + (isOverflow ? 0.45 : 0));
-  }
-
-  // Vignette over chamber before piling so treasure pops in foreground
-  const mask = bg.createRadialGradient(w * 0.5, h * 0.45, h * 0.18, w * 0.5, h * 0.45, h * 0.85);
-  mask.addColorStop(0, '#01192700');
-  mask.addColorStop(1, '#041121b2');
-  bg.fillStyle = mask;
-  bg.fillRect(0, 0, w, h);
-
-  const glints = [];
-
-  if (total >= 1 && fill > 0.02) {
-    // 1. Dense Banknote Foundation filling truly from 0% up to 100% of chamber height!
-    const billCount = Math.round(
-      total < 10
-        ? Math.min(8, total)
-        : Math.min(1650, 26 + Math.pow(fill, 1.38) * 1620)
-    );
-
-    for (let i = 0; i < billCount; i++) {
-      const z = (i + 0.5) / Math.max(1, billCount); // 0 back/deep -> 1 front/surface
-      const u = rng();
-      const x = u * w;
-      const hFrac = pileHeightAt(u, fill);
-      // Fill vertically across the whole occupied band (dense near bottom, cresting to hFrac)
-      const depthBias = fill > 0.82 ? Math.pow(rng(), 0.72) : rng() * (0.64 + 0.36 * z);
-      const y = h * (1.03 - hFrac * depthBias);
-      bg.globalAlpha = 0.56 + 0.44 * z;
-      const usePrimary = z > 0.32 || rng() > 0.45;
-      const bank = usePrimary ? primaryBills : secondaryBills;
-      drawSprite(
-        bg,
-        bank.small[i % bank.small.length],
-        x,
-        y,
-        (36 + z * 58) * scale,
-        (rng() - 0.5) * 1.45,
-        0.42 + 0.46 * rng()
-      );
-    }
-
-    // 2. 3D Banded Cash Bricks (Lv.3+, $1,000+)
-    if (total >= 1000) {
-      const brickT = Math.min(1, Math.max(0, (fill - 0.20) / 0.75));
-      const brickCount = Math.round(6 + brickT * 92);
-      for (let i = 0; i < brickCount; i++) {
-        const z = (i + 0.5) / brickCount;
-        const u = 0.04 + rng() * 0.92;
-        const hFrac = pileHeightAt(u, fill);
-        const y = h * (1.01 - hFrac * (0.12 + 0.84 * rng()) * (0.62 + 0.38 * z));
-        bg.globalAlpha = 0.76 + 0.24 * z;
-        drawSprite(
-          bg,
-          sprites.brick,
-          u * w,
-          y,
-          (48 + z * 42) * scale,
-          (rng() - 0.5) * 0.48,
-          0.86 + 0.14 * rng()
-        );
-      }
-    }
-
-    // 3. 3D 24K Cast Gold Bullion Bars (Lv.4+, $5,000+)
-    if (total >= 5000) {
-      const goldT = Math.min(1, Math.max(0, (fill - 0.35) / 0.65));
-      const barCount = Math.round(5 + goldT * 88);
-      for (let i = 0; i < barCount; i++) {
-        const z = (i + 0.5) / barCount;
-        const u = 0.04 + rng() * 0.92;
-        const hFrac = pileHeightAt(u, fill);
-        const y = h * (1.01 - hFrac * (0.14 + 0.84 * rng()) * (0.65 + 0.35 * z));
-        bg.globalAlpha = 0.84 + 0.16 * z;
-        const sz = (50 + z * 46) * scale;
-        drawSprite(bg, sprites.goldBar, u * w, y, sz, (rng() - 0.5) * 0.56, 0.88 + 0.12 * rng());
-        if (z > 0.65 && glints.length < 28) {
-          glints.push({ x: u * w, y: y - sz * 0.12, phase: rng() * tau, color: '#fef9c3', size: 6 + rng() * 7 });
-        }
-      }
-    }
-
-    // 4. 3D Faceted Star Diamonds (Lv.6+, $60,000+)
-    if (total >= 60000) {
-      const diaT = Math.min(1, Math.max(0, (fill - 0.74) / 0.26));
-      const diaCount = Math.round(7 + diaT * 36);
-      for (let i = 0; i < diaCount; i++) {
-        const z = (i + 0.5) / diaCount;
-        const u = 0.05 + rng() * 0.9;
-        const hFrac = pileHeightAt(u, fill);
-        const y = h * (1.0 - hFrac * (0.28 + 0.70 * rng()));
-        bg.globalAlpha = 0.9 + 0.1 * z;
-        const sz = (30 + z * 34) * scale;
-        drawSprite(bg, sprites.diamond, u * w, y, sz, (rng() - 0.5) * 0.9, 0.95);
-        glints.push({ x: u * w, y: y - sz * 0.15, phase: rng() * tau, color: '#e0f2fe', size: 9 + rng() * 9 });
-      }
-    }
-
-    // 5. Armored Observation Glass Squeeze Layer (fill >= 0.48 -> flattened bills pressed directly onto glass!)
-    if (fill >= 0.48) {
-      const pressT = Math.min(1, (fill - 0.48) / 0.52);
-      const pressCount = Math.round(4 + pressT * 30);
-      for (let i = 0; i < pressCount; i++) {
-        const u = rng();
-        const hFrac = pileHeightAt(u, fill);
-        // Concentrate pressed bills near bottom & side glass edges first, covering full glass at 100%!
-        const yMin = Math.max(0.03, 1.0 - hFrac * 0.96);
-        const y = h * (yMin + rng() * (1.02 - yMin));
-        const bank = i % 3 === 0 ? secondaryBills : primaryBills;
-        bg.globalAlpha = 0.78 + 0.20 * pressT;
-        drawSprite(bg, bank.flat, u * w, y, (82 + rng() * 54) * scale, (rng() - 0.5) * 1.15, 0.98);
-      }
-
-      // Subtle diagonal armored glass specular sheen proving the treasure is behind/pressed against thick glass
-      bg.resetTransform();
-      bg.globalAlpha = 1;
-      const glassG = bg.createLinearGradient(0, 0, w * 0.7, h);
-      glassG.addColorStop(0, `rgba(210,248,255,${0.04 + pressT * 0.06})`);
-      glassG.addColorStop(0.28, 'rgba(210,248,255,0)');
-      glassG.addColorStop(0.52, `rgba(255,248,220,${0.03 + pressT * 0.05})`);
-      glassG.addColorStop(0.68, 'rgba(255,255,255,0)');
-      glassG.addColorStop(1, `rgba(10,30,42,${0.12 + pressT * 0.14})`);
-      bg.fillStyle = glassG;
-      bg.fillRect(0, 0, w, h);
-    }
-  }
-
-  bg.resetTransform();
-  bg.globalAlpha = 1;
-
-  // Zero-VRAM background rain particles drawn directly from cached small bill sprites (saves ~6 MB offscreen layers)
-  const bgRainCount = total < 1 ? 0 : Math.min(52, Math.round(12 + fill * 40));
-  const bgRain = Array.from({ length: bgRainCount }, (_, i) => {
-    const depth = i & 1;
-    return {
-      x: rng(),
-      y: rng(),
-      depth,
-      speed: 0.08 + depth * 0.07 + rng() * 0.04,
-      size: scale * (16 + depth * 10 + rng() * 17),
-      angle: (rng() - 0.5) * 2.6,
-      spin: (rng() - 0.5) * 0.5,
-      tilt: 0.28 + rng() * 0.68,
-      alpha: (0.28 + 0.52 * rng()) * (0.55 + depth * 0.22) * (isOverflow ? 0.52 : 1),
-      usePrimary: i % 3 !== 0,
-      frame: i % 6,
-      phase: rng() * tau,
-    };
-  });
-
-  // Foreground animated hero particles (bills + spinning coins + diamonds)
-  const liveCount = total < 1 ? 0 : Math.min(54, Math.max(total < 10 ? Math.floor(total) : 12, Math.round(14 + fill * 40)));
-  const notes = Array.from({ length: liveCount }, (_, i) => {
-    const z = (i + 0.5) / Math.max(1, liveCount);
-    const kind =
-      total >= 60000 && i % 9 === 0
-        ? 'diamond'
-        : total >= 5000 && i % 4 === 0
-          ? 'coin'
-          : 'bill';
-    return {
-      kind,
-      z,
-      phase: tau * rng(),
-      x: rng(),
-      y: rng(),
-      speed: 0.075 + rng() * 0.085 + 0.09 * z,
-      size: (kind === 'coin' ? 18 + z * 24 : kind === 'diamond' ? 22 + z * 26 : 34 + z * z * 94) * scale,
-      spin: rng() * 1.85 - 0.925,
-      angle: i * 2.399963,
-      rate: 0.86 + rng() * 0.95,
-      usePrimary: i % 3 !== 0,
-    };
-  });
-
+function composeVault(w,h,canvas,plan){
+  const bg=bitmap(canvas.width,canvas.height),rng=random(321);
+  const scale=Math.min(1.5,Math.sqrt((w*h)/300000)),sprites=treasureSprites();
+  const table=chamber(w,h,canvas),note=certificate(plan.face),geom=geometry(w,h,plan);
   // Pre-seeded radial breakout projectiles for Lv.7 MAX OVERFLOW climax
   const breakout = Array.from({ length: 54 }, (_, i) => {
     const ang = (i / 54) * tau + (rng() - 0.5) * 0.28;
@@ -1171,113 +1486,69 @@ function composeVault(w, h, vm, chamberCanvas) {
   });
 
   return {
-    bg: bg.canvas,
-    bgRain,
-    notes,
-    glints,
-    breakout,
-    primaryBills,
-    secondaryBills,
-    sprites,
-    cracks: isOverflow ? buildCrackWeb(w, h) : null,
-    fillKey: `${vm.tier.level}:${Math.round(fill * 28)}:${isOverflow ? 1 : 0}`,
+    w,h,bg: bg.canvas,
+    table,note,geom,plan,staticCount:-1,breakout, sprites, cracks:null,
   };
 }
 
 // ── Interactive Cash Vault Stage Binding ────────────────────────────────────
+let welcomed=false;
 export function bindCashCannonStage(scope, data) {
   const stage = scope?.querySelector('[data-cash-vault]');
   if (!stage) return;
   const canvas = stage.querySelector('canvas');
   const c = canvas.getContext('2d', { alpha: false });
 
+
   const realTotal = ledger(data.finops).total;
-  const realFill = Math.max(0.04, usdToFill(realTotal));
-  const reachedMilestones = VAULT_MILESTONES.filter((m) => realTotal >= m.minUsd);
+  const plan=cashPlan(realTotal);
+  const resetCam=stage.querySelector('[data-cash-view]');
+  const cam={yaw:0,pitch:0,wave:null};let drag=null,stack3d;
+  const dropGPU=()=>{stack3d?.free();stack3d=null};
+
   let progress = 1; // 0..1 across [0 .. realTotal]
   let activeTotal = realTotal;
   let replaying = false;
   let scrubbing = false;
   let replayElapsed = 0;
-  const REPLAY_DURATION = 5.6;
-
+  let motion=null,rate=1,entry=!welcomed&&plan.n>0;
+  const REPLAY_DURATION=plan.duration;
   // UI elements inside the vault card
   const sec = stage.closest('section') || stage.parentElement;
-  const tierEl = stage.querySelector('[data-vault-tier]');
-  const fillBarEl = stage.querySelector('[data-vault-fillbar]');
   const billPill = stage.querySelector('[data-vault-breakdown]');
-  const replayBanner = stage.querySelector('[data-vault-replay-banner]');
+
   const replayBtn = stage.querySelector('[data-vault-replay]');
   const resetBtn = sec?.querySelector('[data-vault-reset]');
   const scrubber = sec?.querySelector('[data-vault-scrubber]');
   const milestoneBtns = [...(sec?.querySelectorAll('[data-vault-milestone]') || [])];
-  const railStatus = sec?.querySelector('[data-vault-rail-label]');
 
-  const progressToUsd = (p) => {
-    const clamped = Math.max(0, Math.min(1, p));
-    if (clamped >= 0.998) return realTotal;
-    if (clamped <= 0.002) return 0;
-    return Math.min(realTotal, fillToUsd(clamped * realFill));
+
+  const progressToUsd=p=>clamp(p,0,1)*realTotal;
+  const usdToProgress=u=>realTotal>0?clamp(u/realTotal,0,1):1;
+  const resumeAt=()=>{
+    replayElapsed=plan.time(Math.min(plan.n,activeTotal));
   };
-
-  const usdToProgress = (u) => {
-    if (realTotal <= 0) return 1;
-    if (u >= realTotal) return 1;
-    if (u <= 0) return 0;
-    return Math.max(0, Math.min(1, usdToFill(u) / Math.max(0.001, realFill)));
-  };
-
   const syncHud = (vm) => {
-    const isHistory = progress < 0.995 && realTotal >= 1;
-    if (tierEl) {
-      tierEl.textContent = `${vm.tierBadge} · 填舱 ${vm.fillPct}%`;
-      tierEl.style.setProperty('--tier-col', vm.tier.color);
-      tierEl.classList.toggle('is-overflow', vm.isOverflow);
-      tierEl.classList.toggle('is-critical', vm.fill >= 0.78 && !vm.isOverflow);
-    }
-    if (fillBarEl) {
-      fillBarEl.style.width = `${Math.max(vm.total > 0 ? 3 : 0, vm.fillPct)}%`;
-      fillBarEl.style.background = vm.isOverflow
-        ? 'linear-gradient(90deg,#f59e0b,#fde047,#fffbeb)'
-        : vm.fill >= 0.78
-          ? 'linear-gradient(90deg,#38bdf8,#fbbf24)'
-          : `linear-gradient(90deg,#10b981,${vm.tier.color})`;
-    }
+    const isHistory = progress < 1 && realTotal >= 1;
+    const balance=stage.querySelector('[data-vault-value]');
+    balance.textContent=reserveAmount.format(vm.total);
+    balance.style.setProperty('--digits',String(Math.max(10,balance.textContent.length)));
     if (billPill) {
-      const prefix = vm.vaultsFull >= 2 ? `已塞满 ${vm.vaultsFull} 座金库 (+${vm.overflowPct}%) · ` : '';
-      billPill.textContent = `${prefix}${vm.wealth.summaryText}`;
+      const count=Math.floor((vm.total+.000001)/plan.face);
+      billPill.textContent=count.toLocaleString('en-US')+' 张';
     }
-    if (replayBanner) {
-      replayBanner.hidden = !replaying && !isHistory;
-      if (replaying) {
-        replayBanner.textContent = `堆金演出 · ${usd(vm.total)}`;
-      } else if (isHistory) {
-        replayBanner.textContent = `历史刻度 · ${usd(vm.total)}`;
-      }
-    }
-    if (resetBtn) resetBtn.hidden = !isHistory && !replaying;
+    if (resetBtn) resetBtn.hidden = !isHistory && !replaying && !motion;
     if (replayBtn) {
-      if(replayBtn.classList.contains('is-active')!==replaying)replayBtn.textContent = replaying ? '⏹ 暂停演出' : '▶ 演出堆金';
+  
       replayBtn.classList.toggle('is-active', replaying);
     }
+    if (replayBtn)replayBtn.textContent=replaying?'Ⅱ 暂停':motion||progress<1?'▶ 继续叠钞':'▶ 逐张叠钞';
     if (scrubber && !scrubbing) {
       const sv = Math.round(progress * 1000);
       scrubber.value = String(sv);
       scrubber.style.setProperty('--vault-scrub-pct', `${(progress * 100).toFixed(1)}%`);
     }
-    if (railStatus) {
-      if (vm.vaultsFull >= 2) {
-        railStatus.textContent = `满舱 ×${vm.vaultsFull} · 第 ${vm.vaultsFull + 1} 座 ${vm.overflowPct}%`;
-      } else if (vm.isOverflow) {
-        railStatus.textContent = '100% 满舱 · 破壁金潮演出中（点击画布立即引爆）';
-      } else if (isHistory || replaying) {
-        railStatus.textContent = `当前刻度 ${usd(vm.total)} / 实有 ${usd(realTotal)}`;
-      } else if (reachedMilestones.length > 0) {
-        railStatus.textContent = `已解锁 ${reachedMilestones.length} 阶形态 · 继续积累探索更高阶`;
-      } else {
-        railStatus.textContent = '累计满 $1 开启第一阶形态';
-      }
-    }
+
     milestoneBtns.forEach((btn) => {
       const mUsd = Number(btn.getAttribute('data-vault-milestone') || 0);
       const active = vm.tier.minUsd === mUsd && vm.total >= 1;
@@ -1287,10 +1558,9 @@ export function bindCashCannonStage(scope, data) {
 
   let t = 0;
   let climaxClock = 0; // 0..10s cinematic cycle when fill >= 1.0
-  let chamberCache = null, cachedMetrics, hudAge=0;
+  let cachedMetrics, hudAge=0;
   let base = null;
-  let px = 0;
-  let py = 0;
+
   const bursts = []; // interactive click bursts
 
   const spawnBurst = (nx, ny, vm) => {
@@ -1324,59 +1594,67 @@ export function bindCashCannonStage(scope, data) {
   let lastHudKey = '';
   const freePile = () => {
     if (!base) return;
+    releaseCanvas(base.table);releaseCanvas(base.note);
     releaseCanvas(base.bg);
     base = null;
   };
   const evictVault = () => {
-    chamberCache = releaseCanvas(chamberCache);
-    freePile();
+
+    freePile();dropGPU();
     bursts.length = 0;
     releaseAllVaultCaches();
   };
   const { on, redraw, activate } = scene(canvas, (w, h, dt, reduce) => {
     if (!reduce) t += dt;
-    if (replaying) {
-        replayElapsed += dt;
-        const p = Math.min(1, replayElapsed / REPLAY_DURATION);
-        // Smooth ease-in-out from 2% -> 100% of user's real achieved fill
-        const eased = 0.02 + 0.98 * (p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2);
-        progress = p >= 1 ? 1 : eased;
-        activeTotal = progressToUsd(progress);
-        if (p >= 1) {
-          replaying = false;
-          activeTotal = realTotal;
-          progress = 1;
-          if (realTotal >= VAULT_CAPACITY_USD) climaxClock = 3.2;
+    if(entry&&!welcomed){
+      const bounds=canvas.getBoundingClientRect();
+      if(reduce||Math.min(innerHeight,bounds.bottom)-Math.max(0,bounds.top)>Math.min(h*.53,innerHeight*.52)){
+        welcomed=true;entry=false;
+        if(!reduce&&!replaying&&progress===1){
+          const start=Math.floor(plan.at(Math.max(0,plan.duration-4.7)));
+          activeTotal=start*plan.face;progress=usdToProgress(activeTotal);
+          resumeAt();replaying=true;
         }
+      }
     }
-
+    if(cam.wave){
+      cam.wave.t+=dt;
+      if(cam.wave.t>1.57||reduce)cam.wave=null;
+    }
+    if (replaying) {
+      replayElapsed=Math.min(REPLAY_DURATION,replayElapsed+dt*rate);
+      const v=plan.at(replayElapsed);
+      const tail=clamp((replayElapsed-REPLAY_DURATION+.54)/.54,0,1);
+      activeTotal=Math.max(activeTotal,Math.floor(v+.000001)+(realTotal-plan.n)*tail);
+      motion=reduce?null:{v,t:replayElapsed};
+      if(replayElapsed>=REPLAY_DURATION){
+        activeTotal=realTotal;replaying=false;motion=null;
+        if(!reduce&&plan.n>=100&&stack3d?.ok())cam.wave={x:.5,y:.62,t:0};
+      }
+      progress=usdToProgress(activeTotal);
+    }
     if(!cachedMetrics||cachedMetrics.total!==activeTotal)cachedMetrics=vaultMetrics(activeTotal);
     const vm=cachedMetrics;
-    const hudKey = `${vm.tierBadge}:${vm.fillPct}:${Math.round(vm.total)}:${Math.round(progress * 100)}:${replaying}`;
+    const hudKey = `${vm.tierBadge}:${vm.fillPct}:${Math.round(vm.total*100)}:${Math.round(progress * 100)}:${replaying}`;
     hudAge+=dt;
-    if (hudKey !== lastHudKey && (!replaying||hudAge>=.06)) {
+    if (hudKey !== lastHudKey && (!lastHudKey||!replaying||hudAge>=.016)) {
       hudAge=0;
       lastHudKey = hudKey;
       syncHud(vm);
     }
 
-    // Coarser bucket during active scrubbing/replay for buttery 60fps, fine bucket when settled
-    const bucketRes = replaying || scrubbing ? 18 : 28;
-    const wantedKey = `${vm.tier.level}:${Math.round(vm.fill * bucketRes)}:${vm.isOverflow ? 1 : 0}`;
-    if (!base || base.bg.width !== w || base.bg.height !== h || base.fillKey !== wantedKey) {
-      if (!chamberCache || chamberCache.width !== w || chamberCache.height !== h) {
-        releaseCanvas(chamberCache);
-        chamberCache = chamber(w, h);
-      }
-      freePile();
-      base = composeVault(w, h, vm, chamberCache);
-      base.fillKey = wantedKey;
+    if(!base||base.w!==w||base.h!==h||base.bg.width!==canvas.width||base.bg.height!==canvas.height){
+      freePile();dropGPU();base=composeVault(w,h,canvas,plan);
+      try{stack3d=makeCash3D(canvas,base.note,plan)}catch(e){console.warn(e)}
+      canvas.dataset.renderer=stack3d?'webgl2':'2d';
+      resetCam.hidden=!stack3d;
     }
-    // Release intermediate chamber backdrop once settled so only base.bg stays resident (~2.4 MB saved)
-    if (!replaying && !scrubbing && chamberCache) {
-      chamberCache = releaseCanvas(chamberCache);
-    }
+    if(vm.isOverflow && base.face!==vm.noteFace){
+      base.face=vm.noteFace;
+      base.primaryBills=banknotes(vm.noteFace);
 
+    }
+    if(vm.isOverflow&&!base.cracks)base.cracks=buildCrackWeb(w,h);
     if (vm.isOverflow && !reduce) {
       climaxClock = (climaxClock + dt) % 10.0;
     } else if (!vm.isOverflow) {
@@ -1400,95 +1678,11 @@ export function bindCashCannonStage(scope, data) {
     const dx = canvas.width / w;
     const dy = canvas.height / h;
     c.setTransform(dx, 0, 0, dy, shakeX * dx, shakeY * dy);
-    c.drawImage(base.bg, 0, 0);
-
-    if (vm.total < 1) {
-      c.fillStyle = '#e6fff5';
-      c.textAlign = 'center';
-      c.font = 'bold 16px system-ui, sans-serif';
-      c.fillText(realTotal >= 1 ? '拖动下方进度条，重温金库从 $0 开始的堆金历程' : '累计满 $1 后生成第一张钞票', w / 2, h / 2);
-      return replaying ? true : false;
-    }
-
-    // 1. Lightweight parallax background bill rain (zero offscreen layer VRAM)
-    if (base.bgRain.length) {
-      for (let i = 0; i < base.bgRain.length; i++) {
-        const p = base.bgRain[i];
-        const rx = ((p.x + Math.sin(t * 0.7 + p.phase) * 0.025 + 1) % 1) * canvas.width + shakeX * dx;
-        const ry = (((p.y + t * p.speed) % 1.24) - 0.12) * canvas.height + shakeY * dy;
-        const bank = p.usePrimary ? base.primaryBills : base.secondaryBills;
-        const img = bank.small[(p.frame + Math.floor(t * 2.5)) % bank.small.length];
-        c.globalAlpha = p.alpha;
-        drawSprite(c, img, rx, ry, p.size * dx, p.angle + t * p.spin, p.tilt);
-      }
-      c.globalAlpha = 1;
-      c.setTransform(dx, 0, 0, dy, shakeX * dx, shakeY * dy);
-    }
-
-    // 2. Twinkling glints on piled gold ingots & star diamonds
-    if (base.glints.length) {
-      c.save();
-      c.globalCompositeOperation = 'lighter';
-      for (const g of base.glints) {
-        const pulse = Math.pow(Math.max(0, Math.sin(t * 2.8 + g.phase)), 5);
-        if (pulse < 0.08) continue;
-        const r = g.size * (0.6 + pulse * 0.9);
-        c.strokeStyle = g.color;
-        c.globalAlpha = pulse * 0.85;
-        c.lineWidth = 1.4;
-        c.beginPath();
-        c.moveTo(g.x - r, g.y);
-        c.lineTo(g.x + r, g.y);
-        c.moveTo(g.x, g.y - r);
-        c.lineTo(g.x, g.y + r);
-        c.stroke();
-      }
-      c.restore();
-    }
-
-    // 3. Foreground drifting bills, spinning 3D coins & sparkling diamonds
-    const notes = base.notes;
-    const isSparse = vm.total < 10;
-    for (let i = 0; i < notes.length; i++) {
-      const p = notes[i];
-      const { phase, z } = p;
-      const wave = Math.sin(phase + t * p.rate);
-      let x = 0.5 + (p.x - 0.5) * 0.96 + 0.06 * wave + px * z * 0.13;
-      let y = ((p.y + t * p.speed) % 1) * 1.54 - 0.27 + py * z * 0.08;
-      if (isSparse) {
-        x = 0.5 + Math.cos(p.angle + t * 0.22) * 0.27;
-        y = 0.47 + Math.sin(p.angle + t * 0.22) * 0.23;
-      }
-      const size = isSparse ? Math.min(w * 0.26, h * 0.36) : p.size;
-      if (y * h < -0.6 * size || y * h > h + 0.6 * size) continue;
-      const dist = Math.hypot(((x - 0.5) * w) / Math.max(1, h), y - 0.45);
-      c.globalAlpha = (0.78 + 0.22 * z) * (vm.fill > 0.65 ? 0.95 : 0.14 + 0.86 * Math.min(1, dist * 3.2));
-
-      if (p.kind === 'coin') {
-        const frame = Math.abs(Math.floor(t * 7 + i)) % 8;
-        drawSprite(c, base.sprites.coins[frame], x * canvas.width + shakeX * dx, y * canvas.height + shakeY * dy, size * dx, p.spin * 0.3, 1);
-      } else if (p.kind === 'diamond') {
-        drawSprite(c, base.sprites.diamond, x * canvas.width + shakeX * dx, y * canvas.height + shakeY * dy, size * dx, p.spin + t * 0.7, 1);
-      } else {
-        const pitch = (isSparse ? 0.74 : 0.14) + (isSparse ? 0.26 : 0.86) * Math.abs(Math.cos(phase + t * p.rate * 0.84));
-        const bank = p.usePrimary ? base.primaryBills : base.secondaryBills;
-        const arr = size * dx < 97 ? bank.small : bank;
-        const img = arr[Math.abs(i + Math.round(4 + 4 * wave)) % arr.length];
-        drawSprite(
-          c,
-          img,
-          x * canvas.width + shakeX * dx,
-          y * canvas.height + shakeY * dy,
-          size * dx,
-          p.spin + 0.44 * wave,
-          pitch,
-          0.12 * wave
-        );
-      }
-    }
-    c.globalAlpha = 1;
-    c.setTransform(dx, 0, 0, dy, shakeX * dx, shakeY * dy);
-
+    if(stack3d?.ok()){
+      c.drawImage(base.table,0,0,w,h);
+      stack3d.draw(c,base,vm.total,motion,reduce,cam);
+    }else cashFrame(c,base,vm.total,motion,reduce);
+    if(vm.total<1){cam.wave=null;return replaying}
     // 4. High-pressure amber/gold chamber perimeter pulse (Lv.6+ >= 78%)
     if (vm.fill >= 0.78) {
       const pulse = 0.5 + 0.5 * Math.sin(t * (vm.isOverflow ? 6.2 : 3.2));
@@ -1613,25 +1807,48 @@ export function bindCashCannonStage(scope, data) {
     c.globalAlpha = 1;
     c.setTransform(dx, 0, 0, dy, 0, 0);
     if (reduce) return replaying;
-    return replaying || scrubbing || bursts.length > 0 || (vm.isOverflow && climaxClock >= 3.2 && climaxClock < 8.4) ? true : 'ambient';
+    if(!entry&&!replaying&&!scrubbing&&!cam.wave&&!bursts.length&&vm.fill<.78)return false;
+    return replaying || scrubbing || cam.wave || bursts.length > 0 || (vm.isOverflow && climaxClock >= 3.2 && climaxClock < 8.4) ? true : 'ambient';
   }, evictVault, 60, 30, evictVault);
+
+
+  if(resetCam)on(resetCam,'click',()=>{cam.yaw=cam.pitch=0;activate();redraw()});
+  const speedBtn=stage.querySelector('[data-note-speed]');
+  if(speedBtn)on(speedBtn,'click',()=>{
+    rate=rate===1?.5:rate===.5?.25:rate===.25?2:1;
+    speedBtn.textContent=rate+'×';
+    if(!replaying&&progress===1)replayBtn?.click();
+  });
 
   // Initial HUD sync
   syncHud(vaultMetrics(activeTotal));
 
-  on(canvas, 'pointermove', (e) => {
-    px = e.offsetX / Math.max(1, canvas.clientWidth) - 0.5;
-    py = e.offsetY / Math.max(1, canvas.clientHeight) - 0.5;
+  on(canvas,'pointerdown',e=>{
+    if(e.button!==0)return;
+    canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,...cam,move:false};
   });
-  on(canvas, 'pointerleave', () => {
-    px = py = 0;
+  on(canvas,'pointermove',e=>{
+    if(!drag||!stack3d)return;
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+    if(Math.hypot(dx,dy)>4)drag.move=true;
+    if(!drag.move)return;
+    cam.yaw=clamp(drag.yaw-dx*.005,-.94,.94);
+    cam.pitch=clamp(drag.pitch+dy*.003,-.29,.33);
+    activate();redraw();
   });
-  on(canvas, 'pointerdown', (e) => {
+  on(canvas,'pointercancel',()=>{drag=null});
+  on(canvas,'pointerup',e=>{
+    if(!drag)return;
+    const moved=drag.move;drag=null;
+    if(moved)return;
     const nx = e.offsetX / Math.max(1, canvas.clientWidth);
     const ny = e.offsetY / Math.max(1, canvas.clientHeight);
     if(!cachedMetrics||cachedMetrics.total!==activeTotal)cachedMetrics=vaultMetrics(activeTotal);
     const vm=cachedMetrics;
-    if (vm.total >= 1) spawnBurst(nx, ny, vm);
+    if (vm.total >= 1 && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      if(stack3d?.ok())cam.wave={x:nx,y:ny,t:0};
+      else spawnBurst(nx,ny,vm);
+    }
     if (vm.isOverflow && (climaxClock < 3.2 || climaxClock > 7.8)) {
       climaxClock = 4.65;
     }
@@ -1639,8 +1856,14 @@ export function bindCashCannonStage(scope, data) {
     redraw();
   });
 
+  // A deliberate seek or button press always wins over the first reveal.
+  const claim=()=>{welcomed=true;entry=false;cam.wave=null};
+  on(sec,'pointerdown',claim,{capture:true});
+  on(sec,'keydown',claim,{capture:true});
   if (scrubber) {
     const applyScrub = () => {
+      claim();
+      motion=null;
       const raw = Number(scrubber.value || 0);
       progress = Math.max(0, Math.min(1, raw / 1000));
       activeTotal = progressToUsd(progress);
@@ -1669,20 +1892,18 @@ export function bindCashCannonStage(scope, data) {
 
   if (replayBtn) {
     on(replayBtn, 'click', () => {
+      claim();
       if (realTotal < 1) return;
       if (replaying) {
         replaying = false;
       } else {
         replaying = true;
-        // If already near end, restart from $1; if paused mid-way, resume smoothly from current progress!
-        if (progress >= 0.96 || progress <= 0.02) {
-          replayElapsed = 0;
-          progress = 0.02;
-          activeTotal = Math.min(realTotal, Math.max(1, progressToUsd(0.02)));
-        } else {
-          const u=clamp((progress-.02)/.98,0,1);
-          replayElapsed = (u<.5?Math.sqrt(.5*u):1-Math.sqrt(.5*(1-u)))*REPLAY_DURATION;
+        if (progress >= 1 && !motion) {
+          progress = 0;
+          activeTotal = 0;
+          bursts.length = 0;
         }
+        if(!motion)resumeAt();
       }
       lastHudKey = '';
       activate();
@@ -1693,7 +1914,7 @@ export function bindCashCannonStage(scope, data) {
   if (resetBtn) {
     on(resetBtn, 'click', () => {
       replaying = false;
-      scrubbing = false;
+      scrubbing = false;motion=null;
       progress = 1;
       activeTotal = realTotal;
       lastHudKey = '';
@@ -1707,6 +1928,7 @@ export function bindCashCannonStage(scope, data) {
       const mUsd = Number(btn.getAttribute('data-vault-milestone') || 0);
       if (mUsd > realTotal) return; // never allow jumping past real earned level
       replaying = false;
+      motion=null;
       const target = Math.min(realTotal, mUsd >= VAULT_CAPACITY_USD ? realTotal : mUsd * 1.15);
       progress = usdToProgress(target);
       activeTotal = progressToUsd(progress);

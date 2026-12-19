@@ -54,7 +54,7 @@ export function bindPosterPreview(state, data, app, generate, close) {
   const find = selector => root.querySelector(selector);
   const stage = find('.poster-stage');
   const message = find('.ps-message');
-  let canvas = state.posterCanvas, mode = 'fit', scale = 1, fit, width, drag, busy = false;
+  let canvas = state.posterCanvas, mode = state.posterEdition==='detail' && state.posterLayout === 'portrait' ? 'width' : 'fit', scale = 1, fit, width, drag, busy = false;
   // Downsample the overview at the actual display density. CSS-only 7:1
   // minification otherwise drops fine glyph strokes on software compositors.
   const mini = document.createElement('canvas');
@@ -63,7 +63,7 @@ export function bindPosterPreview(state, data, app, generate, close) {
   let lastSource;
   function paintOverview() {
     const factor = scale * (window.devicePixelRatio || 1);
-    const small = mode === 'fit' && factor < .48;
+    const small = factor < .58;
     if (small) {
       const w = Math.round(canvas.width*factor), h = Math.round(canvas.height*factor);
       if (canvas !== lastSource || mini.width!==w || mini.height!==h) {
@@ -71,7 +71,20 @@ export function bindPosterPreview(state, data, app, generate, close) {
         const ctx = mini.getContext('2d');
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(canvas,0,0,w,h);
+        // Halve in stages to preserve fine strokes in the overview. Always
+        // export from the untouched full-size canvas.
+        let src=canvas;
+        while(src.width>2*w && w>0 && h>0){
+          const tmp=document.createElement('canvas');
+          tmp.width=Math.ceil(src.width/2);tmp.height=Math.ceil(src.height/2);
+          const layer=tmp.getContext('2d');
+          layer.imageSmoothingQuality='high';
+          layer.drawImage(src,0,0,tmp.width,tmp.height);
+          if(src!==canvas)src.width=src.height=1;
+          src=tmp;
+        }
+        ctx.drawImage(src,0,0,w,h);
+        if(src!==canvas)src.width=src.height=1;
         lastSource = canvas;
       }
       mini.style.width=canvas.style.width;
@@ -108,14 +121,16 @@ export function bindPosterPreview(state, data, app, generate, close) {
     stage.replaceChildren(canvas,mini);
     lastSource = null;
     find('#ps-dims').textContent = canvas.width+' × '+canvas.height;
-    const choices = {layout:state.posterLayout,theme:state.posterTheme,privacy:state.posterPrivacy?'mask':'show'};
+    const phone=state.posterEdition!=='detail';
+    find('[data-poster-privacy]').closest('.ps-field').hidden=phone;
+    const choices = {edition:phone?'phone':'detail',layout:state.posterLayout,theme:state.posterTheme,privacy:state.posterPrivacy?'mask':'show'};
     for (const [key,value] of Object.entries(choices)) {
       const attr = 'data-poster-'+key;
       root.querySelectorAll('['+attr+']').forEach(b => b.setAttribute('aria-pressed',String(b.getAttribute(attr)===value)));
     }
     find('#btn-poster-annual').setAttribute('aria-pressed',String(state.posterAnnual));
     message.classList.remove('ps-error');
-    message.textContent = state.posterPrivacy ? '分享版 · 已隐藏对话标题' : '含真实对话标题，请留意分享范围';
+    message.textContent = phone ? (state.posterLayout==='portrait'?'9∶16 竖屏':'16∶9 横屏')+' · 不含对话标题' : state.posterPrivacy ? '分享版 · 已隐藏对话标题' : '含真实对话标题，请留意分享范围';
     redraw(mode);
   }
   async function send(action) {
@@ -136,26 +151,37 @@ export function bindPosterPreview(state, data, app, generate, close) {
       busy = false;
     }
   }
-  root.onclick = e => {
+  root.onclick = async e => {
     if (e.target === root) return close();
     const btn = e.target.closest('button');
     if (!btn) return;
     if (btn.id === 'btn-modal-close') return close();
-    const {zoom,posterLayout,posterTheme,posterPrivacy} = btn.dataset;
+    if (btn.id === 'ps-expand') {
+      const expanded=root.classList.toggle('ps-expanded');
+      btn.textContent=expanded?'返回':'大图';
+      btn.setAttribute('aria-pressed',String(expanded));
+      redraw('fit');
+      return;
+    }
+    const {zoom,posterLayout,posterTheme,posterPrivacy,posterEdition} = btn.dataset;
     if (zoom) return redraw(zoom==='in'?scale*1.4:zoom==='out'?scale/1.4:zoom);
     if (busy) return;
     if (btn.closest('.ps-export')) return send(btn.id.slice(11));
-    const change = posterLayout ? {posterLayout} : posterTheme ? {posterTheme}
+    const change = posterEdition ? {posterEdition} : posterLayout ? {posterLayout} : posterTheme ? {posterTheme}
       : posterPrivacy ? {posterPrivacy:posterPrivacy==='mask'} : {posterAnnual:!state.posterAnnual};
     if (Object.entries(change).every(([k,v])=>state[k]===v)) return;
     try {
-      const next = generate(data,{state:{...state,...change}});
+      busy = true;
+      const next = await generate(data,{state:{...state,...change}});
+      if (!root.isConnected) return;
       Object.assign(state,change,{posterCanvas:next});
-      if (posterLayout) mode = 'fit';
+      if (posterLayout||posterEdition) mode = state.posterEdition==='detail' && state.posterLayout === 'portrait' ? 'width' : 'fit';
       mount();
     } catch (error) {
       message.classList.add('ps-error');
       message.textContent = '生成失败，已保留原图 · '+error.message;
+    } finally {
+      busy = false;
     }
   };
   stage.ondblclick = () => redraw(scale>fit+.0001?'fit':width>fit+.0001?'width':'1');

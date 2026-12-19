@@ -1,3 +1,5 @@
+import { coastline } from './coast.js';
+import { emission, stratus } from './environment.js';
 import {figMesh} from './fig_mesh.js';
 import {clamp,random,tau} from './scene.js';
 
@@ -591,18 +593,25 @@ layout(location=1) in vec3 tint;
 layout(location=2) in vec3 normal;
 layout(location=3) in vec2 meshTag;
 uniform vec3 eye,side,up,look;
-uniform float time,height,aspect,nearZ;
+uniform float time,height,aspect,nearZ,optics;
+uniform bool limbPass;
 uniform vec3 breeze;
 out vec3 vColor,world;
 out vec3 norm,localPos;
 flat out vec2 info;
 out float depth;
 void main(){
+  if(limbPass){
+    vec2 clip=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
+    gl_Position=vec4(clip,0.,1.);
+    world=look+(clip.x*aspect*side+clip.y*up)/(2.04*optics);
+    return;
+  }
   vec3 p=pos,shading=normal;
   vec2 tag=meshTag;
   if(tag.x>=20.){
     tag.x-=20.;
-    p.y-=35.*smoothstep(125.,207.,height);
+    p.y-=35.*smoothstep(2650.,8200.,eye.y);
   }
   if(tag.x==2. || tag.x==6. || tag.x==7.){
     float size=height*(1.-.18*smoothstep(90.,650.,height));
@@ -668,7 +677,7 @@ void main(){
   }
   vec3 d=p-eye;
   depth=dot(d,look);
-  gl_Position=vec4(2.04*dot(d,side)/aspect,2.04*dot(d,up),depth-2.*nearZ,depth);
+  gl_Position=vec4(2.04*optics*dot(d,side)/aspect,2.04*optics*dot(d,up),depth-2.*nearZ,depth);
   vColor=tint;world=p;norm=shading;localPos=pos;info=tag;
 }`;
 const fragment=`#version 300 es
@@ -682,7 +691,104 @@ uniform float time,day,height,cityFade,epoch,season;
 uniform vec3 eye,sunDir,horizon;
 uniform float overcast;
 uniform sampler2D relief,materials;
+uniform bool limbPass;
+// Local tangent frame in metres. A fixed radius keeps the view continuous
+// from the first glimpse above the clouds all the way to orbital distances.
+uniform float earthMix,skyGain;
+uniform sampler2D starlight,cloudField,landMask;
+uniform bool useCloud;
+void drawLimb(){
+  vec3 ray=normalize(world);
+  // Longitude wraps. Clamp the latitude, and use ray derivatives to avoid
+  // a mip seam as atan crosses the negative axis.
+  vec2 skyUV=vec2(.5+atan(ray.x,-ray.z)*.15915494,.5-asin(clamp(ray.y,-1.,1.))*.31830989);
+  float lod=max(0.,log2(max(length(dFdx(ray)),length(dFdy(ray)))*490.));
+  vec3 dust=textureLod(starlight,skyUV,lod).rgb*skyGain*mix(smoothstep(-.07,.11,ray.y),1.,smoothstep(10000.,17000.,height));
+  const float R=6371000.;
+  vec3 offset=eye/R;
+  vec3 origin=offset+vec3(0.,1.,0.);
+  float b=dot(origin,ray);
+  float c=max(0.,dot(offset,offset)+2.*offset.y);
+  float tangent=sqrt(c);
+  float edge=(-b-tangent)*max(1.,tangent);
+  float feather=max(.00001,fwidth(edge));
+  float sky=max(0.,-edge);
+  float dawn=pow(clamp(dot(ray,sunDir),0.,1.),10.)*day;
+  float orbit=smoothstep(.003,.045,offset.y);
+  vec3 air=mix(vec3(.095,.158,.265),vec3(.53,.72,.92),day);
+  air=mix(air,mix(vec3(.018,.17,.39),vec3(.13,.50,.93),day),orbit);
+  vec3 haze=air*exp(-sky*mix(5.,22.,orbit))+vec3(.10,.33,.46)*exp(-sky*63.)*orbit;
+  haze+=vec3(.98,.48,.14)*dawn*exp(-sky*20.);
+  if(edge < -feather||earthMix==0.){
+    float a=earthMix*exp(-sky*mix(10.,6.5,orbit));
+    float skyOpacity=max(dust.r,max(dust.g,dust.b));
+    result=vec4(haze*a+dust*(1.-a),a+skyOpacity*(1.-a));return;
+  }
+  // Rationalized near intersection avoids cancellation close to the ground.
+  vec3 impact=cross(origin,ray);
+  float dist=c/max(.000001,-b+sqrt(max(0.,1.-dot(impact,impact))));
+  vec3 P=normalize(origin+ray*dist);
+  // The tree's local up vector goes through SW China. Longitudes run
+  // east along X. Sample the whole sphere, including the far horizon.
+  float north=P.y*.422618-P.z*.906308;
+  float lon=atan(P.x,P.y*.906308+P.z*.422618);
+  vec2 uv=vec2(.785+lon*.15915494,.5-asin(clamp(north,-1.,1.))*.31830989);
+  float lodGeo=clamp(log2(max(length(dFdx(P)),length(dFdy(P)))*326.),0.,8.);
+  float land=textureLod(landMask,uv,lodGeo).r;
+  vec2 macro=texture(relief,uv*vec2(9.,5.)).rg;
+  vec2 tiny=texture(relief,uv*vec2(61.,30.)).rg;
+  float rock=.6*macro.g+.4*tiny.r;
+  vec2 skyFlow=uv*vec2(4.,2.)+vec2(-time*.00011,0.);
+  skyFlow.x+=.066*sin(15.*north)+.016*sin(39.*north);
+  skyFlow+=.04*(macro-.5);
+  float weather=useCloud?texture(cloudField,skyFlow).r:macro.r;
+  float detail=useCloud?texture(cloudField,skyFlow*vec2(2.,3.)).r:tiny.g;
+  float cloud=smoothstep(.14,.76,weather*.71+.29*detail)*.77+.11*detail;
+  float nearby=1.-smoothstep(.018,.135,dist);
+  vec2 terrain=P.xz*(R/84000.)+vec2(.457,.686);
+  vec2 hills=texture(relief,terrain*.77).rg;
+  vec2 valleys=texture(relief,terrain*5.4+.15*hills).rg;
+  vec2 crags=texture(relief,terrain*23.+.025*valleys).rg;
+  vec2 flow=terrain*.49+.009*hills+vec2(.00014*time,.31);
+  float cumulus=useCloud?texture(cloudField,flow).r:hills.g;
+  float tuft=useCloud?texture(cloudField,flow*5.7+.006*valleys).r:valleys.r;
+  float cover=smoothstep(.175,.65,.61*cumulus+.26*tuft+.13*crags.r+.14*overcast);
+  cloud=mix(cloud,cover*(.64+.28*valleys.g),nearby);
+  rock=mix(rock,.44*hills.r+.31*valleys.r+.25*crags.g,nearby);
+  float shadow=cloud*.5;
+  float edgeAir=exp(-edge*12.);
+  vec3 keyDir=normalize(mix(vec3(-.87,.24,-.54),sunDir,day*.81));
+  float light=dot(P,keyDir);
+  float lit=mix(smoothstep(-.12,.13,light),day,nearby);
+  float desert=smoothstep(.27,.57,macro.r+.16*sin(3.*lon))*(1.-smoothstep(.38,.61,abs(north)));
+  vec3 ground=mix(vec3(.076,.29,.22),vec3(.62,.44,.24),desert)*(.66+.63*rock);
+  vec3 foothills=mix(vec3(.045,.107,.13),vec3(.26,.435,.315),smoothstep(.27,.69,rock));
+  ground=mix(ground,foothills*(.67+.7*valleys.g),nearby);
+  vec3 water=mix(vec3(.01,.055,.172),vec3(.018,.226,.43),.34+.46*macro.r);
+  float snow=smoothstep(.83,1.01,abs(north)+.09*tiny.r);
+  vec3 albedo=mix(mix(water,ground,land),vec3(.87,.93,1.),snow);
+  float spec=pow(max(dot(reflect(ray,P),keyDir),0.),68.);
+  vec3 earth=albedo*(.52+.7*max(0.,light))*(1.-shadow*.45);
+  earth+=vec3(.89,.75,.58)*spec*(1.-land)*.67;
+  earth=mix(earth,vec3(.88,.955,1.),cloud*(.82+.27*tiny.g));
+  earth=mix(vec3(.007,.018,.054)+earth*vec3(.09,.15,.26),earth,lit);
+  earth+=vec3(.10,.14,.21)*cloud*nearby*(1.-lit);
+  float coast=textureLod(landMask,uv,4.).r;
+  float city=smoothstep(.66,.95,tiny.r)*smoothstep(.61,.93,tiny.g)*land;
+  city*=clamp(.21+2.8*(1.-coast),0.,1.)*(1.-lit)*(1.-snow);
+  float towns=smoothstep(.63,.82,valleys.g)*smoothstep(.55,.81,crags.r);
+  city=mix(city,.68*towns*land*(1.-lit),nearby);
+  earth+=vec3(1.,.61,.23)*city*(1.-cloud);
+  earth+=vec3(.21,.085,.031)*exp(-abs(light)*18.)*(.43+cloud);
+  float fog=1.-exp(-dist*88.);
+  earth=mix(earth,air*.91,max(edgeAir*.82,fog*(1.-orbit)));
+  earth+=orbit*(vec3(.05,.30,.42)*exp(-edge*62.)+vec3(.19,.42,.43)*exp(-abs(edge)*219.));
+  earth+=vec3(.81,.39,.11)*dawn*edgeAir;
+  result=vec4(mix(haze,earth,smoothstep(-feather,feather,edge))*earthMix,earthMix);
+}
+
 void main(){
+  if(limbPass){drawLimb();return;}
   vec3 sun=normalize(mix(sunDir,vec3(-.74,.83,.33),smoothstep(17000.,76000.,height)));
   vec3 cloudLight=mix(vec3(.17,.25,.45),vec3(1.),day);
   if(info.x==10.){
@@ -693,7 +799,7 @@ void main(){
     float edge=dist+.27*(n.r-.5);
     float a=(1.-smoothstep(.40,1.,edge))*smoothstep(800.,3500.,depth)
       *smoothstep(900.,2400.,height)*(1.-smoothstep(19000.,41000.,height))*.48;
-    a*=mix(.32,.66,smoothstep(2400.,5800.,height));
+    a*=mix(.32,.66,smoothstep(2400.,5800.,height))*(1.-earthMix)*(1.-smoothstep(.72,.995,dist));
     a*=mix(.22,1.,smoothstep(1400.,4200.,length(world.xz)));
     if(a<.003){result=vec4(0.);return;}
     float lit=clamp(.57+.43*uv.y-.23*uv.x+.48*(n.g-.5)+.11*n.r,0.,1.);
@@ -707,13 +813,14 @@ void main(){
     vec2 noise=texture(relief,uv).rg;
     vec2 micro=texture(relief,uv*3.8+vec2(.15,.47)).rg;
     float d=noise.r*.74+micro.r*.26;
+    if(useCloud)d=mix(d,.29+.69*texture(cloudField,uv*.29).r,.53);
     float light=.79*noise.g+.34*micro.g-.084;
     float coverage=smoothstep(.48,.82,d);
     float high=smoothstep(900.,3300.,height);
     // Open drifting cloud windows around the trunk & downtown skyline so buildings, bridge and river remain clearly glimpsed below
     float cityWindow=mix(.20,1.,smoothstep(550.,3400.,length(world.xz)));
     float deckWeight=y<1500.?.68:.84;
-    float alpha=coverage*mix(.28,.56,high)*deckWeight*cityWindow;
+    float alpha=coverage*mix(.28,.56,high)*deckWeight*cityWindow*(1.-earthMix);
     alpha*=smoothstep(.035,.22,abs(eye.y-y)/depth);
     alpha*=smoothstep(25.,240.,abs(eye.y-y))*(1.-smoothstep(23000.,62000.,depth));
     alpha*=1.-smoothstep(42000.,84000.,max(abs(world.x),abs(world.z)));
@@ -745,7 +852,7 @@ void main(){
     // Grass and foothills meet at a shared shoreline, even from above.
     float bottom=1.-smoothstep(0.,87.,world.y);
     c=mix(c,vec3(.155,.303,.197)*(ambient+direct*.7)*(.78+.44*crag),bottom*.87);
-    float fade=1.-smoothstep(10500.,24000.,depth);
+    float fade=cityFade*(1.-smoothstep(10500.,24000.,depth));
     result=vec4(c*fade,fade);return;
   }
   if(info.x==12.)c=vColor*mix(1.05,.84,day);
@@ -845,6 +952,13 @@ void main(){
       }
       foliage+=vec3(.65,.83,.32)*smoothstep(.68,.94,leaf)*lambert*.36;
       foliage+=edge*edge*sunlit*(.04+.18*lambert)*(.56+leaf);
+      // Dappled occlusion and rim light in the crown's local coordinates.
+      float backlight=pow(max(dot(eyeDir,-sun),0.),3.);
+      foliage*=mix(.69,1.07,smoothstep(.12,.69,leaf*.5+clump*.5));
+      foliage+=vec3(.11,.26,.12)*edge*edge*(.26+backlight)*canopy;
+      float fiber=texture(materials,uv*6.6+clump*.036).r;
+      foliage*=.86+.28*fiber;
+      foliage+=vec3(.33,.34,.09)*smoothstep(.68,.94,fiber)*edge*canopy;
       foliage-=.65*max(foliage-.80,vec3(0.));
       c=mix(foliage,mantle*(.72+.39*leaf+.19*clump)+sparkle*vec3(.13,.29,.32),cosmic);
     }else{
@@ -926,7 +1040,7 @@ void main(){
     float r=length(world.xz+sun.xz*.13*size*day);
     c*=.48+.52*smoothstep(.045*size,.32*size,r);
   }
-  float reach=clamp(height*.0026,1.,8.);
+  float reach=clamp(max(height*.0026,eye.y*.003),2.,32.);
   float distanceFromTree=max(0.,depth-.93*height);
   float fog=smoothstep(25.,1650.*reach,distanceFromTree)*(.32+overcast*.25);
   c=mix(c,horizon,fog);
@@ -935,7 +1049,7 @@ void main(){
   result=vec4(c*alpha,alpha);
 }`;
 export function arboretum(canvas,light) {
-  const gl=canvas.getContext('webgl2',{alpha:true,antialias:false});
+  const gl=canvas.getContext('webgl2',{alpha:true,antialias:true});
   if(!gl)return;
   canvas.dataset.gl='1';
   const pg=gl.createProgram();
@@ -961,13 +1075,31 @@ export function arboretum(canvas,light) {
   mesh.vertices=mesh.treeIndices=null;
   const atlas=materials(gl);
   gl.uniform1i(gl.getUniformLocation(pg,'materials'),1);
-  let relief;
-  const loc=Object.fromEntries('eye side up look time aspect height day sunDir horizon overcast nearZ cityFade epoch season breeze'.split(' ').map(k=>[k,gl.getUniformLocation(pg,k)]));
+  let relief,skyTex,cloudTex,landTex;
+  const skyImg=emission(),cloudImg=stratus();
+  function upload(unit,img,mono){
+    if(!(img.naturalWidth??img.width))return null;
+    const tex=gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.texImage2D(gl.TEXTURE_2D,0,mono?gl.R8:gl.RGBA8,mono?gl.RED:gl.RGBA,gl.UNSIGNED_BYTE,img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    if(!mono)gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);return tex;
+  }
+  gl.uniform1i(gl.getUniformLocation(pg,'starlight'),2);
+  gl.uniform1i(gl.getUniformLocation(pg,'cloudField'),3);
+  gl.uniform1i(gl.getUniformLocation(pg,'landMask'),4);
+  const loc=Object.fromEntries('eye side up look time aspect height day sunDir horizon overcast nearZ cityFade epoch season breeze optics limbPass earthMix skyGain useCloud'.split(' ').map(k=>[k,gl.getUniformLocation(pg,k)]));
   return {
+
     warmClouds(){if(!relief)prepareRelief()},
     evict(){
+      if(landTex){gl.deleteTexture(landTex);landTex=null}
+      if(skyTex){gl.deleteTexture(skyTex);skyTex=null}
+      if(cloudTex){gl.deleteTexture(cloudTex);cloudTex=null}
       reliefJob=reliefPixels=null;
       if(relief){gl.deleteTexture(relief);relief=null}
+
     },
     draw(cam,time,height,epoch,weather) {
       const {yaw:a,pitch:p,dist:d,x,y,z}=cam;
@@ -979,7 +1111,8 @@ export function arboretum(canvas,light) {
       gl.uniform3f(loc.look,-sa*cp,-sp,-ca*cp);
       gl.uniform3f(loc.eye,x+d*cp*sa,y+d*sp,z+d*cp*ca);
       gl.uniform1f(loc.epoch,epoch);gl.uniform1f(loc.time,time);gl.uniform1f(loc.height,height);
-      gl.uniform1f(loc.nearZ,Math.max(.004,d*.006));
+      gl.uniform1f(loc.optics,cam.optics||1);
+      gl.uniform1f(loc.nearZ,Math.max(.004,Math.min(d*.004,14.)));
       gl.uniform1f(loc.aspect,canvas.width/canvas.height);
       const angle=Number.isFinite(weather.windDir)?weather.windDir*Math.PI/180:.785;
       const speed=Number.isFinite(weather.windKmh)?weather.windKmh:12;
@@ -990,15 +1123,43 @@ export function arboretum(canvas,light) {
       gl.uniform3fv(loc.horizon,weather.horizon);
       gl.uniform1f(loc.overcast,weather.cover);
       const {cityEnd,treeEnd,seedEnd,groundEnd,districtEnd,terrainEnd,layers}=mesh;
-      gl.uniform1f(loc.cityFade,clamp((31000-d)/17000,0,1));
+      // Keep streets, buildings and bridges while the eye is below both
+      // cloud decks. Height of the tree alone does not determine visibility.
+      const eyeAltitude=y+d*sp;
+      const q=clamp((eyeAltitude-2600)/5000,0,1);
+      const cityFade=1-q*q*(3-2*q);
+      gl.uniform1f(loc.cityFade,cityFade);
+      gl.uniform1f(loc.earthMix,cam.earthMix);
+      const night=(1-weather.day)*(1-weather.dusk)*(1-weather.cover);
+      const gain=Math.max(night*.24,.48*clamp((eyeAltitude-19000)/60000,0,1));
+      if(gain>.01)skyTex??=upload(2,skyImg,false);
+      if(height>800)cloudTex??=upload(3,cloudImg,true);
+      gl.uniform1i(loc.useCloud,cloudTex?1:0);
+      gl.uniform1f(loc.skyGain,skyTex?gain:0);
+      if(cam.earthMix>0||(skyTex&&gain>.01)){
+        if(cam.earthMix>0){
+          relief??=cloudTexture(gl);
+          if(!landTex){
+            const mask=coastline();
+            landTex=upload(4,mask,true);mask.width=mask.height=1;
+          }
+        }
+        gl.uniform1i(loc.limbPass,1);
+        gl.disable(gl.DEPTH_TEST);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+        gl.enable(gl.DEPTH_TEST);
+        gl.uniform1i(loc.limbPass,0);
+      }
       // Opaque foreground first so the depth buffer rejects hidden city fragments.
       if(height<1.5)gl.drawArrays(gl.TRIANGLES,treeEnd,seedEnd-treeEnd);
       if(height>.58)gl.drawElements(gl.TRIANGLES,indexCount,gl.UNSIGNED_INT,0);
       if(height<20&&d<65)gl.drawArrays(gl.TRIANGLES,mesh.friendsStart,vertexCount-mesh.friendsStart);
-      if(d<31000){
+      if(cityFade>0){
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
         gl.enable(gl.CULL_FACE);
 
-        if(d<350&&height<207){
+        {
         // Reject whole blocks behind the camera or outside the horizontal frustum.
         // Batch consecutive visible blocks into the same draw call.
         const {blocks,blockEnd}=mesh;
@@ -1018,12 +1179,13 @@ export function arboretum(canvas,light) {
         first??=blockEnd;
         if(blockEnd>first)gl.drawArrays(gl.TRIANGLES,first,blockEnd-first);
         }
-        if(d>17&&d<24000)gl.drawArrays(gl.TRIANGLES,groundEnd,districtEnd-groundEnd);
-        if(d>17)gl.drawArrays(gl.TRIANGLES,seedEnd,groundEnd-seedEnd);
+        gl.drawArrays(gl.TRIANGLES,groundEnd,districtEnd-groundEnd);
+        gl.drawArrays(gl.TRIANGLES,seedEnd,groundEnd-seedEnd);
         gl.disable(gl.CULL_FACE);
-        if(d<22000)gl.drawArrays(gl.TRIANGLES,districtEnd,terrainEnd-districtEnd);
+        gl.drawArrays(gl.TRIANGLES,districtEnd,terrainEnd-districtEnd);
+        gl.disable(gl.BLEND);
       }
-      if(height>800&&height<45000){
+      if(height>800&&eyeAltitude<5000&&cam.earthMix<1){
         relief??=cloudTexture(gl);
         const eyeY=y+d*sp;
         const first=eyeY<(layers[0]+layers[1])*.5?1:0;
@@ -1036,6 +1198,6 @@ export function arboretum(canvas,light) {
         gl.disable(gl.BLEND);gl.depthMask(true);
       }
     },
-    dispose(){gl.deleteTexture(atlas);if(relief)gl.deleteTexture(relief);gl.deleteBuffer(buffer);gl.deleteBuffer(indices);gl.deleteProgram(pg)}
+    dispose(){if(landTex)gl.deleteTexture(landTex);if(skyTex)gl.deleteTexture(skyTex);if(cloudTex)gl.deleteTexture(cloudTex);gl.deleteTexture(atlas);if(relief)gl.deleteTexture(relief);gl.deleteBuffer(buffer);gl.deleteBuffer(indices);gl.deleteProgram(pg)}
   };
 }

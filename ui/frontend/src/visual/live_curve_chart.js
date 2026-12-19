@@ -1,7 +1,7 @@
 // Birth-to-Now Session Token Curve, Surge Attribution, Zoom/Pan, Replay & Sparkline Engine
 import { escapeHtml, fmtNum } from '../utils/format.js';
 import { getModelBrandSpec } from './icons.js';
-import { bindLiveHoloBackdrop } from './live_stage3d.js';
+import { bindLiveHoloBackdrop, paintSessionIcons } from './live_stage3d.js';
 
 const _CS = new Map();
 let _cid = 0;
@@ -131,7 +131,8 @@ export function renderSessionCurveSvg(curve, opts = {}) {
 
   const pts = vis.map((x) => x.pt);
   const narrow = typeof window !== 'undefined' && window.innerWidth < 600;
-  const W = narrow ? 326 : window.innerWidth<=1140 ? 516 : 640, H = narrow ? 184 : opts.compact ? 176 : 220, padL = narrow ? 45 : 54, padR = 16, padT = 18, padB = 22, cw = W - padL - padR, ch = H - padT - padB, baseY = padT + ch;
+  const main=id==='live-main-curve';
+  const W = narrow ? 326 : main?Math.max(530,Math.min(window.innerWidth-132,1180)):window.innerWidth<=1140 ? 516 : 640, H = narrow ? 184 : main?222:opts.compact ? 176 : 220, padL = narrow ? 45 : 54, padR = 16, padT = 18, padB = 22, cw = W - padL - padR, ch = H - padT - padB, baseY = padT + ch;
   const w0 = zoomed ? zLo : 0, wSpan = Math.max(1e-4, (zoomed ? zHi : 1) - w0);
 
   const vals = pts.map((p) => mainVal(p, lens, cm, sub));
@@ -166,7 +167,7 @@ export function renderSessionCurveSvg(curve, opts = {}) {
   const grid = [0, 0.33, 0.66, 1].map((f) => {
     const y = baseY - f * ch, rv = yMin + (yMax - yMin) * f;
     const lb = rv === 0 ? '0' : lens === 'rate' ? `${fmtNum(Math.round(rv))}/m` : fmtNum(Math.round(rv));
-    return `${lSvg(padL, y, W - padR, y, f === 0 ? 'var(--fg-muted)' : 'var(--border)', f === 0 ? 1.1 : .85, f === 0 ? '4 3' : '3 4', f === 0 ? .65 : .6)}<text x="${padL - 6}" y="${f1(y + 3)}" text-anchor="end" fill="var(--fg-muted)" font-size="10.8" font-weight="600">${lb}</text>`;
+    return `${lSvg(padL, y, W - padR, y, f === 0 ? 'var(--fg-muted)' : 'var(--border)', f === 0 ? 1.1 : .85, f === 0 ? '4 3' : '3 4', f === 0 ? .65 : .6)}<text x="${padL - 6}" y="${f1(y + 3)}" text-anchor="end" fill="var(--fg-muted)" font-size="11.8" font-weight="600">${lb}</text>`;
   }).join('');
 
   const birthLine = !zoomed || v0 === 0
@@ -243,15 +244,25 @@ export function renderSessionCurveSvg(curve, opts = {}) {
     const lb = idx === 0 && (!zoomed || v0 === 0) ? `诞生 ${fmtClockTime(c.pt.t).slice(0, 5)}` : idx === coords.length - 1 && !zoomed && live ? 'LIVE' : `#${c.pt.s} ${fmtClockTime(c.pt.t).slice(0, 5)}`;
     const anc = k === 0 ? 'start' : idx === coords.length - 1 ? 'end' : 'middle';
     const col = idx === coords.length - 1 && !zoomed && live ? 'var(--accent)' : 'var(--fg-muted)';
-    return `<text x="${f1(c.x)}" y="${H - 6}" text-anchor="${anc}" fill="${col}" font-size="10.8" font-weight="${idx === coords.length - 1 && live ? 800 : 600}">${lb}</text>`;
+    return `<text x="${f1(c.x)}" y="${H - 6}" text-anchor="${anc}" fill="${col}" font-size="11.8" font-weight="${idx === coords.length - 1 && live ? 800 : 600}">${lb}</text>`;
   }).join('');
+
+  const flight=id==='live-main-curve'?`<g class="lc-craft" transform="translate(${pN.x} ${pN.y})" aria-hidden="true">
+    <g transform="translate(-6 -14) rotate(-12)">
+      <g class="lc-exhaust"><path fill="${acc}" opacity=".48" d="M-10-3L-54 0L-10 4Z"/><path fill="#aefcff" d="M-12-2L-37 0L-12 2Z"/></g>
+      <path d="M-13-9L4-3L12-2L20 0L6 4L-14 10L-9 2L-14 0L-9-2Z" stroke="#052042" stroke-width="1.4" fill="#d4f6ff"/>
+      <path fill="#4598db" d="M-13-9L4-3L-8-4ZM-14 10L7 3L-7 4Z"/>
+      <path fill="#0d3d72" d="M-10 2L8 1L17 0L4 4L-10 5Z"/>
+      <path fill="#33eaff" d="M-2-2Q3-6 10-1L2 0Z"/>
+      <path fill="#ffd372" d="M-10-1L-16-3V3L-10 1Z"/>
+    </g></g>`:'';
 
   _CS.set(id, { coords, birthTs, lens, cm, sub, pmap, W, padL, padR, padT, cw, ch, baseY, zLo, zHi, zoomed });
   if (_CS.size > 24) _CS.delete(_CS.keys().next().value);
 
   return {
     chartId: id,
-    html: `<svg width="100%" viewBox="0 0 ${W} ${H}" class="live-curve-svg ${zoomed ? 'is-zoomed' : ''}" data-curve-id="${id}" role="img" aria-label="Token 消耗曲线"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${acc}" stop-opacity=".29"/><stop offset="100%" stop-color="${acc}" stop-opacity=".015"/></linearGradient></defs><rect x="${padL}" y="${padT}" width="${cw}" height="${ch}" rx="6" fill="${acc}" opacity=".025"/>${grid}${spot}${birthLine}${ref}${ckpts}<g class="curve-reveal">${cmp}${ser}${cSvg(p0.x, p0.y, 3.4, 'var(--surface)', 'stroke="var(--accent)" stroke-width="1.8"')}${live && !zoomed ? cSvg(pN.x, pN.y, 7, acc, 'class="kin-sonar" opacity=".36"') : ''}${cSvg(pN.x,pN.y,7,acc,'opacity=".14"')}${cSvg(pN.x, pN.y, 4, acc, 'stroke="var(--surface)" stroke-width="1.6"')}${surges}</g>${xLbls}<rect class="lc-brush-box" x="0" y="${padT}" width="0" height="${ch}" fill="rgba(56,189,248,.16)" stroke="#38bdf8" stroke-width="1" opacity="0"/>${lSvg(0, padT, 0, baseY, 'var(--fg-muted)', 1, '3 3', 0).replace('<line ', '<line class="lc-crosshair" ')}${cSvg(0, 0, 4.5, acc, 'class="lc-focus-dot" stroke="var(--surface)" stroke-width="1.8" opacity="0"')}<rect class="lc-hit-layer" x="${padL}" y="${padT}" width="${cw}" height="${ch}" fill="transparent"/></svg>`,
+    html: `<svg width="100%" viewBox="0 0 ${W} ${H}" class="live-curve-svg ${zoomed ? 'is-zoomed' : ''}" data-curve-id="${id}" role="img" aria-label="Token 消耗曲线"><defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${acc}" stop-opacity=".29"/><stop offset="100%" stop-color="${acc}" stop-opacity=".015"/></linearGradient></defs><rect x="${padL}" y="${padT}" width="${cw}" height="${ch}" rx="6" fill="${acc}" opacity=".025"/>${grid}${spot}${birthLine}${ref}${ckpts}<g class="curve-reveal">${cmp}${ser}${cSvg(p0.x, p0.y, 3.4, 'var(--surface)', 'stroke="var(--accent)" stroke-width="1.8"')}${live && !zoomed ? cSvg(pN.x, pN.y, 7, acc, 'class="kin-sonar" opacity=".36"') : ''}${cSvg(pN.x,pN.y,7,acc,'opacity=".14"')}${cSvg(pN.x, pN.y, 4, acc, 'stroke="var(--surface)" stroke-width="1.6"')}${surges}</g>${flight}${xLbls}<rect class="lc-brush-box" x="0" y="${padT}" width="0" height="${ch}" fill="rgba(56,189,248,.16)" stroke="#38bdf8" stroke-width="1" opacity="0"/>${lSvg(0, padT, 0, baseY, 'var(--fg-muted)', 1, '3 3', 0).replace('<line ', '<line class="lc-crosshair" ')}${cSvg(0, 0, 4.5, acc, 'class="lc-focus-dot" stroke="var(--surface)" stroke-width="1.8" opacity="0"')}<rect class="lc-hit-layer" x="${padL}" y="${padT}" width="${cw}" height="${ch}" fill="transparent"/></svg>`,
     hudHtml: formatScrubHudHtml(pN.pt, birthTs, lens, cm, sub, pmap),
     zoomInfo: { isZoomed: zoomed, zLo, zHi, startStep: Number(pts[0]?.s || 0), endStep: Number(pts[pts.length - 1]?.s || 0), pct: Math.round((zHi - zLo) * 100) },
   };
@@ -259,6 +270,7 @@ export function renderSessionCurveSvg(curve, opts = {}) {
 
 export function bindCurveInteractions(scopeEl, { onZoomChange } = {}) {
   if (!scopeEl) return;
+  paintSessionIcons(scopeEl);
   const holo = scopeEl.querySelector('[data-live-holo]');
   if (holo) {
     bindLiveHoloBackdrop(scopeEl, {
@@ -279,8 +291,11 @@ export function bindCurveInteractions(scopeEl, { onZoomChange } = {}) {
       return r.width ? Math.max(m.padL, Math.min(m.W - m.padR, ((cx - r.left) / r.width) * m.W)) : m.padL;
     };
     const nearest = (sx) => m.coords.reduce((best, c) => (Math.abs(c.x - sx) < Math.abs(best.x - sx) ? c : best), m.coords[0]);
+    const craft=svg.querySelector('.lc-craft');
     const showAt = (sx) => {
+      if(svg.hasAttribute('data-flying'))return;
       const o = nearest(sx);
+      steer(craft,o.x,o.y);
       xh.setAttribute('x1', f1(o.x)); xh.setAttribute('x2', f1(o.x)); xh.setAttribute('opacity', '.85');
       dot.setAttribute('cx', f1(o.x)); dot.setAttribute('cy', f1(o.y)); dot.setAttribute('opacity', '1');
       if (hud) hud.innerHTML = formatScrubHudHtml(o.pt, m.birthTs, m.lens, m.cm, m.sub, m.pmap);
@@ -339,8 +354,43 @@ export function bindCurveInteractions(scopeEl, { onZoomChange } = {}) {
     }, { passive: false });
     hit.addEventListener('dblclick', () => onZoomChange?.([0, 1], m));
     svg.addEventListener('pointerleave', () => {
+      if(svg.hasAttribute('data-flying'))return;
+      const end=m.coords[m.coords.length-1];steer(craft,end.x,end.y);
       xh.setAttribute('opacity', '0'); dot.setAttribute('opacity', '0');
       if (hud) hud.innerHTML = formatScrubHudHtml(m.coords[m.coords.length - 1].pt, m.birthTs, m.lens, m.cm, m.sub, m.pmap);
     });
   });
+}
+
+function steer(el,x,y){
+  if(el)el.setAttribute('transform','translate('+x+' '+y+')');
+}
+
+// Invert the same horizontal cubic used by smoothD, keeping the ship and
+// scrub readout attached to the moving clip edge even on a steep climb.
+export function flyCurve(svg,animation){
+  const m=_CS.get(svg.dataset.curveId),craft=svg.querySelector('.lc-craft');
+  if(!m||!craft)return;
+  const hud=svg.closest('.curve-card')?.querySelector('[data-curve-hud]');
+  const pts=m.coords;
+  svg.setAttribute('data-flying','');
+  let j=0,prev=-1;
+  const frame=()=>{
+    if(!svg.isConnected||['idle','finished'].includes(animation.playState)){
+      svg.removeAttribute('data-flying');return;
+    }
+    const progress=animation.effect.getComputedTiming().progress||0;
+    const x=Math.min(pts[pts.length-1].x,Math.max(pts[0].x,progress*m.W));
+    while(j+1<pts.length&&pts[j+1].x<=x)j++;
+    const a=pts[j],b=pts[j+1]||a;
+    const f=(x-a.x)/Math.max(.0001,b.x-a.x);
+    let t=f;
+    for(let k=0;k<3;k++)t-=(t*(1.5+t*(t-1.5))-f)/(1.5-3*t+3*t*t);
+    steer(craft,x,a.y+(b.y-a.y)*t*t*(3-2*t));
+    if(hud&&prev!==j){
+      prev=j;hud.innerHTML=formatScrubHudHtml(a.pt,m.birthTs,m.lens,m.cm,m.sub,m.pmap);
+    }
+    requestAnimationFrame(frame);
+  };
+  frame();
 }

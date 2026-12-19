@@ -9,8 +9,6 @@ export const STAGE_RESIZE_SPECS = [
   { selector: '.cash-vault-stage', key: 'cash-vault', label: '金库窗口', min: 200, max: 760, step: 70 },
   { selector: '.lang-zoo-stage', key: 'lang-zoo', label: '动物园窗口', min: 185, max: 780, step: 65 },
   { selector: '.battle-pile-stage', key: 'battle-pile', label: '星系窗口', min: 220, max: 900, step: 75 },
-  { selector: '.rhythm-24h-stage', key: 'rhythm-24h', label: '24H作息窗口', min: 130, max: 460, step: 45 },
-  { selector: '.rhythm-week-stage', key: 'rhythm-week', label: '每周作息窗口', min: 110, max: 380, step: 40 },
 ];
 
 function readSavedHeights() {

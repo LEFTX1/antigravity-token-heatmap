@@ -1,3 +1,4 @@
+import { addTickerStories } from './ticker_stories.js';
 import {
   uiIcon,
   renderChronoEmblem,
@@ -46,7 +47,7 @@ export function buildKpiDefs(data) {
   const thinkingWan = Math.round(thinkingChars / 10000);
   const avgThinkingChars = thinkingCalls ? Math.round(thinkingChars / thinkingCalls) : 0;
   const activeDays = Math.max(1, Number(s.activeDays || 1));
-  const totalCalls = Math.max(1, Number(s.totalCalls || 0));
+  const totalCalls = Number(s.totalCalls || 0);
   const mainConvs = Math.max(1, Number(s.mainConvs || 1));
   const subConvs = Number(s.subConvs || 0);
   const rwTotal = Number(t.reads || 0) + Number(t.writes || 0);
@@ -63,9 +64,9 @@ export function buildKpiDefs(data) {
   const totalBadges = (data.achievements || []).length;
   const editHitRate = lev.editHitRate ?? 100;
   const uniqueFiles = Number(s.uniqueFilesCount || 0);
-  const topLang = (data.languages || [])[0] || { name: 'Python', pct: 0 };
+  const topLang = (data.languages || [])[0] || { name: '暂无', pct: 0 };
 
-  return [
+  return addTickerStories([
     {
       icon: 'input',
       color: 'var(--blue)',
@@ -73,7 +74,7 @@ export function buildKpiDefs(data) {
       valHtml: `<span class="kpi-num" data-num-key="kpi-in" data-num-val="${totalIn}" data-num-fmt="fmtNum">${fmtNum(totalIn)}</span><span class="kpi-val-desc">输入 Token</span>`,
       slides: [
         eqSlide('日均输入', `${fmtNum(Math.round(totalIn / activeDays))}`, 'Input/天'),
-        eqSlide('单轮均入', `${Math.round(totalIn / totalCalls).toLocaleString()}`, 'Tokens/轮'),
+        eqSlide('单轮均入', `${Math.round(totalIn / Math.max(1,totalCalls)).toLocaleString()}`, 'Tokens/轮'),
         eqSlide(
           '近7日入',
           `${fmtNum(cur7In)}`,
@@ -92,7 +93,7 @@ export function buildKpiDefs(data) {
       valHtml: `<span class="kpi-num" data-num-key="kpi-out" data-num-val="${totalOut}" data-num-fmt="fmtNum">${fmtNum(totalOut)}</span><span class="kpi-val-desc">输出 Token</span>`,
       slides: [
         eqSlide('日均生成', `${fmtNum(Math.round(totalOut / activeDays))}`, 'Output/天'),
-        eqSlide('单轮均出', `${Math.round(totalOut / totalCalls).toLocaleString()}`, 'Tokens/轮'),
+        eqSlide('单轮均出', `${Math.round(totalOut / Math.max(1,totalCalls)).toLocaleString()}`, 'Tokens/轮'),
         eqSlide(
           '近7日产',
           `${fmtNum(mom.cur7Output || 0)}`,
@@ -128,7 +129,7 @@ export function buildKpiDefs(data) {
       valHtml: `<span class="kpi-num" data-num-key="kpi-brain" data-num-val="${thinkingWan}" data-num-fmt="wan">${thinkingWan.toLocaleString()}</span><span class="kpi-unit">万</span><span class="kpi-val-desc">字深度思考</span>`,
       slides: [
         eqSlide('深思触发', `${thinkingCalls.toLocaleString()} 次`, `均 ${avgThinkingChars} 字`),
-        eqSlide('深思占比', `${Math.round((thinkingCalls / totalCalls) * 100)}%`, '总轮次中'),
+        eqSlide('深思占比', `${Math.round((thinkingCalls / Math.max(1,totalCalls)) * 100)}%`, '总轮次中'),
         eqSlide(
           '近7日思',
           `${Number(mom.cur7Thinking || 0).toLocaleString()} 次`,
@@ -158,7 +159,7 @@ export function buildKpiDefs(data) {
         eqSlide(
           '源码阅读',
           `${(t.reads || 0).toLocaleString()} 次`,
-          `读写比 1:${((t.reads || 0) / Math.max(1, t.writes || 1)).toFixed(1)}`
+          `读写比 ${((t.reads || 0) / Math.max(1, t.writes || 1)).toFixed(1)}:1`
         ),
         eqSlide('主力语言', `${topLang.name}`, `占比 ${topLang.pct}%`),
       ],
@@ -184,7 +185,7 @@ export function buildKpiDefs(data) {
       slides: [
         eqSlide('派生子代理', `${subConvs} 个`, '并发协作'),
         eqSlide('联网检索', `${(t.webSearches || 0).toLocaleString()} 次`, `浏览 ${(t.browserOps || 0).toLocaleString()} 次`),
-        eqSlide('主任务共', `${mainConvs} 场`, `${(mainConvs + subConvs).toLocaleString()} 节点`),
+        eqSlide('主任务共', `${s.mainConvs || 0} 场`, `${(Number(s.mainConvs||0) + subConvs).toLocaleString()} 节点`),
         eqSlide('代理协同', `${data.swarm?.parents || 0} 场主帅`, `单场峰 ${data.swarm?.maxChildren || 0} 子`),
         eqSlide('日均侦察', `${Math.round(scoutTotal / activeDays)} 次`, '联网核验'),
       ],
@@ -202,7 +203,7 @@ export function buildKpiDefs(data) {
         eqSlide('勋章进度', `${unlockedCnt}/${totalBadges} 枚`, '点击可查详情'),
       ],
     },
-  ];
+  ],data,fmtNum,eqSlide);
 }
 
 export function getKpiSlideIdx(kpiIdx, len, kpiStep = 0) {
@@ -254,7 +255,7 @@ export function renderKpiSection(data, { state, effectiveTheme }) {
     fire: mom.callsDeltaPct,
   };
   const isLight = effectiveTheme === 'light';
-  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip">输入 ${fmtNum(data.summary?.totalInput)}</span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slides.length, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; return `<div class="kpi-cell" data-kpi-idx="${idx}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 28)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slides[slideIdx]}</div></div></div>`; }).join('')}</section>`;
+  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip">输入 ${fmtNum(data.summary?.totalInput)}</span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slideCount, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; return `<div class="kpi-cell" style="--kpi-ink:${c1}" data-kpi-idx="${idx}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 28)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slideAt(slideIdx)}</div></div></div>`; }).join('')}</section>`;
 }
 
 export function buildRadarInspectorHtml(radar, activeKey) {

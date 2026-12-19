@@ -646,7 +646,20 @@ export function renderLangMascotSvg(name = '', color = '#64748b', size = 56) {
       break;
   }
 
-  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" class="lang-mascot-svg" aria-hidden="true">${body}</svg>`;
+  if(meta.kind==='python'){
+    body+=`<path d="M21 16L18 5L25 10L30 2L34 10L42 6L39 15Q30 11 21 16Z" fill="#ffda61" stroke="#aa5a13" stroke-width="1"/>
+      <path d="M21 14Q30 10 39 13" fill="none" stroke="#fff1b2" stroke-width="1.7"/>
+      <path d="M30 6L32.7 9L30 11L27.5 9Z" fill="#ed595e"/>
+      <path d="M12 53Q13 48 19 48M16 55Q18 51 22 52M40 52Q43 50 46 52" fill="none" stroke="#fffbed" stroke-linecap="round" stroke-width="1.25"/>
+      <path d="M17 34Q14 27 23 21M44 35Q48 36 46 41" stroke="#ffeb9e" fill="none" stroke-width="2" stroke-linecap="round"/>`;
+  }
+  if(meta.kind==='js')body+=`<path d="M27 21Q19 13 20 11Q30 10 31 22M30 20Q31 11 39 11L37 22" stroke="#ad6110" stroke-width="1.4" fill="#fcae15"/>
+    <path d="M48 32Q56 24 60 16Q61 26 55 34L48 35Z" fill="#fff8da" stroke="#a56519" stroke-width="1.3"/>
+    <path d="M14 48H22V53H14ZM40 48H48V53H40Z" fill="#76411d"/><ellipse cx="40" cy="35.5" rx="2.7" ry="1.3" fill="#fa8f51"/>`;
+  if(meta.kind==='html')body+=`<path d="M23 40Q32 49 41 40L36 52L32 49L28 52Z" fill="#ffcc56"/><path d="M25 23Q30 17 37 22L32 25Z" fill="#fff0ac"/>`;
+  if(meta.kind==='css')body+=`<path d="M28 31Q21 21 14 24M36 31Q43 21 50 24M30 38L23 47M34 38L41 47" fill="none" stroke="#f7cafa" stroke-width="1.4" class="flutter"/>`;
+  if(meta.kind==='markdown')body+=`<path d="M18 28Q8 36 14 45L19 38M46 29Q53 31 51 41L45 37" fill="#57d0ff" stroke="#0c6099"/>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" class="lang-mascot-svg"  aria-hidden="true">${body}</svg>`;
 }
 
 /**

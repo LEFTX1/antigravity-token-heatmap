@@ -11,6 +11,7 @@ async function main() {
   const jsResult = await build({
     entryPoints: [resolve(FRONTEND_DIR, 'src/main.js')],
     bundle: true,
+    loader: { '.webp': 'dataurl' },
     minify: true,
     format: 'iife',
     platform: 'browser',

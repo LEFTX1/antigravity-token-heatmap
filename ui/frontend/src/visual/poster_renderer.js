@@ -8,7 +8,7 @@ import { drawCosmicUniverseBackdrop } from './sphere_pile.js';
 import { worlds, space, disk } from './observatory.js';
 import { glow, random, tau } from './scene.js';
 import { surface } from './planet_art.js';
-import { tokensToMeters, formatAltitude, resolveAltitudeStage } from './world_tree.js';
+import { tokensToMeters, formatAltitude, resolveAltitudeStage, WORLD_TREE_MILESTONES } from './world_tree.js';
 import { vaultMetrics } from './cash_cannon.js';
 import { LY, AU, UNIVERSE } from './growth.js';
 import { getModelElementSpec } from './element_artifacts.js';
@@ -16,7 +16,7 @@ import { getModelElementSpec } from './element_artifacts.js';
 const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
 const MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei", monospace';
 const POSTER_EXCLUDE_BADGES = ['tp_cache_saved', 'fun_finops'];
-const POSTER_SCALE = 2;
+const POSTER_SCALE = 2.5;
 
 function fmtNum(n) {
   const v = Number(n || 0);
@@ -513,7 +513,8 @@ function drawCanvasModelBadge(ctx, modelId, x, cy, sz, pal) {
 // 24-Hour Polar Sunburst Clock (High-Contrast Readable Typography)
 function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc = '') {
   const safeCalls = Array.isArray(hourlyCalls) && hourlyCalls.length === 24 ? hourlyCalls : new Array(24).fill(0);
-  const innerR = outerR * 0.46;
+  const small=outerR<60;
+  const innerR = small?outerR*.68:outerR*.46;
   const rawMax = Math.max(0, ...safeCalls);
   const maxBar = Math.max(1, rawMax);
   const peakHr = rawMax > 0 ? safeCalls.indexOf(rawMax) : -1;
@@ -585,11 +586,15 @@ function drawRadialChronotype(ctx, hourlyCalls, cx, cy, outerR, pal, chronoDesc 
     ctx.fillText(lbl, cx + Math.cos(a) * lr, cy + Math.sin(a) * lr);
   });
 
-  ctx.fillStyle = pal.fgMuted;
-  ctx.font = `bold 13.5px ${FONT}`;
-  ctx.fillText('峰值时刻', cx, cy - 14);
+  if(small){
+    ctx.beginPath();ctx.arc(cx,cy,innerR-2,0,tau);
+    ctx.fillStyle=pal.isLight?'#fffffc':'#0c1829';ctx.fill();
+  }
+  ctx.fillStyle = pal.fgSub;
+  ctx.font='bold 14px '+FONT;
+  ctx.fillText(small?'峰值':'峰值时刻',cx,cy-(small?10:14));
   ctx.fillStyle = pal.fg;
-  ctx.font = `bold 26px ${FONT}`;
+  ctx.font='bold '+(small?20:26)+'px '+FONT;
   ctx.fillText(peakHr >= 0 ? `${String(peakHr).padStart(2, '0')}:00` : '--:--', cx, cy + 13);
   if (chronoDesc) {
     ctx.fillStyle = pal.fgSub;
@@ -1053,7 +1058,7 @@ function drawCanvasMedal(ctx, badge, cx, cy, r, pal) {
 // Heatmap Constellation (Larger Labels & Clean 2-End Spectrum Legend)
 function drawHeatmapConstellation(ctx, weeks, monthLabels, scale, pal, x, y, maxW, maxH, peakDate = '') {
   const cols = Math.max(1, weeks.length);
-  const gap = cols > 30 ? 2 : 4;
+  const gap = cols > 30 ? Math.min(2,(maxW-24)/cols*.25) : 4;
   const labelW = 24;
   const cw = (maxW-labelW-(cols-1)*gap)/cols;
   const ch = (maxH-54-6*gap)/7;
@@ -1425,9 +1430,9 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.sky);
   const s = data.summary || {};
   const models = Array.isArray(data.models) ? data.models : [];
-  const langs = Array.isArray(data.languages) ? data.languages : [];
+  const leader = data.posterLeader;
   const compact = w < 450;
-  const hasLangs = langs.length > 0;
+  const hasLangs = !!leader;
   const bottomReserve = hasLangs ? 68 : 16;
   const availH = h - 58 - bottomReserve;
   const maxRows = Math.max(2, Math.min(4, Math.floor(availH / 40)));
@@ -1515,41 +1520,9 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
     ctx.lineTo(x + w - 20, divY);
     ctx.stroke();
 
-    const barY = divY + 12;
-    ctx.save();
-    roundRect(ctx, innerX, barY, innerW, 10, 5);
-    ctx.clip();
-    let cx = innerX;
-    langs.forEach((l) => {
-      const sw = Math.max(5, (Number(l.pct || 0) / 100) * innerW);
-      ctx.fillStyle = l.color || '#64748b';
-      ctx.fillRect(cx, barY, sw + 0.5, 10);
-      cx += sw;
-    });
-    ctx.restore();
-
-    let lx = innerX;
-    const langTag = `${s.distinctLangs || langs.length}语言`;
-    ctx.font = `bold 13.5px ${FONT}`;
-    const ltW = ctx.measureText(langTag).width + 10;
-    ctx.font = `bold 15px ${FONT}`;
-    langs.slice(0, 4).forEach((l) => {
-      const txt = `${l.name} ${l.pct}%`;
-      const tw = 13 + ctx.measureText(txt).width + 12;
-      if (lx + tw > innerX + innerW - ltW) return;
-      ctx.beginPath();
-      ctx.arc(lx + 4.5, barY + 27, 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = l.color || '#64748b';
-      ctx.fill();
-      ctx.fillStyle = pal.fgSub;
-      ctx.fillText(txt, lx + 13, barY + 32);
-      lx += tw;
-    });
-    ctx.fillStyle = pal.fgMuted;
-    ctx.font = `bold 13.5px ${FONT}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(langTag, innerX + innerW, barY + 32);
-    ctx.textAlign = 'left';
+    ctx.drawImage(leader.img,innerX,divY+2,53,53);
+    posterText(ctx,'主力语言  '+leader.name+' · '+leader.species,innerX+63,divY+23,innerW-65,19,pal.fg);
+    posterText(ctx,'读写 '+leader.pct+'%'+(leader.multiple===null?'':'  ·  初始体型 ×'+leader.multiple.toFixed(1)),innerX+63,divY+46,innerW-64,17,pal.accent);
   }
 }
 
@@ -1559,15 +1532,15 @@ function drawArsenalCard(ctx, data, pal, x, y, w, h, annualMode = false) {
 // Galaxy Cluster -> Cosmic Web -> Multiverse Bubbles!
 function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
   const treeMeters = Math.max(0, Number(rawMeters || 0));
-  const inClouds = treeMeters >= 1800 && treeMeters < 45000;
-  const inLeo = treeMeters >= 45000 && treeMeters < 2500000;
+  const inClouds = usePeakComparison(treeMeters);
+  const inLeo = treeMeters >= 80000 && treeMeters < 2500000;
   const inEarthMoon = treeMeters >= 2500000 && treeMeters < AU;
   const inSolar = treeMeters >= AU && treeMeters < LY;
   const inGalaxy = treeMeters >= LY && treeMeters < 1e8 * LY;
   const inCluster = treeMeters >= 1e8 * LY && treeMeters < UNIVERSE;
   const inWeb = treeMeters >= UNIVERSE && treeMeters < 2 * UNIVERSE;
   const inMulti = treeMeters >= 2 * UNIVERSE;
-  const inSpace = treeMeters >= 45000;
+  const inSpace = treeMeters >= 80000;
 
   ctx.save();
   roundRect(ctx, x, y, w, h, 13);
@@ -1615,8 +1588,7 @@ function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
     ctx.globalAlpha = 1;
   }
 
-  const gY = y + h * 0.82;
-  const cx = x + w * 0.5;
+  let gY = y + h * 0.82, cx = x + w * 0.5, treeH = h*.72;
 
   // Helper for miniature spiral galaxy used in Galaxy / Cluster / Multiverse epochs
   const drawMiniSpiral = (gx, gy, gr, tilt, rotA, tintA = '#7aa4ff', tintB = '#ff9bc4') => {
@@ -1830,37 +1802,7 @@ function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
     }
     ctx.restore();
   } else if (inClouds) {
-    // High-altitude Cloud Sea + Distant Everest Peak + Commercial Jetliner with Contrails
-    // Distant snow-capped mountain silhouette
-    ctx.fillStyle = pal.isLight ? 'rgba(100,116,139,0.42)' : 'rgba(30,48,82,0.75)';
-    drawPolygon(ctx, [[x + w * 0.04, gY + 8], [x + w * 0.22, gY - h * 0.24], [x + w * 0.38, gY + 8]]);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(241,245,249,0.78)';
-    drawPolygon(ctx, [[x + w * 0.17, gY - h * 0.14], [x + w * 0.22, gY - h * 0.24], [x + w * 0.26, gY - h * 0.14]]);
-    ctx.fill();
-
-    // Billowing sunlit cloud sea covering lower portion
-    for (let i = 0; i < 26; i++) {
-      ctx.fillStyle = pal.isLight ? 'rgba(255,255,255,0.78)' : i % 2 ? 'rgba(164,192,232,0.52)' : 'rgba(118,148,196,0.44)';
-      ctx.beginPath();
-      ctx.ellipse(x + w * ((17 * i) % 31) / 30, gY - h * (0.04 + 0.12 * Math.sin(i * 1.4)) + (i % 3) * 8, w * 0.18, h * 0.10, 0, 0, tau);
-      ctx.fill();
-    }
-    // Commercial jetliner with contrails on upper right
-    const jx = x + w * 0.78, jy = y + h * 0.30;
-    ctx.save();
-    ctx.translate(jx, jy);
-    ctx.rotate(-0.14);
-    const cg = ctx.createLinearGradient(-46, 0, -4, 0);
-    cg.addColorStop(0, 'rgba(255,255,255,0)');
-    cg.addColorStop(1, 'rgba(255,255,255,0.82)');
-    ctx.fillStyle = cg;
-    ctx.fillRect(-46, -2.5, 42, 1.2);
-    ctx.fillRect(-46, 1.8, 42, 1.2);
-    ctx.fillStyle = '#f8fafc';
-    drawPolygon(ctx, [[10, 0], [4, -1.6], [-4, -9], [-6, -9], [-2, -1.6], [-10, -1], [-12, -4], [-13, -4], [-11, 0], [-13, 4], [-12, 4], [-10, 1], [-2, 1.6], [-6, 9], [-4, 9], [4, 1.6]]);
-    ctx.fill();
-    ctx.restore();
+    ({cx,gY,treeH}=mountainProfile(ctx,x,y,w,h,treeMeters,pal));
   } else if (treeMeters >= 28) {
     // City Skyline, Skyscrapers, Spire Tower (Burj/Pearl), River & Cable Bridge
     ctx.fillStyle = pal.isLight ? 'rgba(100,116,139,0.32)' : 'rgba(15,23,42,0.78)';
@@ -1980,7 +1922,7 @@ function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
   }
 
   // 3. Radiant Procedural Yggdrasil World Tree Silhouette (Seed / Sprout / Mature Tree)
-  const treeH = h * 0.72;
+
   const crownY = gY - treeH;
   const aura = ctx.createRadialGradient(cx, crownY + treeH * 0.3, 4, cx, crownY + treeH * 0.3, treeH * 0.62);
   aura.addColorStop(0, pal.theme === 'gold' ? 'rgba(251,191,36,0.34)' : 'rgba(52,211,153,0.32)');
@@ -1993,7 +1935,7 @@ function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
   ctx.save();
   ctx.translate(cx, gY);
   const unit = Math.min(treeH, w * 0.94) * (treeMeters < 1.5 ? 0.54 : 1);
-  ctx.scale(unit, unit);
+  ctx.scale(inClouds?Math.min(w*.48,unit):unit, inClouds ? treeH/1.07 : unit);
   function facet(color, ...pts) {
     drawPolygon(ctx, pts);
     ctx.fillStyle = color;
@@ -2075,6 +2017,62 @@ function drawMiniWorldTreeDiorama(ctx, x, y, w, h, rawMeters, pal) {
   ctx.stroke();
 }
 
+const EVEREST = 8849;
+const usePeakComparison = meters => meters >= 1800 && meters < 80000;
+
+// A shared baseline and a linear vertical scale make the altitude readable from the art.
+function mountainProfile(ctx,x,y,w,h,meters,pal) {
+  const floor = y+h-9, left = x+w*.27, peak = x+w*.73;
+  const unit = Math.max(1,h-34)/Math.max(meters,EVEREST);
+  const treeH = unit*meters, mountainH = unit*EVEREST;
+  const summit = floor-mountainH;
+  const gold = pal.theme==='gold';
+  const sky=ctx.createLinearGradient(0,y,0,floor);
+  const colors=gold?['#100d16','#352135','#b75b30','#ffc868']:['#06122a','#102c55','#387da3','#b8f6f1'];
+  colors.forEach((c,i)=>sky.addColorStop([0,.52,.86,1][i],c));
+  ctx.fillStyle=sky;
+  ctx.fillRect(x,y,w,h);
+  const rng=random(931);
+  for(let i=0;i<95;i++) {
+    ctx.fillStyle=rgba('#ffffff',.13+.64*rng());
+    ctx.beginPath();ctx.arc(x+rng()*w,y+rng()*h*.83,.35+rng()*.94,0,tau);ctx.fill();
+  }
+  glow(ctx,x+.52*w,floor-9,78,gold?'#ffe08c':'#fff6bc',.64);
+  // Distant ridges and a faceted snow line. The peak and tree share the same zero.
+  for(let band=0;band<3;band++) {
+    ctx.beginPath();ctx.moveTo(x,floor);
+    for(let k=0;k<=32;k++)ctx.lineTo(x+w*k/32,floor-(3-band)*(3+rng()*6));
+    ctx.lineTo(x+w,floor);ctx.closePath();
+    ctx.fillStyle=rgba(gold?'#573045':'#154364',.24+band*.16);ctx.fill();
+  }
+  function ridge(color,...points){
+    drawPolygon(ctx,points.map(([u,v])=>[peak+w*.26*u,floor-mountainH*v]));
+    ctx.fillStyle=color;ctx.fill();
+  }
+  ridge('#416481',[-1.12,0],[-.57,.45],[-.44,.46],[0,1],[.42,.52],[.54,.52],[1.12,0]);
+  ridge('#183351',[0,1],[.42,.52],[.54,.52],[1.12,0],[-.23,0],[.09,.52],[-.06,.59]);
+  ridge('#98b8cd',[-.88,0],[-.37,.49],[0,1],[-.19,.47],[-.51,.14],[-.39,.36]);
+  ridge('#f2fcff',[-.48,.46],[0,1],[.27,.69],[.09,.72],[.16,.58],[-.05,.78],[-.22,.5],[-.2,.63]);
+  ridge('#6e97b8',[.29,.33],[.42,.52],[.54,.52],[.8,.26],[.49,.44]);
+  ctx.fillStyle=gold?'#251626':'#0a2033';
+  ctx.fillRect(x,floor,w,h);
+  const guide=gold?'#ffdc86':'#b8fff2';
+  ctx.save();ctx.lineWidth=1.3;ctx.strokeStyle=guide;ctx.setLineDash([4,4]);
+  ctx.beginPath();ctx.moveTo(x+19,floor-treeH);ctx.lineTo(left,floor-treeH);
+  ctx.moveTo(peak,summit);ctx.lineTo(x+w-18,summit);ctx.stroke();
+  ctx.setLineDash([]);ctx.beginPath();ctx.moveTo(x+19,floor-treeH);ctx.lineTo(x+19,floor);
+  for(let i=0;i<=10;i++){
+    const ty=floor-i*treeH/10;
+    ctx.moveTo(x+19,ty);ctx.lineTo(x+(i%5===0?31:25),ty);
+  }
+  ctx.stroke();
+  ctx.font='bold 16px '+FONT;
+  ctx.fillStyle='#fff';ctx.shadowColor='#041328';ctx.shadowBlur=5;
+  drawClampedText(ctx,'珠峰',peak,summit-6,w*.42,'center');
+  ctx.restore();
+  return {cx:left,gY:floor,treeH};
+}
+
 function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate = false, annualMode = false, tag = '05') {
   drawCardBox(ctx, x, y, w, h, 18, pal, pal.purple);
   const s = data.summary || {};
@@ -2121,7 +2119,7 @@ function drawDialogueAndHighlightsCard(ctx, data, pal, x, y, w, h, maskPrivate =
       : `峰窗 ${fmtNum(ch.maxCtx || 0)}`;
 
   const stamps = [
-    { lbl: '世界树海拔', val: formatAltitude(treeMeters), sub: fmtNum(s.totalFresh)+' Token', col: pal.accent },
+    { lbl: '世界树海拔', val: formatAltitude(treeMeters), sub: usePeakComparison(treeMeters)?'珠峰 ×'+(treeMeters/EVEREST).toFixed(2):fmtNum(s.totalFresh)+' Token', col: pal.accent },
     { lbl: '单日峰值', val: peak.date ? fmtNum(peak.fresh || 0) : '积累中', sub: peak.date ? `${peak.date.slice(5)} · ${(peak.calls || 0).toLocaleString()}轮` : '持续攀升', col: pal.gold },
     { lbl: vaultGross >= 1 ? '等效金库' : '算力物化', val: vaultVal, sub: vaultSub, col: vm.isOverflow ? pal.gold : pal.sky, fillRatio: vaultGross >= 1 ? vm.fill : null },
   ];
@@ -2468,6 +2466,20 @@ function computePosterMetrics(data, weeks, layout = 'portrait') {
   return { W, H, bgH, isCompactWeeks };
 }
 
+export function getPosterDimensions(data,weeks,layout='portrait',edition='detail'){
+  if(edition==='phone'){
+    const [logicalW,logicalH]=layout==='landscape'?[960,540]:[540,960];
+    return {width:logicalW*4,height:logicalH*4,logicalW,logicalH};
+  }
+  const m = computePosterMetrics(data, weeks, layout === 'landscape' ? 'landscape' : 'portrait');
+  return {
+    width: m.W * POSTER_SCALE,
+    height: m.H * POSTER_SCALE,
+    logicalW: m.W,
+    logicalH: m.H,
+  };
+}
+
 // =========================================================================
 // Layout 1: Portrait Chronicle (1080 x Dynamic Height)
 // =========================================================================
@@ -2754,6 +2766,137 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
   ctx.textAlign = 'left';
 }
 
+function posterText(ctx,value,x,y,width,px,color,align='left') {
+  ctx.font='bold '+px+'px '+FONT;
+  const measured=ctx.measureText(value).width;
+  if(measured>width)ctx.font='bold '+Math.max(15,px*width/measured-.2)+'px '+FONT;
+  ctx.fillStyle=color;
+  drawClampedText(ctx,value,x,y,width,align);
+}
+
+function phoneCalendar(ctx,weeks,months,scale,pal,x,y,w,h) {
+  drawCardBox(ctx,x,y,w,h,15,pal,pal.accent);
+  const cols=Math.max(1,weeks.length), gap=cols>35?Math.min(1.8,(w-50)/cols*.25):3;
+  const left=x+36,top=y+67, cw=(w-50+gap)/cols-gap, ch=(h-100-6*gap)/7;
+  const peak=weeks.flat().reduce((best,d)=>!d.isFuture&&d.info?.fresh>(best?.info?.fresh||0)?d:best,null);
+  const ink=(...args)=>posterText(ctx,...args);
+  ink('能量热力图',x+15,y+30,143,23,pal.fg);
+  ink(peak?'峰值 '+peak.key.slice(5)+' · '+fmtNum(peak.info.fresh):'暂无活跃记录',x+w-14,y+30,w-163,19,pal.gold,'right');
+  let end=-Infinity;
+  for(let i=0;i<weeks.length;i++){
+    const xx=left+i*(cw+gap);
+    const label=months[i];
+    if(label){
+      const px=Math.min(x+w-47,xx);
+      if(px>end){ink(label,px,top-9,41,16,pal.fgSub);end=px+36;}
+    }
+    weeks[i].forEach((d,j)=>{
+      const yy=top+j*(ch+gap);
+      if(i===0 && j%2===0)ink('日一二三四五六'[j],x+18,yy+ch*.5+5,18,16,pal.fgSub,'center');
+      if(d.isFuture)return;
+      const val=d.info?.fresh||0;
+      const spec=val>0?themeColorForRatio(scale.ratioFor(val),pal):null;
+      roundRect(ctx,xx,yy,cw,ch,Math.min(cw*.24,4));
+      ctx.fillStyle=spec?.bg||pal.ramp0;ctx.fill();
+      if(d===peak){ctx.lineWidth=1.8;ctx.strokeStyle=pal.peakStroke;ctx.stroke();}
+      if(spec && cw>=19 && ch>=14){
+        const fg=spec.fg||(spec.t>.55?'#231800':'#fff7ce');
+        ink(String(d.dayNum),xx+cw*.5,yy+ch*.5+5.5,cw-1,Math.min(17,ch*.88),fg,'center');
+      }
+    });
+  }
+  ink(cols+' 周 · 每格 1 天',x+14,y+h-11,188,16,pal.fgSub);
+  const bar=x+w-132;
+  ink('少',bar-8,y+h-11,18,16,pal.fgSub,'right');
+  for(let i=0;i<7;i++){
+    roundRect(ctx,bar+i*14,y+h-22,11,11,2.8);
+    ctx.fillStyle=i?themeColorForRatio((i-1)/5,pal).bg:pal.ramp0;ctx.fill();
+  }
+  ink('多',x+w-13,y+h-11,18,16,pal.fgSub,'right');
+}
+
+function collectorPhone(ctx,data,pal,land,annual,{W,H},weeks,months,scale,pinned){
+  const s=data.summary||{},tools=data.tools||{},chrono=data.chronotype||{};
+  const badges=data.achievements||[], won=badges.filter(b=>b.unlocked);
+  const stars=badges.reduce((n,b)=>n+Number(b.level||0),0);
+  const rank=resolveHallRank(stars,10*badges.length);
+  const text=(...a)=>posterText(ctx,...a);
+  const count=n=>Number(n||0).toLocaleString('zh-CN');
+  const x=30,w=land?466:480;
+  drawAtmosphericCanvas(ctx,W,H,pal,land?730:406,170,data.posterStars);
+  // Reuse the planet's actual ID and palette from the conversation map.
+  const planets=data.posterStars;
+  const ring=planets.find(p=>p.type===4);
+  for(const [p,u,v,r] of [[ring||planets[0],.925,.08,94],[planets[1],.04,.7,89],[planets[2],.96,.97,83]]){
+    if(!p)continue;
+    ctx.save();ctx.globalAlpha=pal.isLight?.09:.16;
+    const tex=surface(p,384);
+    disk(ctx,tex,p,W*u,H*v,r);
+    tex.width=tex.height=1;ctx.restore();
+  }
+  drawEditorialTicketFrame(ctx,W,H,12,land?0:845,pal);
+  drawBrandPrism(ctx,x,31,23,pal);
+  ctx.font='bold 17px '+MONO;
+  ctx.fillStyle=pal.accent;ctx.fillText('ANTIGRAVITY  //  '+(annual?'YEAR':'CODE'),x+31,48,w-278);
+  const date=[data.firstDate,data.lastDate].filter(Boolean).join(' → ');
+  text(date,x+w,48,w-230,17,pal.fgSub,'right');
+  text(annual?'AI 协同年度报告':'AI 编程战绩档案',x,92,w-149,38,pal.fg);
+  const n=drawPill(ctx,x,105,rank.title,pal.gold,pal.cardSub,pal.cardBorder,pal.gold,30,17,10);
+  drawPill(ctx,x+n+9,105,'连击 '+(s.currentStreak||0)+' 天',pal.orange,pal.cardSub,pal.cardBorder,pal.orange,30,17,10);
+  drawRadialChronotype(ctx,chrono.hourlyCalls||[],x+w-76,157,54,pal);
+  ctx.fillStyle=pal.accent;roundRect(ctx,x,152,4,79,2);ctx.fill();
+  text('01  //  净耗 Token',x+14,169,195,18,pal.accent);
+  const ink=ctx.createLinearGradient(x+14,181,x+190,236);
+  pal.heroGrad.forEach((c,i)=>ink.addColorStop(i/(pal.heroGrad.length-1),c));
+  ctx.save();ctx.shadowColor=rgba(pal.accent,.36);ctx.shadowBlur=22;
+  text(fmtNum(s.totalFresh),x+11,227,177,61,ink);ctx.restore();
+  text(count(s.totalCalls)+' 轮',x+201,192,w-362,22,pal.sky);
+  text('活跃 '+(s.activeDays||0)+' 天',x+201,223,w-356,20,pal.fg);
+  phoneCalendar(ctx,weeks,months,scale,pal,x,249,w,land?261:245);
+  const rx=land?512:x,rw=land?418:w,ry=land?32:508;
+  const thoughts=Number(s.thinkingChars||0);
+  const stats=[
+    ['输入',fmtNum(s.totalInput)],['输出',fmtNum(s.totalOutput)],
+    ['总吞吐',fmtNum(s.totalProcessed)],['缓存命中',(s.cacheHitRate??0)+'%'],
+    ['深思字数',thoughts>=1e4?Math.round(thoughts/1e4)+'万':count(thoughts)],
+    ['代码写入',count(tools.writes)],['工具调用',count(tools.total)],
+    ['联网侦察',count(Number(tools.webSearches||0)+Number(tools.browserOps||0))]
+  ];
+  const sh=land?155:137;
+  drawCardBox(ctx,rx,ry,rw,sh,16,pal,pal.sky);
+  ctx.fillStyle=pal.hairline;ctx.fillRect(rx+18,ry+sh*.5,rw-36,1);
+  stats.forEach(([label,val],i)=>{
+    const cx=rx+(i%4+.5)*rw*.25,top=ry+(i>>2)*sh*.5;
+    text(label,cx,top+sh*.197,rw/4-5,18,pal.fgSub,'center');
+    text(val,cx,top+sh*.404,rw/4-6,land?22:23,pal.fg,'center');
+  });
+  const y=ry+sh+14,h=land?180:167;
+  const m=tokensToMeters(s.totalFresh||0);
+  const a=data.posterLeader,peak=usePeakComparison(m);
+  const ref=WORLD_TREE_MILESTONES.filter(f=>f.meters<=m&&f.id!=='multiverse').pop()||WORLD_TREE_MILESTONES[0];
+  const cmp=m?(peak?'珠峰':ref.label)+'的 '+Number((m/(peak?EVEREST:ref.meters)).toPrecision(3))+' 倍':'等待第一次生长';
+  const mid=rx+rw*.5;
+  drawCardBox(ctx,rx,y,rw,h,16,pal,pal.purple);
+  const half=rw*.5;
+  drawMiniWorldTreeDiorama(ctx,rx+9,y+8,half-10,h-63,m,pal);
+  text('世界树 '+formatAltitude(m),rx+half*.5,y+h-30,half-10,21,pal.accent,'center');
+  text(cmp,rx+half*.5,y+h-10,half-10,17,pal.fgSub,'center');
+  if(a){
+    const size=h*.54,cx=mid+half*.5;
+    glow(ctx,cx,y+size*.63,size*.74,a.color,.26);
+    ctx.drawImage(a.img,cx-size/2,y+2,size,size);
+    text(a.name+' · '+a.species,cx,y+h-53,half-10,21,pal.fg,'center');
+    text('读写占比 '+a.pct+'%',cx,y+h-30,half-10,20,pal.accent,'center');
+    text(a.multiple===null?'体型暂无记录':'初始体型 ×'+a.multiple.toFixed(1),cx,y+h-10,half-14,17,pal.fgSub,'center');
+  }else text('暂无语言记录',mid+half*.5,y+h*.54,half-16,19,pal.fgMuted,'center');
+  const by=land?451:896,bx=rx+30;
+  const best=getShowcaseMedals(won,pinned,3,POSTER_EXCLUDE_BADGES);
+  best.forEach((b,i)=>drawCanvasMedal(ctx,b,bx+61*i,by,27,pal));
+  if(!best.length)drawBrandPrism(ctx,rx,by-17,34,pal);
+  text('勋章 '+won.length+'/'+badges.length+'  ·  ★ '+stars,rx+rw,by-8,rw-195,21,pal.gold,'right');
+  text((data.models?.length||0)+' 款模型  ·  '+count(planets.length)+' 颗星球',rx+rw,by+21,rw-195,18,pal.fgSub,'right');
+}
+
 export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 'portrait', theme = 'dark', pinnedBadges = [], opts = {}) {
   data = {...data,posterStars:worlds(data)};
   const pal = getPalette(theme);
@@ -2761,15 +2904,18 @@ export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 
   const annualMode = Boolean(opts?.annualMode);
   const canvas = document.createElement('canvas');
   const isLand = layout === 'landscape';
-  const metrics = computePosterMetrics(data, weeks, isLand ? 'landscape' : 'portrait');
-  canvas.width = metrics.W * POSTER_SCALE;
-  canvas.height = metrics.H * POSTER_SCALE;
+  const phone=opts.edition!=='detail', density=phone?4:POSTER_SCALE;
+  const metrics = phone?(isLand?{W:960,H:540}:{W:540,H:960}):computePosterMetrics(data, weeks, isLand ? 'landscape' : 'portrait');
+  canvas.width = metrics.W * density;
+  canvas.height = metrics.H * density;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('无法创建高清画布');
-  ctx.scale(POSTER_SCALE, POSTER_SCALE);
+  ctx.scale(density,density);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  if (isLand) {
+  if(phone){
+    collectorPhone(ctx,data,pal,isLand,annualMode,metrics,weeks,monthLabels,scale,pinnedBadges);
+  }else if (isLand) {
     renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);
   } else {
     renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);

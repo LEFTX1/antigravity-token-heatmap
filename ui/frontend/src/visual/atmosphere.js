@@ -2,6 +2,8 @@ import {skyPalette,disc} from './weather.js';
 import {bitmap,releaseCanvas,glow,random,tau,clamp} from './scene.js';
 import {LY,AU,UNIVERSE} from './growth.js';
 const ramp=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t)};
+const LIMB_START_LOG=4.06;
+export const EARTH_LIMB_START=10**LIMB_START_LOG;
 const rng=random(288);
 const grid=Float32Array.from({length:65536},rng);
 function noise(x,y){
@@ -98,7 +100,7 @@ function nightVisibility({day,dusk,cover}){
 
 export function starsVisible(alt,pitch,weather){
   return (alt>11220 || nightVisibility(weather)>.012) &&
-    (alt>60000 || pitch<Math.atan(.5/1.02));
+    (alt>EARTH_LIMB_START || pitch<Math.atan(.5/1.02));
 }
 
 // Match the camera basis used by the tree. Translation has no parallax at infinity.
@@ -241,11 +243,6 @@ function cirrus(){
   }
   return c.canvas;
 }
-function sunset(c,x,y,r){
-  c.save();c.globalCompositeOperation='lighter';
-  glow(c,x,y,r*7,'#ff7121',.46);glow(c,x,y,r*2.7,'#ffb844',.9);glow(c,x,y,r,'#ffffef');
-  c.translate(x,y);c.scale(1,.022);glow(c,0,0,r*12,'#ffd696',.86);c.restore();
-}
 function station(c,x,y,t){
   c.save();c.translate(x,y);c.rotate(-.27+.06*Math.cos(t*.35));
   c.fillStyle='#eaf6ff';c.fillRect(-40,-1,80,2);c.fillRect(-5,-10,10,20);
@@ -278,7 +275,7 @@ function jet(c,x,y,t,heading=-.06,scale=1){
 }
 // ── Altitude-Stratified Sky Reference Landmarks (zero offscreen VRAM) ────────
 function skyPoint(w,h,yaw,angle,offAz,el){
-  const az=yaw-offAz,cel=Math.cos(el),sel=Math.sin(el);
+  const az=-offAz,cel=Math.cos(el),sel=Math.sin(el);
   return projectSkyDir(w,h,yaw,angle,-Math.sin(az)*cel,sel,-Math.cos(az)*cel);
 }
 function drawBirdFlock(c,x,y,t,day,dusk,scale=1){
@@ -397,32 +394,15 @@ function drawAirship(c,x,y,t,day,dir=1,scale=1){
   glow(c,-28,0,4.5,'#ff5544',blink);
   c.restore();
 }
-function drawWeatherBalloon(c,x,y,t,scale=1){
-  c.save();c.translate(x,y);c.scale(scale,scale);
-  // Sunlit translucent zero-pressure research balloon
-  const g=c.createRadialGradient(-3.5,-5,1,0,-2,12);
-  g.addColorStop(0,'#ffffff');g.addColorStop(.55,'rgba(224,242,254,0.88)');g.addColorStop(1,'rgba(125,211,252,0.28)');
-  c.fillStyle=g;
-  c.beginPath();
-  c.moveTo(0,-12);c.bezierCurveTo(11,-12,12,-1,6,7);c.lineTo(1.8,13);c.lineTo(-1.8,13);c.lineTo(-6,7);c.bezierCurveTo(-12,-1,-11,-12,0,-12);
-  c.closePath();c.fill();
-  c.strokeStyle='rgba(255,255,255,0.72)';c.lineWidth=.75;c.stroke();
-  // Long thin tether + silver radiosonde payload + strobe
-  c.strokeStyle='rgba(203,213,225,0.52)';c.lineWidth=.65;
-  c.beginPath();c.moveTo(0,13);c.lineTo(Math.sin(t*1.4)*1.5,31);c.stroke();
-  const px=Math.sin(t*1.4)*1.5;
-  c.fillStyle='#e2e8f0';c.fillRect(px-2.4,31,4.8,3.6);
-  const pulse=Math.pow(Math.max(0,Math.sin(t*3.2)),8);
-  if(pulse>.08)glow(c,px,33,7,'#7dd3fc',pulse*.95);
-  c.restore();
-}
-function drawRocketArc(c,w,h,launchY,t,alpha){
+function drawRocketArc(c,w,h,yaw,pitch,t,alpha){
   const u=(t*.07+.42)%1;
   const fade=ramp(0,.10,u)*ramp(0,.18,1-u)*alpha;
   if(fade<.02)return;
-  const x0=w*.14,y0=clamp(launchY,h*.48,h*.84);
-  const cx=w*.22,cy=Math.max(36,y0-h*.30);
-  const x1=w*.38,y1=Math.max(24,y0-h*.52);
+  const start=skyPoint(w,h,yaw,pitch,-.62,-.13);
+  const mid=skyPoint(w,h,yaw,pitch,-.54,.15);
+  const end=skyPoint(w,h,yaw,pitch,-.24,.39);
+  if(!start||!mid||!end)return;
+  const {x:x0,y:y0}=start,{x:cx,y:cy}=mid,{x:x1,y:y1}=end;
   const pt=s=>{const k=1-s;return [k*k*x0+2*k*s*cx+s*s*x1,k*k*y0+2*k*s*cy+s*s*y1]};
   const [hx,hy]=pt(u);
   const [tx,ty]=pt(Math.max(0,u-.38));
@@ -672,9 +652,9 @@ function cosmos(c,w,h,x,y,m,t,yaw){
   c.restore();
 }
 
-export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
+export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch,earthMix=0,treeHeight=alt){
   const log=Math.log10(Math.max(1,alt));
-  const thin=ramp(4.05,4.88,log),orbital=ramp(4.06,4.86,log);
+  const thin=ramp(4.05,4.88,log),orbital=ramp(LIMB_START_LOG,4.86,log);
   const deep=ramp(5.6,7.93,log),haze=ramp(2.06,3.15,log);
   const angle=flat?0:pitch;
   // Exact unclamped 3D horizon screen Y (matches arboretum.js projection y = h*(0.5 - 1.02*tan(pitch))).
@@ -704,7 +684,7 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
     if(spaceMix>0&&spaceMix<.98){
       dst.save();dst.globalAlpha=spaceMix;dst.fillStyle='#020510';dst.fillRect(0,0,w,h);dst.restore();
     }
-    const skyBottom=spaceMix>=.98?0:Math.min(h,rawHorizonY);
+    const skyBottom=spaceMix>=.98?0:Math.min(h,rawHorizonY+h*.7*earthMix);
     if(skyBottom>0){
       dst.save();
       dst.beginPath();dst.rect(0,0,w,skyBottom);dst.clip();
@@ -730,7 +710,7 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
     }
     // Blend the same horizon colour into the haze above and below the skyline.
     if(spaceMix<.92&&rawHorizonY>-48&&rawHorizonY<h+48){
-      const bandAlpha=(1-spaceMix)*(1-thin*.35);
+      const bandAlpha=(1-spaceMix)*(1-thin*.35)*(1-earthMix);
       const bandTop=rawHorizonY-h*.09,bandBot=rawHorizonY+h*.13;
       const hzG=dst.createLinearGradient(0,bandTop,0,bandBot);
       const glowR=Math.min(255,Math.round(hR*1.10+12)),glowG=Math.min(255,Math.round(hG*1.12+16)),glowB=Math.min(255,Math.round(hB*1.12+22));
@@ -747,7 +727,7 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
   const canCacheDome=orbital<1;
   if(canCacheDome){
     const bw=1,bh=c.canvas.height;
-    const domeKey=[bw,bh,w,h,alt,angle,weather.effect,weather.day,weather.dusk,weather.cover,weather.storm].join('|');
+    const domeKey=[bw,bh,w,h,alt,angle,earthMix,weather.effect,weather.day,weather.dusk,weather.cover,weather.storm].join('|');
     if(!skyBase||skyBase.canvas.width!==bw||skyBase.canvas.height!==bh){
       releaseCanvas(skyBase);
       skyBase=bitmap(bw,bh);
@@ -764,13 +744,13 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
     paintSkyDome(c);
   }
   // Only the gradient and horizon are cached. Never quantize the camera angles.
-  const skyBottom=lerp(clamp(rawHorizonY,0,h),h,ramp(.45,.98,orbital));
+  const skyBottom=lerp(clamp(rawHorizonY,0,h),h,Math.max(earthMix,ramp(.45,.98,orbital)));
   if(skyBottom>0){
     c.save();
     if(skyBottom<h){
       c.beginPath();c.rect(0,0,w,skyBottom);c.clip();
     }
-    projectStars(c,w,h,yaw,angle,t,weather,thin,orbital);
+    projectStars(c,w,h,yaw,angle,t,weather,thin*thin,Math.max(orbital,earthMix));
     if(orbital<1){
       c.globalAlpha=1-orbital;
       disc(c,w,h,yaw,angle,weather);
@@ -829,7 +809,7 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
         }
       }
       // 2. Hot-air balloons & sightseeing airship (55m -> 2,300m) — strictly above skyline
-      if(alt>=55&&alt<2300){
+      if(alt>=55&&alt<2300&&treeHeight<2300){
         const blVis=ramp(55,130,alt)*(1-ramp(750,1650,alt));
         if(blVis>.02){
           const specs=[
@@ -865,8 +845,9 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
           }
         }
       }
-      // 3. Cloud-sea & stratosphere: primary jet, distant cross-route jet, weather balloon
-      if(alt>2800){
+      // 3. Fade both flight paths and their contrails before the curved Earth appears.
+      if(alt>2800&&alt<EARTH_LIMB_START&&treeHeight<EARTH_LIMB_START){
+        const jetFade=1-ramp(10800,EARTH_LIMB_START,alt);
         const u=(t*.036+.64)%1;
         const off=-.84+u*1.68,offNext=off+.03;
         const el=Math.max(.10,.20-.08*thin);
@@ -877,12 +858,12 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
           const heading=Math.hypot(dirX,dirY)>.2?Math.atan2(dirY,dirX):-.03;
           const edgeFade=ramp(0,.09,u)*ramp(0,.09,1-u);
           c.save();
-          c.globalAlpha=(1-orbital)*ramp(2800,6400,alt)*(1-ramp(22000,45000,alt))*ramp(0,36,skyClipY-p0.y-18)*edgeFade;
+          c.globalAlpha=jetFade*ramp(2800,6400,alt)*ramp(0,36,skyClipY-p0.y-18)*edgeFade;
           jet(c,p0.x,p0.y,t,heading,1);
           c.restore();
         }
         // Distant high-altitude crossing jet for layered sky depth
-        const j2Vis=ramp(3800,6800,alt)*(1-ramp(26000,52000,alt));
+        const j2Vis=jetFade*ramp(3800,6800,alt);
         if(j2Vis>.02){
           const u2=(t*.024+.28)%1;
           const o2=.78-u2*1.56,o2n=o2-.03;
@@ -893,23 +874,8 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
             const dx=q1?q1.x-q0.x:-1,dy=q1?q1.y-q0.y:0;
             const hd=Math.hypot(dx,dy)>.2?Math.atan2(dy,dx):Math.PI;
             c.save();
-            c.globalAlpha=(1-orbital)*j2Vis*.78*ramp(0,.1,u2)*ramp(0,.1,1-u2)*ramp(0,30,skyClipY-q0.y-14);
+            c.globalAlpha=j2Vis*.78*ramp(0,.1,u2)*ramp(0,.1,1-u2)*ramp(0,30,skyClipY-q0.y-14);
             jet(c,q0.x,q0.y,t+1.7,hd,.56);
-            c.restore();
-          }
-        }
-        // Stratospheric weather balloon bridging clouds -> near space (5.2km -> 68km)
-        const wbVis=ramp(5200,9000,alt)*(1-ramp(42000,68000,alt));
-        if(wbVis>.02){
-          const woff=-.32+Math.sin(t*.07)*.05;
-          const wel=clamp(.185-.06*ramp(8000,48000,alt)+Math.cos(t*.28)*.006,.095,.20);
-          const wp=skyPoint(w,h,yaw,angle,woff,wel);
-          const wScale=.92+.28*ramp(6000,26000,alt);
-          const wPad=36*wScale;
-          if(wp&&wp.y<skyClipY-wPad&&wp.y>14&&wp.x>-36&&wp.x<w+36){
-            c.save();
-            c.globalAlpha=(1-orbital)*wbVis*ramp(0,32,skyClipY-wp.y-wPad);
-            drawWeatherBalloon(c,wp.x,wp.y,t,wScale);
             c.restore();
           }
         }
@@ -926,42 +892,41 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
     c.restore();
   }
   // High-altitude aurora curtains (45km -> 1,600km)
-  if(alt>45000&&alt<2200000){
+  if(alt>45000&&alt<2200000&&earthMix<.01){
     const aAlpha=ramp(45000,110000,alt)*(1-ramp(650000,2200000,alt))*.85;
     drawAurora(c,w,h,t,aAlpha);
   }
   if(orbital>0&&alt<AU){
-    if(!globe)warmEarth(Infinity);
-    const r=h*(.097+Math.pow(1-ramp(4.2,7.95,log),2.15)*4.4);
-    const x=rootX,top=rootY-h*(.17*(1-deep))-.053*ramp(6,8,log)*h;
+    // Canvas fallback uses the same pixels per metre as drawWorldTree.
+    const r=flat?Math.min(w*.59,h*(.64-.07*deep)/1.21)*6371000/alt:0;
+    const x=rootX,top=rootY-h*.26*(1-ramp(4.6,6.8,log));
     const y=top+r;
-    const earthAlpha=orbital*(1-ramp(8.8,Math.log10(AU),log));
+    const earthAlpha=(flat?ramp(11000,13000,alt):orbital)*(1-ramp(8.8,Math.log10(AU),log));
     c.save();c.globalAlpha=earthAlpha;
-    const thickness=h*(.25-.18*deep);
-    const g=c.createRadialGradient(x,y,Math.max(1,r-2),x,y,r+thickness);
-    for(const [u,col] of [[0,'#fff'],[.035,'#baf6ff'],[.11,'#27a6ff'],[.31,'#0674e6aa'],[.68,'#1447b435'],[1,'#00216800']])g.addColorStop(u,col);
-    c.fillStyle=g;c.fillRect(0,0,w,h);
-    c.drawImage(globe,x-r,top,2*r,2*r);
-    if(r>h*.55){
-      orbitDetail??=makeSwath();
+    if(flat){
+      if(!globe)warmEarth(Infinity);
+      const thickness=h*(.25-.18*deep);
+      const g=c.createRadialGradient(x,y,Math.max(1,r-2),x,y,r+thickness);
+      for(const [u,col] of [[0,'#fff'],[.035,'#baf6ff'],[.11,'#27a6ff'],[.31,'#0674e6aa'],[.68,'#1447b435'],[1,'#00216800']])g.addColorStop(u,col);
+      c.fillStyle=g;c.fillRect(0,0,w,h);
       c.save();c.beginPath();c.arc(x,y,r,0,tau);c.clip();
-      c.globalAlpha*=ramp(.55,1.45,r/h);
-      c.drawImage(orbitDetail,x-w*.57,top,w*1.14,h*.58);
-      const haze=c.createLinearGradient(0,top,0,top+h*.2);
-      haze.addColorStop(0,'#7fdfffab');haze.addColorStop(.28,'#3b9aff45');haze.addColorStop(1,'#194b9900');
-      c.fillStyle=haze;c.fillRect(0,top,w,h*.2);
+      c.fillStyle='#13355c';c.fillRect(0,0,w,h);
+      if(r<h*12){c.globalAlpha*=1-ramp(5,12,r/h);c.drawImage(globe,x-r,top,2*r,2*r);}
       c.restore();
-    }
-    c.strokeStyle='#b9f7ff';c.lineWidth=1.3;c.beginPath();c.arc(x,y,r,0,tau);c.stroke();
-    c.save();c.translate(x,rootY);c.scale(1,.26);
-    glow(c,0,0,h*(.145-.065*deep),'#031536',orbital*.73);
-    c.restore();
-    const sunriseX=x-Math.min(r*.72,w*.27);
-    sunset(c,sunriseX,y-Math.sqrt(Math.max(0,r*r-(x-sunriseX)**2)),h*(.029-.016*deep));
-    // Orbital rocket launch plume arching off Earth's blue limb (18km -> 280km)
-    if(alt>18000&&alt<280000){
-      const rAlpha=ramp(18000,40000,alt)*(1-ramp(150000,280000,alt));
-      drawRocketArc(c,w,h,top+h*.06,t,rAlpha);
+      if(r>h*.55){
+        orbitDetail??=makeSwath();
+        c.save();c.beginPath();c.arc(x,y,r,0,tau);c.clip();
+        c.globalAlpha*=ramp(.55,1.45,r/h);
+        c.drawImage(orbitDetail,x-w*.57,top,w*1.14,Math.max(h*.58,h-top));
+        const haze=c.createLinearGradient(0,top,0,top+h*.2);
+        haze.addColorStop(0,'#7fdfffab');haze.addColorStop(.28,'#3b9aff45');haze.addColorStop(1,'#194b9900');
+        c.fillStyle=haze;c.fillRect(0,top,w,h*.2);
+        c.restore();
+      }
+      c.strokeStyle='#b9f7ff';c.lineWidth=1.3;c.beginPath();c.arc(x,y,r,0,tau);c.stroke();
+      c.save();c.translate(x,rootY);c.scale(1,.26);
+      glow(c,0,0,h*(.145-.065*deep),'#031536',orbital*.73);
+      c.restore();
     }
     if(alt>120000&&alt<35000000){
       const satAlpha=ramp(120000,280000,alt)*(1-ramp(15000000,35000000,alt));
@@ -983,6 +948,9 @@ export function atmosphere(c,w,h,alt,rootX,rootY,yaw,t,weather,flat,pitch){
       c.strokeStyle='#9ddfff45';c.beginPath();c.ellipse(x,y,w*.39,h*.09,-.19,0,tau);c.stroke();
     }
     c.restore();
+  }
+  if(alt>18000&&alt<280000){
+    drawRocketArc(c,w,h,yaw,angle,t,ramp(18000,40000,alt)*(1-ramp(150000,280000,alt))*.85);
   }
   if(alt>6e8)cosmos(c,w,h,rootX,rootY,alt,t,yaw);
 }

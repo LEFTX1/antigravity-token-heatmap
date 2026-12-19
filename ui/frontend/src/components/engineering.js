@@ -16,31 +16,33 @@ function classifyZooHabitat(langName = '') {
   if (s.includes('html') || s.includes('markdown') || s === 'md' || s.includes('css') || s.includes('scss') || s.includes('swift') || s.includes('dart')) {
     return 'sky';
   }
-  if (s.includes('powershell') || s === 'ps1' || s.includes('sql')) {
+  if (['powershell','ps1','shell','bash','c','c++','vue','svelte','react jsx','sql'].includes(s)) {
     return 'pond';
   }
   return 'meadow';
+}
+
+const HATCH_SIZE = 28;
+// An absolute, gently saturating scale, shared by every animal across accounts.
+// Unmetered write attempts contribute to size but never appear as billed tokens.
+function animalGrowth(feed, name) {
+  const row = feed?.[name] || {};
+  const tokens = Math.max(0, Number(row.tokens) || 0);
+  const writes = Math.max(0, Number(row.writes) || 0);
+  const unmetered = Math.min(writes, Math.max(0, Number(row.unmetered) || 0));
+  const mass = tokens / 1600000 + unmetered / 1600;
+  const weight = Math.pow(mass, .58);
+  const size = HATCH_SIZE + 151 * weight / (1 + weight);
+  const detail = '累计写入 ' + writes.toLocaleString() + ' 次 · 分摊输出约 ' + tokens.toLocaleString() +
+    ' Token' + (unmetered ? ' · 另有 ' + unmetered + ' 次未计量写入' : '');
+  return {mass, size, detail};
 }
 
 export function renderLangDnaRibbon(data, ctx = {}) {
   const summary = Array.isArray(data.languages) ? data.languages : [];
   const allLangs = data.allLanguages?.length ? data.allLanguages : summary;
   const feed = data.languageGrowth;
-  // An absolute, gently saturating scale, shared by every animal across accounts.
-  // Unmetered write attempts contribute to size but never appear as billed tokens.
-  function growth(name) {
-    const row = feed?.[name] || {};
-    const tokens = Math.max(0, Number(row.tokens) || 0);
-    const writes = Math.max(0, Number(row.writes) || 0);
-    const unmetered = Math.min(writes, Math.max(0, Number(row.unmetered) || 0));
-    const mass = tokens / 1600000 + unmetered / 1600;
-    const weight = Math.pow(mass, .58);
-    const size = 28 + 151 * weight / (1 + weight);
-    const label = tokens ? '≈' + fmtNum(tokens) : writes ? writes + ' 次写入' : '待喂养';
-    const detail = '累计写入 ' + writes.toLocaleString() + ' 次 · 分摊输出约 ' + tokens.toLocaleString() +
-      ' Token' + (unmetered ? ' · 另有 ' + unmetered + ' 次未计量写入' : '');
-    return {mass, size, label, detail};
-  }
+  const growth = name => animalGrowth(feed, name);
   const arsenalDockHtml = renderArsenalDockHtml(data, {
     fmtNum,
     escapeHtml,
@@ -85,7 +87,7 @@ export function renderLangDnaRibbon(data, ctx = {}) {
             ? 74
             : 54 + ((idx * 13) % 32);
 
-      const commonAttr = `data-zoo-animal="1" data-language="${escapeHtml(l.name)}" data-zoo-zone="${zone}" data-zoo-sz="${mascotSz}" data-zoo-idx="${idx}" style="--lm-col:${escapeHtml(col)};--lm-sz:${mascotSz}px;--lm-shw:${shadowW}px;left:${initX}%;top:${initY}%;z-index:${Math.round(initY)}"`;
+      const commonAttr = `data-zoo-animal="1" data-species="${meta.kind}" data-language="${escapeHtml(l.name)}" data-zoo-zone="${zone}" data-zoo-sz="${mascotSz}" data-zoo-idx="${idx}" style="--lm-col:${escapeHtml(col)};--lm-sz:${mascotSz}px;--lm-shw:${shadowW}px;left:${initX}%;top:${initY}%;z-index:${Math.round(initY)}"`;
 
       if (isOther && bd.length) {
         const preview = bd.slice(0, 6).map((x) => `${x.name} ${x.pct}%`).join(' / ');
@@ -96,7 +98,7 @@ export function renderLangDnaRibbon(data, ctx = {}) {
       }
 
       const tip = `${l.name} · 园区明星「${meta.species}」 · 读写占比 ${pct}% · ${feed?animal.detail:'暂无写入统计'}`;
-      return `<div class="zoo-critter ${idx === 0 ? 'is-alpha' : ''}" ${commonAttr} data-tip-color="${escapeHtml(col)}" data-tip="${escapeHtml(tip)}" tabindex="0"><span class="lm-flip"><span class="lm-sprite">${renderLangMascotSvg(l.name, col, mascotSz)}</span></span><span class="lm-shadow"></span><span class="lm-pill"><span class="lm-name">${escapeHtml(shortLbl)}</span><strong class="lm-pct">${pct}%</strong>${feed?`<small class="lm-feed">${animal.label}</small>`:''}</span></div>`;
+      return `<div class="zoo-critter ${idx === 0 ? 'is-alpha' : ''}" ${commonAttr} data-tip-color="${escapeHtml(col)}" data-tip="${escapeHtml(tip)}" tabindex="0"><span class="lm-flip"><span class="lm-sprite">${renderLangMascotSvg(l.name, col, mascotSz)}</span></span><span class="lm-shadow"></span><span class="lm-pill"><span class="lm-name">${escapeHtml(shortLbl)}</span><strong class="lm-pct">${pct}%</strong></span></div>`;
     })
     .join('');
 
@@ -134,7 +136,7 @@ export function renderLangDnaRibbon(data, ctx = {}) {
     <div class="section-head">
       <div class="sec-title-line">
         <h2 class="section-title">${uiIcon('code', 16)} <span>代码语言动物园</span></h2>
-        <span class="sec-chip" data-tip="按语言累计写入和编辑。每步输出 Token 均分给该步工具，只计入写入工具的份额。缺少用量时按写入次数辅助成长。百分比代表读写占比。">共 ${distinctCount} 种 · ${feed?'累计写入喂养 · ≈ 输出 Token':'重启插件后读取喂养数据'}</span>
+        <span class="sec-chip" data-tip="按语言累计写入和编辑。每步输出 Token 均分给该步工具，只计入写入工具的份额。缺少用量时按写入次数辅助成长。百分比代表读写占比。">共 ${distinctCount} 种</span>
       </div>
     </div>
     ${zooBodyHtml}
@@ -515,7 +517,26 @@ export function bindElementTrendsEvents(wrap, data, { state, onModeChange } = {}
   });
 }
 
-export function generatePosterCanvas(data, { state }) {
+// Rank by period activity. Zoo sizes follow lifetime writes even in short reports.
+async function posterLeader(data) {
+  const langs = data.allLanguages?.length ? data.allLanguages : data.languages || [];
+  const [l] = langs.flatMap(l => l.breakdown?.length ? l.breakdown : [l])
+    .filter(l => l.name && !/^(其他|other)$/i.test(l.name) && (l.count > 0 || l.pct > 0))
+    .sort((a,b) => b.count - a.count || b.pct - a.pct);
+  if(!l)return null;
+  const meta = getLangMascotMeta(l.name);
+  const size = animalGrowth(data.languageGrowth, l.name).size;
+  const color = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : meta.color;
+  const svg = renderLangMascotSvg(l.name, color, 640)
+      .replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ');
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  return { name:l.name, pct:l.pct, species:meta.species, color, img, size,
+      multiple:data.languageGrowth ? size / HATCH_SIZE : null };
+}
+
+export async function generatePosterCanvas(data, { state }) {
   const layout = state.posterLayout || 'portrait';
   const theme = state.posterTheme || 'dark';
   const maskPrivate = Boolean(state.posterPrivacy);
@@ -524,14 +545,14 @@ export function generatePosterCanvas(data, { state }) {
   const { weeks } = buildWeekMatrix(data, state.rangeMode || 'auto');
   const monthLabels = computeMonthLabels(weeks);
   return renderEditorialPoster(
-    data,
+    {...data, posterLeader:await posterLeader(data)},
     weeks,
     monthLabels,
     scale,
     layout,
     theme,
     state.pinnedBadges || [],
-    { maskPrivate, annualMode }
+    { maskPrivate, annualMode, edition:state.posterEdition }
   );
 }
 
@@ -550,6 +571,7 @@ export function renderPosterModal({ state }) {
         <div class="ps-view">
           <div class="poster-stage" tabindex="0" aria-label="海报预览，双击缩放，拖动平移"></div>
           <div class="ps-tools">
+            <button type="button" id="ps-expand" aria-pressed="false">大图</button>
             <button data-zoom="fit">全图</button><button data-zoom="width">适宽</button><button data-zoom="1">原大</button>
             <span></span><button data-zoom="out" aria-label="缩小">−</button><output id="ps-percent"></output><button data-zoom="in" aria-label="放大">+</button>
           </div>
@@ -558,6 +580,7 @@ export function renderPosterModal({ state }) {
           ${group('layout','画幅',[['portrait','竖版','portrait'],['landscape','横版','landscape']])}
           ${group('theme','配色',[['dark','星夜'],['light','象牙'],['gold','黑金']])}
           ${group('privacy','对话标题',[['mask','隐藏','cache'],['show','显示','folder']])}
+          ${group('edition','内容',[['phone','手机版','portrait'],['detail','典藏完整版','folder']])}
           <button id="btn-poster-annual">${uiIcon('calendar',14)} 年度典藏标题 <i></i></button>
           <div class="ps-guide">双击切换全图和适宽，拖动画面查看细节。缩放不影响导出清晰度。</div>
           <div class="ps-message" role="status"></div>

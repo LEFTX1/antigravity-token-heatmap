@@ -2,7 +2,7 @@ import {arboretum} from './arboretum.js';
 import {scene,whenVisible,releaseCanvas} from './scene.js';
 import {weatherRequest,localPlaces} from './weather_query.js';
 import {climateAt,precipitation} from './weather.js';
-import {atmosphere,starsVisible,warmClouds,warmEarth,releaseAtmosphereCaches} from './atmosphere.js';
+import {EARTH_LIMB_START,atmosphere,starsVisible,warmClouds,warmEarth,releaseAtmosphereCaches} from './atmosphere.js';
 import { escapeHtml, fmtNum } from '../utils/format.js';
 import { uiIcon } from './icons.js';
 
@@ -39,7 +39,8 @@ export function resolveAltitudeStage(meters) {
   if (m < 220) return { title: '穿行楼宇之间', badge: '城市尺度', color: '#2dd4bf' };
   if (m < 1800) return { title: '俯瞰城市天际线', badge: '摩天尺度', color: '#38bdf8' };
   if(m<10800)return {title:'穿过层云 · 云海之上',badge:'云端',color:'#9dd8fe'};
-  if(m<35000)return {title:'云海与航线',badge:'高空',color:'#a4daff'};
+  if(m<EARTH_LIMB_START)return {title:'云海与航线',badge:'高空',color:'#a4daff'};
+  if(m<35000)return {title:'俯瞰云海',badge:'平流层',color:'#a4daff'};
   if (m < 100000) return {title:'晨昏线上的地球弧光',badge:'高层大气',color:'#87dbff'};
   if (m < 2500000) return {title:'俯瞰地球 · 近地轨道',badge:'近地轨道',color:'#b5abff'};
   if (m < 450000000) return { title: '扎根蔚蓝 · 枝桠伸向地月系', badge: '行星际', color: '#c084fc' };
@@ -963,8 +964,9 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     milestones.forEach(b=>b.classList.toggle('is-current',b.dataset.wtMs===current?.id));
   };
 
-  const cam={yaw:.09,pitch:.31,dist:90,x:0,y:24,z:0};
-  let mode='auto',drag=null,signature='';
+  let zoomStart=0;
+  const cam={optics:1,yaw:.09,pitch:.31,dist:90,x:0,y:24,z:0};
+  let mode='auto',drag=null,signature='',zoomTarget=null,zoomDistance=null;
   const keys=new Set();
   const scale=sec.querySelector('.wt-scale');
   const viewBtns=[...sec.querySelectorAll('[data-view]')];
@@ -982,7 +984,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     const H=lastHeight=Math.min(sample.meters,1e9);
     const log=Math.log10(Math.max(1,H));
     if(playing&&engine&&H>2&&H<800&&last.meters>800)engine.warmClouds();
-    if(playing&&H>420&&H<11200&&last.meters>11200)warmEarth(performance.now()+1.2);
+    if(!engine&&playing&&H>420&&H<11200&&last.meters>11200)warmEarth(performance.now()+1.2);
     if(!engine&&H<115&&last.meters>850)warmClouds(performance.now()+1.4);
     const high=smoothstep(2.1,3.5,log);
     const deep=smoothstep(5.5,8.1,log);
@@ -993,20 +995,24 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
       replaceText(scale,
         sample.meters>=2*UNIVERSE?'幻想尺度 · 以可观测宇宙为参照'
         :!engine?'兼容视图'
-        :mode==='street'?'街角近景 · 行人 1.75 m'
+        :mode==='street'?(H<200?'街角近景 · 行人 1.75 m':'地面仰望 · 真实比例')
         :H<5?'猫 32 cm · 狗 62 cm · 人 1.75 m'
         :H<28?'行人 1.75 m · 飞鸟与街区风筝'
         :H<180?'低空飞鸟 · 彩绘风筝 & 热气球'
         :H<950?'热气球 · 观光飞艇 & 摩天楼群'
         :H<2800?'穿入积云层 1.8 km · 飞艇之上'
-        :H<18000?'民航双航线 · 高空探空气球'
-        :H<90000?'平流层探空气球 · 火箭入轨弧'
+        :H<EARTH_LIMB_START?'民航双航线 · 云海之上'
+        :H<18000?'高层云海 · 地球弧光'
+        :H<90000?'地球弧光 · 火箭入轨弧'
         :H<600000?'极光幕帘 · 空间站 408 km · 卫星链'
         :H<3e7?'太空望远镜 · 俯瞰蔚蓝地球'
         :''
       );
       viewBtns.forEach(b=>b.setAttribute('aria-pressed',String(mode===b.dataset.view)));
     }
+    const treeSize=H*(1-.18*smoothstep(90,650,H));
+    const rootScale=H>4e6?lerp(1,.65,smoothstep(4e6,1e8,H)):1;
+    const rootR=.16*treeSize*rootScale;
     if(mode==='auto'||mode==='reset'){
       cam.y=H*(.475-.023*high+.035*deep)+.68;cam.x=cam.z=0;
       cam.pitch=.16+.31*smoothstep(1,2,log)-.32*high-.07*smoothstep(4,4.9,log)
@@ -1025,11 +1031,24 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
       cam.pitch=lerp(.105,cam.pitch,pullBack);
       if(!reduce&&mode==='auto')cam.yaw+=dt*.065*smoothstep(3.6,8,H);
     }else if(mode==='street'){
-      cam.dist=clamp(H*1.6+2,3,36);
-      cam.pitch=-Math.atan2(clamp(H*.42+.68,1,12.5)-1.75,cam.dist);
-      cam.y=1.75-Math.sin(cam.pitch)*cam.dist;
+      const horizDist=Math.max(clamp(H*1.6+2,3,36),rootR*1.5+12);
+      const ridgeClear=950*smoothstep(1500,8800,horizDist)*(1-smoothstep(9400,11000,horizDist));
+      const eyeH=Math.max(1.75,ridgeClear,H>40000?H*.008:0);
+      const lookY=Math.min(Math.max(1,H*.42+.68),eyeH+horizDist*.4);
+      cam.pitch=-Math.atan2(lookY-eyeH,horizDist);
+      cam.dist=horizDist/Math.cos(cam.pitch);
+      cam.y=eyeH-Math.sin(cam.pitch)*cam.dist;
     }else if(mode==='crown'){
       cam.dist=Math.max(.65,H*1.02);cam.y=.7+H*.71;
+    }
+    // Dolly first, then increase focal length outside the crown. A fixed
+    // near-eye envelope keeps scroll zoom from crossing the trunk.
+    if(zoomTarget!==null){
+      if(reduce || Math.abs(Math.log(zoomTarget/zoomDistance))<.0008)zoomDistance=zoomTarget;
+      else zoomDistance*=Math.exp(Math.log(zoomTarget/zoomDistance)*(1-Math.exp(-dt*15)));
+      const safe=Math.min(zoomStart,Math.max(.24,treeSize*.64));
+      cam.dist=Math.max(safe,zoomDistance);
+      cam.optics=cam.dist/zoomDistance;
     }
     if(keys.size){
       const n=(a,b)=>Number(keys.has(a))-Number(keys.has(b));
@@ -1046,32 +1065,42 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     const z=Math.max(.01,cam.dist+cp*axis+sp*(cam.y-.68));
     const rootX=clamp(w*.5+h*1.02*(sa*cam.z-ca*cam.x)/z,-w,2*w);
     const rootY=clamp(h*(.5+1.02*((cam.y-.68)*cp-sp*axis)/z),-h,2*h);
-    const local=mode==='street'||mode==='manual'&&cam.dist<85&&cam.y<65;
+    const eyeY=cam.y+cam.dist*Math.sin(cam.pitch);
+    const groundSky=mode==='street'
+      ?eyeY<2500
+      :mode==='manual'&&eyeY<180&&cam.dist<Math.max(200,rootR*3);
     const gy=h*(.88-.114*high-.04*deep);
     const secNow=Math.floor(Date.now()/1000);
     if(stamp!==secNow){weather=climateAt(new Date(),undefined,liveWeather);stamp=secNow}
-    const altitude=local?0:sample.meters;
+    const altitude=groundSky?Math.max(0,eyeY):sample.meters;
+    cam.earthMix=engine && !groundSky ?
+      smoothstep(2100,4200,eyeY)*(1-smoothstep(4e8,1e9,H)) : 0;
     const label=weather.isLive
       ? `📍 ${weather.label} · ${weather.kind}${altitude>=3600?' (实况)':''}`
       : `📍 ${weather.label}${altitude<3600?' · '+weather.kind+' (模拟)':' · 地面时间'}`;
     if(label!==caption){caption=label;clockBadge.textContent=label}
     if(altitude<3600)precipitation(fx,w,h,animClock,weather,altitude,!engine);
     else if(fx.canvas.width>1||fx.canvas.height>1)releaseCanvas(fx.canvas);
-    const yawKey=mode==='manual'?cam.yaw:0, heightKey=altitude<850?0:altitude;
+    const yawKey=cam.yaw, heightKey=altitude<850?0:altitude;
     const showStars=starsVisible(altitude,engine?cam.pitch:0,weather);
     // Use the foreground resolution for subpixel star cores; leave daylight at its original cost.
-    const bw=showStars?canvas.width:Math.max(1,Math.round(w*.75));
-    const bh=showStars?canvas.height:Math.max(1,Math.round(h*.75));
+    const bw=showStars?canvas.width:w;
+    const bh=showStars?canvas.height:h;
     const resized=background.width!==bw||background.height!==bh;
     if(resized){background.width=bw;background.height=bh;sky.setTransform(bw/w,0,0,bh/h,0,0)}
     skyTimer+=dt;
-    if(showStars||resized||skyStamp!==stamp||skyPitch!==cam.pitch||skyYaw!==yawKey||skyHeight!==heightKey||
+    if(zoomTarget!==zoomDistance||showStars||resized||skyStamp!==stamp||skyPitch!==cam.pitch||skyYaw!==yawKey||skyHeight!==heightKey||
        skyMode!==mode||skyEffect!==weather.effect||skyTimer>=(H>=4&&H<3e7?1/30:.066)){
       skyStamp=stamp;skyPitch=cam.pitch;skyYaw=yawKey;skyHeight=heightKey;
       skyMode=mode;skyEffect=weather.effect;skyTimer=0;
-      atmosphere(sky,w,h,local?0:sample.meters,engine?rootX:w/2,engine?rootY:gy,cam.yaw,animClock,weather,!engine,cam.pitch);
+      sky.save();
+      if(cam.optics!==1){
+        sky.translate(w/2,h/2);sky.scale(cam.optics,cam.optics);sky.translate(-w/2,-h/2);
+      }
+      atmosphere(sky,w,h,altitude,engine?rootX:w/2,engine?rootY:gy,cam.yaw,animClock,weather,!engine,cam.pitch,cam.earthMix,H);
+      sky.restore();
     }
-    if(engine)engine.draw(cam,animClock,local?Math.min(H,90):H,local?0:Math.log10(Math.max(1,sample.meters)),weather);
+    if(engine)engine.draw(cam,animClock,H,Math.log10(Math.max(1,sample.meters)),weather);
     else {
       ctx.clearRect(0,0,w,h);
       const top=Math.max(2.12,3.85*h/w,H*1.21);
@@ -1100,7 +1129,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
         drawWorldTree(ctx,w,h,gy,size,H,isLight,animClock);ctx.restore();
       }
     }
-    return playing||keys.size>0||(!reduce&&(showStars?'stars':'ambient'));
+    return playing||keys.size>0||zoomDistance!==zoomTarget||(!reduce&&(showStars?'stars':'ambient'));
   };
   const evictWT=()=>{
     releaseCanvas(background);
@@ -1254,6 +1283,8 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
   }, 15 * 60 * 1000);
   function reset(next='auto'){
     mode=next;
+    zoomTarget=zoomDistance=null;
+    cam.optics=1;
     Object.assign(cam,{yaw:.09,pitch:.31,x:0,z:0});
     if(next==='street') cam.yaw=.16;
     if(next==='crown') Object.assign(cam,{pitch:.68,yaw:1.03});
@@ -1272,7 +1303,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     drag.x=e.clientX;drag.y=e.clientY;
     mode='manual';
     if(drag.pan){
-      const u=cam.dist/canvas.clientHeight;
+      const u=cam.dist/(canvas.clientHeight*cam.optics);
       cam.x-=Math.cos(cam.yaw)*x*u;cam.z+=Math.sin(cam.yaw)*x*u;cam.y+=y*u;
     }else{
       cam.yaw-=x*.007;cam.pitch=clamp(cam.pitch+y*.006,-1.34,1.5);
@@ -1283,7 +1314,11 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
   on(canvas,'wheel',e=>{
     if(!engine||e.ctrlKey||document.activeElement!==canvas)return;
     e.preventDefault();mode='manual';
-    cam.dist=clamp(cam.dist*Math.exp(e.deltaY*.0013),.24,Math.max(245,lastHeight*6));redraw();
+    if(zoomTarget===null)zoomStart=zoomDistance=zoomTarget=cam.dist;
+    const wheel=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?canvas.clientHeight:1);
+    const minDist=Math.max(.24,Math.min(zoomStart,lastHeight*.52)/2.15);
+    zoomTarget=clamp(zoomTarget*Math.exp(clamp(wheel*.0013,-.55,.55)),minDist,Math.max(245,lastHeight*6));
+    redraw();
   },{passive:false});
   on(canvas,'keydown',e=>{
     if(!engine||e.ctrlKey||e.metaKey||e.altKey)return;
