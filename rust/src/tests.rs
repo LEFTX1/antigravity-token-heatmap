@@ -1220,3 +1220,27 @@ fn test_weather_wmo_geo_and_prefs_persistence() {
     assert!(cleared["weatherLocation"].is_null());
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_daily_hourly_binary_cache_roundtrip() {
+    use crate::parser::{decode_cache_bin, encode_cache_bin, ParsedTranscript};
+    use ahash::AHashMap;
+    use std::sync::Arc;
+
+    let mut parsed = ParsedTranscript::default();
+    let mut hrs = [[0i64; 4]; 24];
+    hrs[3] = [12, 1000, 4000, 500];
+    hrs[21] = [5, 300, 800, 120];
+    parsed.daily_hourly.insert("2026-12-14".to_string(), hrs);
+
+    let mut map = AHashMap::new();
+    map.insert("conv_a".to_string(), Arc::new(parsed));
+
+    let encoded = encode_cache_bin(&map);
+    let decoded = decode_cache_bin(&encoded).expect("decode_cache_bin must succeed");
+    let got = decoded.get("conv_a").unwrap();
+    let got_day = got.daily_hourly.get("2026-12-14").unwrap();
+    assert_eq!(got_day[3], [12, 1000, 4000, 500]);
+    assert_eq!(got_day[21], [5, 300, 800, 120]);
+    assert_eq!(got_day[10], [0, 0, 0, 0]);
+}

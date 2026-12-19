@@ -1171,7 +1171,11 @@ pub fn collect_heatmap_data_with_roots(
     for (idx, (_, fp, st_mtime, st_size)) in uniq_stat.iter().enumerate() {
         let fp_key = fp.to_string_lossy();
         if let Some(hit) = disk_cache_arc.get(fp_key.as_ref()) {
-            if hit.matches_stat(*st_mtime, *st_size) && hit.language_growth.is_some() && (!hit.daily_models.is_empty() || hit.daily.is_empty()) {
+            if hit.matches_stat(*st_mtime, *st_size)
+                && hit.language_growth.is_some()
+                && (!hit.daily_models.is_empty() || hit.daily.is_empty())
+                && (!hit.daily_hourly.is_empty() || hit.daily.is_empty())
+            {
                 parsed_entries[idx] = Some(Arc::clone(hit));
                 continue;
             }
@@ -1294,6 +1298,7 @@ pub fn collect_heatmap_data_with_roots(
         output: i64,
         fresh: i64,
         total: i64,
+        hourly: [[i64; 4]; 24],
         conv_ids: AHashSet<String>,
         top_convs: Vec<Value>,
     }
@@ -1301,6 +1306,9 @@ pub fn collect_heatmap_data_with_roots(
     let mut daily_ops_agg: AHashMap<String, [i64; 2]> = AHashMap::new();
     let mut hourly_calls = [0i64; 24];
     let mut hourly_fresh = [0i64; 24];
+    let mut hourly_input = [0i64; 24];
+    let mut hourly_output = [0i64; 24];
+    let mut hourly_total = [0i64; 24];
     let mut punchcard_agg = [[0i64; 24]; 7];
     let mut weekly_models_agg: BTreeMap<String, HashMap<String, i64>> = BTreeMap::new();
     let mut daily_models_agg: BTreeMap<String, HashMap<String, i64>> = BTreeMap::new();
@@ -1730,6 +1738,7 @@ pub fn collect_heatmap_data_with_roots(
                     output: 0,
                     fresh: 0,
                     total: 0,
+                    hourly: [[0i64; 4]; 24],
                     conv_ids: AHashSet::new(),
                     top_convs: Vec::new(),
                 });
@@ -1747,6 +1756,16 @@ pub fn collect_heatmap_data_with_roots(
                     "fresh": inp + out,
                     "output": out,
                 }));
+            }
+            for (day_k, hrs) in &parsed.daily_hourly {
+                if let Some(day) = daily_agg.get_mut(day_k) {
+                    for h in 0..24 {
+                        day.hourly[h][0] += hrs[h][0];
+                        day.hourly[h][1] += hrs[h][1];
+                        day.hourly[h][2] += hrs[h][2];
+                        day.hourly[h][3] += hrs[h][3];
+                    }
+                }
             }
             main_entries.push(MainEntry {
                 cid: cid.clone(),
@@ -1779,6 +1798,7 @@ pub fn collect_heatmap_data_with_roots(
                 output: 0,
                 fresh: 0,
                 total: 0,
+                hourly: [[0i64; 4]; 24],
                 conv_ids: AHashSet::new(),
                 top_convs: Vec::new(),
             });
@@ -1788,6 +1808,16 @@ pub fn collect_heatmap_data_with_roots(
             day.output += out;
             day.fresh += inp + out;
             day.total += inp + ca + out;
+        }
+        for (day_k, hrs) in &parsed.daily_hourly {
+            if let Some(day) = daily_agg.get_mut(day_k) {
+                for h in 0..24 {
+                    day.hourly[h][0] += hrs[h][0];
+                    day.hourly[h][1] += hrs[h][1];
+                    day.hourly[h][2] += hrs[h][2];
+                    day.hourly[h][3] += hrs[h][3];
+                }
+            }
         }
     }
 
@@ -2018,6 +2048,27 @@ pub fn collect_heatmap_data_with_roots(
         d.top_convs
             .sort_by(|a, b| v_i64(b.get("fresh")).cmp(&v_i64(a.get("fresh"))));
         d.top_convs.truncate(5);
+        let mut h_calls = [0i64; 24];
+        let mut h_input = [0i64; 24];
+        let mut h_output = [0i64; 24];
+        let mut h_fresh = [0i64; 24];
+        let mut h_total = [0i64; 24];
+        for h in 0..24 {
+            let hc = d.hourly[h][0];
+            let hi = d.hourly[h][1];
+            let hca = d.hourly[h][2];
+            let ho = d.hourly[h][3];
+            let hf = hi + ho;
+            let ht = hi + hca + ho;
+            h_calls[h] = hc;
+            h_input[h] = hi;
+            h_output[h] = ho;
+            h_fresh[h] = hf;
+            h_total[h] = ht;
+            hourly_input[h] += hi;
+            hourly_output[h] += ho;
+            hourly_total[h] += ht;
+        }
         let row = json!({
             "date": day_k,
             "calls": d.calls,
@@ -2028,6 +2079,11 @@ pub fn collect_heatmap_data_with_roots(
             "total": d.total,
             "convs": d.conv_ids.len(),
             "topConvs": d.top_convs,
+            "hourlyCalls": h_calls,
+            "hourlyFresh": h_fresh,
+            "hourlyInput": h_input,
+            "hourlyOutput": h_output,
+            "hourlyTotal": h_total,
         });
         total_calls += d.calls;
         total_input += d.input;
@@ -3243,6 +3299,9 @@ pub fn collect_heatmap_data_with_roots(
             "peakHr": peak_hr,
             "hourlyCalls": hourly_calls,
             "hourlyFresh": hourly_fresh,
+            "hourlyInput": hourly_input,
+            "hourlyOutput": hourly_output,
+            "hourlyTotal": hourly_total,
         },
         "models": models_list,
         "days": Value::Object(days_out),

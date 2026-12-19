@@ -269,6 +269,8 @@ pub struct ParsedTranscript {
     #[serde(default)]
     pub daily_models: AHashMap<String, AHashMap<String, i64>>,
     #[serde(default)]
+    pub daily_hourly: AHashMap<String, [[i64; 4]; 24]>,
+    #[serde(default)]
     pub models: AHashMap<String, [i64; 4]>,
     #[serde(default)]
     pub tools: AHashMap<String, i64>,
@@ -330,7 +332,7 @@ impl ParsedTranscript {
 // ---------- Ultra-Fast Zero-Dependency Binary Cache Codec ----------
 
 const BIN_MAGIC: &[u8; 4] = b"THB9";
-const BIN_VERSION: u32 = 2;
+const BIN_VERSION: u32 = 3;
 
 struct BinWriter(Vec<u8>);
 
@@ -490,6 +492,24 @@ impl BinWriter {
         for (dk, dm) in &p.daily_models {
             self.str(dk);
             self.map_str_i64(dm);
+        }
+        self.u32(p.daily_hourly.len() as u32);
+        for (dk, hrs) in &p.daily_hourly {
+            self.str(dk);
+            let non_zero: u8 = hrs
+                .iter()
+                .filter(|h| h[0] != 0 || h[1] != 0 || h[2] != 0 || h[3] != 0)
+                .count() as u8;
+            self.0.push(non_zero);
+            for (hr, h) in hrs.iter().enumerate() {
+                if h[0] != 0 || h[1] != 0 || h[2] != 0 || h[3] != 0 {
+                    self.0.push(hr as u8);
+                    self.i64(h[0]);
+                    self.i64(h[1]);
+                    self.i64(h[2]);
+                    self.i64(h[3]);
+                }
+            }
         }
     }
 }
@@ -692,6 +712,26 @@ impl<'a> BinReader<'a> {
                 p.daily_models.insert(dk, dm);
             }
         }
+        if bin_ver >= 3 {
+            let dhn = self.u32()? as usize;
+            p.daily_hourly = AHashMap::with_capacity(dhn);
+            for _ in 0..dhn {
+                let dk = self.str()?;
+                let cnt = self.take(1)?[0] as usize;
+                let mut hrs = [[0i64; 4]; 24];
+                for _ in 0..cnt {
+                    let hr = self.take(1)?[0] as usize;
+                    let c = self.i64()?;
+                    let inp = self.i64()?;
+                    let ca = self.i64()?;
+                    let out = self.i64()?;
+                    if hr < 24 {
+                        hrs[hr] = [c, inp, ca, out];
+                    }
+                }
+                p.daily_hourly.insert(dk, hrs);
+            }
+        }
         Some(p)
     }
 }
@@ -714,7 +754,7 @@ pub fn decode_cache_bin(bytes: &[u8]) -> Option<AHashMap<String, std::sync::Arc<
     }
     let mut r = BinReader { buf: bytes, pos: 4 };
     let bin_ver = r.u32()?;
-    if bin_ver != 1 && bin_ver != BIN_VERSION {
+    if bin_ver != 1 && bin_ver != 2 && bin_ver != BIN_VERSION {
         return None;
     }
     let count = r.u32()? as usize;
@@ -1393,6 +1433,7 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
     let mut punchcard = [[0i64; 24]; 7];
     let mut weekly_models: AHashMap<String, AHashMap<String, i64>> = AHashMap::new();
     let mut daily_models: AHashMap<String, AHashMap<String, i64>> = AHashMap::new();
+    let mut daily_hourly: AHashMap<String, [[i64; 4]; 24]> = AHashMap::new();
     let mut models: AHashMap<String, [i64; 4]> = AHashMap::new();
     let mut tools: AHashMap<String, i64> = AHashMap::new();
     let mut mcp_servers: AHashMap<String, i64> = AHashMap::new();
@@ -1847,6 +1888,15 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         let hr = dt_v.hour as usize;
         hourly[hr] += 1;
         hourly_fresh[hr] += in_t + ou_t;
+        if hr < 24 {
+            let dh = daily_hourly
+                .entry(cached_day_str.clone())
+                .or_insert([[0i64; 4]; 24]);
+            dh[hr][0] += 1;
+            dh[hr][1] += in_t;
+            dh[hr][2] += ca_t;
+            dh[hr][3] += ou_t;
+        }
         punchcard[wd][hr] += 1;
         if wd >= 5 {
             weekend_calls += 1;
@@ -1958,6 +2008,7 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         punchcard: punchcard_sparse,
         weekly_models,
         daily_models,
+        daily_hourly,
         models,
         tools,
         mcp_servers,
