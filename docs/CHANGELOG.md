@@ -2,12 +2,12 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
-## [Unreleased]
+## [3.7.0] - 2026-12-26
 
 ### Added & Changed
-- **对话星系升级为「四纪元恒星系演化 × 7 阶绝对天体 × 子代理卫星 × 晋级诞生演出」(`observatory.js` / `planet_art.js` / `engineering.js`)**：
+- **对话星系升级为「四纪元恒星系演化 × 7 阶绝对天体 × 子代理卫星 × 晋级诞生演出」(`observatory.js` / `planet_art.js` / `engineering.js` / `aggregator.rs`)**：
   - 废除相对归一化与 ID 盲抽土星环：改由单场绝对 `fresh` Token 决定天体物理形态与真实对数尺度——`<80k 星尘微光` → `80k–300k 不规则岩质小行星 / 双尾冰彗星` → `300k–1.2M 无大气陨坑矮行星` → `1.2M–5M 类地行星` → `5M–20M 风暴气态巨星` → `20M–50M 卡西尼缝环状巨行星` → `50M+ 自发光对流伴恒星（带日珥耀斑）`。
-  - 新增四纪元星系舞台与角落天文标尺：`纪元 I · 原行星盘 (0.8 AU)`（暖橙原恒星胚胎 + 双极喷流 + 动态开普勒尘埃吸积盘 + 虚线未开拓轨）、`纪元 II · 初成行星系 (4.5 AU)`（黄白主序星 + 柯伊伯带）、`纪元 III · 巨星帝国 (18 AU)` 与 `纪元 IV · 超巨星核 (64 AU)`（蓝白高能星核 + 衍射星芒 + 双旋臂星云）；含子代理对话自动在星球与特写周围真实公转对应数量的子代理卫星；`✧ 诞生` 回放新增星子吸积冲击波、光环由内向外展开与晋级浮标。
+  - 新增四纪元星系舞台与角落天文标尺：`纪元 I · 原行星盘 (0.8 AU)`（暖橙原恒星胚胎 + 双极喷流 + 动态开普勒尘埃吸积盘 + 虚线未开拓轨）、`纪元 II · 初成行星系 (4.5 AU)`（黄白主序星 + 柯伊伯带）、`纪元 III · 巨星帝国 (18 AU)` 与 `纪元 IV · 超巨星核 (64 AU)`（蓝白高能星核 + 衍射星芒 + 双旋臂星云）；含子代理对话自动在星球与特写周围真实公转对应数量的子代理卫星；`✧ 诞生` 回放新增星子吸积冲击波、光环由内向外展开与晋级浮标；移除星系顶栏冗余筛选/着色标签页，保持单行清爽布局。
 - **全链路冷启并发化与 Electron 侧栏零空载渲染优化 (`metadata.rs` / `aggregator.rs` / `live_sessions.rs` / `scene.js` / `cash_cannon.js` / `habitat.js` / `main.js` / `layout.css` / `scenes.css`)**：
   - Rust 后端：`load_conv_meta_with_roots` 将 SQLite、目录扫描与多线程并行 `annotations/*.pbtxt` 零正则字节扫描并发执行，并新增单文件 `(mtime, size)` 缓存与 SQLite `-wal` 签名感知；`collect_heatmap_data` 将元数据、二进制缓存加载与实时运行时探针三路并发，合并扫描缓存并改为后台线程异步落盘 `transcript_cache_v11.bin`。
   - 前端渲染：`cash_cannon.js` 与 `habitat.js`（语言动物园）接入 `whenVisible` 视口懒挂载消除首屏离屏强制重排，`renderModals()` 无弹窗时短路跳过，`scene.js` 取消 1× 屏强制 1.55×–2.25× 过采样并收紧失焦/离窗休眠时间（1.2s–2.2s 即休眠让出 GPU 给对话流式吐字），收窄粘性顶栏与浮层 `backdrop-filter` 模糊半径。
