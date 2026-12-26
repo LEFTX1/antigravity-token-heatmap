@@ -169,7 +169,7 @@ export function renderBattlegroundsCard(data, ctx = {}) {
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>对话星系</span></h2>
             ${renderEyeBtn('sec-eng-convs', revealed, '星图悬停战局标题')}
-            <span class="sec-chip accent" title="高净耗对话显示为行星，其余以星光呈现。每个对话都有独立纹理 · 主指挥 ${sw.parents || 0} 场 · 子代理 ${sw.subs || 0} 个">${uiIcon('sparkles', 11)} ${totalConvsCnt} 颗对话星体${sw.subs ? ` · ${sw.subs} 子代理` : ''}</span>
+            <span class="sec-chip accent" title="按单场绝对 Token 演化为 7 阶天体（星尘 → 小行星/彗星 → 矮行星 → 类地星 → 气态巨星 → 环状巨星 → 伴恒星），子代理化作公转卫星 · 主指挥 ${sw.parents || 0} 场 · 子代理 ${sw.subs || 0} 个">${uiIcon('sparkles', 11)} ${totalConvsCnt} 颗对话星体${sw.subs ? ` · ${sw.subs} 子代理` : ''}</span>
           </div>
           <div class="head-controls">
             <div class="range-switch" data-seg-id="pile-filter" role="tablist" aria-label="星体筛选">
