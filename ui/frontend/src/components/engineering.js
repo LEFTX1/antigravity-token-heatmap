@@ -158,9 +158,6 @@ export function renderLangDnaRibbon(data, ctx = {}) {
 export function renderBattlegroundsCard(data, ctx = {}) {
   const sw = data.swarm || {};
   const revealed = isModuleRevealed(ctx?.state, 'sec-eng-convs');
-  const sum = data.summary || {};
-  const theme = ctx?.effectiveTheme === 'light' ? 'light' : 'dark';
-  const colorMode = ctx?.state?.pileColorMode === 'lifecycle' ? 'lifecycle' : ctx?.state?.pileColorMode === 'model' ? 'model' : 'cosmic';
   const totalConvsCnt=worldCount(data);
   const isTheater=Boolean(ctx?.state?.battleExpanded);
   return `
@@ -170,17 +167,6 @@ export function renderBattlegroundsCard(data, ctx = {}) {
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>对话星系</span></h2>
             ${renderEyeBtn('sec-eng-convs', revealed, '星图悬停战局标题')}
             <span class="sec-chip accent" title="按单场绝对 Token 演化为 7 阶天体（星尘 → 小行星/彗星 → 矮行星 → 类地星 → 气态巨星 → 环状巨星 → 伴恒星），子代理化作公转卫星 · 主指挥 ${sw.parents || 0} 场 · 子代理 ${sw.subs || 0} 个">${uiIcon('sparkles', 11)} ${totalConvsCnt} 颗对话星体${sw.subs ? ` · ${sw.subs} 子代理` : ''}</span>
-          </div>
-          <div class="head-controls">
-            <div class="range-switch" data-seg-id="pile-filter" role="tablist" aria-label="星体筛选">
-              ${[['all', '全部'], ['heavy', '500K+'], ['subagents', '含子代理'], ['starred', '星标']].map(([fk, fl]) => `<button type="button" class="range-btn ${(ctx?.state?.pileFilter || 'all') === fk ? 'active' : ''}" role="tab" aria-selected="${(ctx?.state?.pileFilter || 'all') === fk ? 'true' : 'false'}" data-pile-filter="${fk}">${fl}</button>`).join('')}
-            </div>
-            <button type="button" class="mini-jump ${ctx?.state?.starLabels ? 'is-active' : ''}" data-toggle-star-labels="1" title="切换显示 Top 10 行星常驻星名标签">标签${ctx?.state?.starLabels ? '10' : '5'}</button>
-            <div class="range-switch" data-seg-id="pile-color" role="tablist" aria-label="星海着色模式">
-              <button type="button" class="range-btn ${colorMode === 'cosmic' ? 'active' : ''}" role="tab" aria-selected="${colorMode === 'cosmic' ? 'true' : 'false'}" data-pile-color="cosmic">行星原色</button>
-              <button type="button" class="range-btn ${colorMode === 'model' ? 'active' : ''}" role="tab" aria-selected="${colorMode === 'model' ? 'true' : 'false'}" data-pile-color="model">按模型</button>
-              <button type="button" class="range-btn ${colorMode === 'lifecycle' ? 'active' : ''}" role="tab" aria-selected="${colorMode === 'lifecycle' ? 'true' : 'false'}" data-pile-color="lifecycle">按状态</button>
-            </div>
           </div>
         </div>
         <div class="eng-convs-body is-panoramic">

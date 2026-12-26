@@ -1118,7 +1118,7 @@ function bindBattlegroundsEvents(wrap, data, { playDrop = false } = {}) {
     state,
     effectiveTheme: resolveEffectiveTheme(),
     selectedId: state.liveSelectedId || data?.liveSessions?.selectedId || '',
-    colorMode: state.pileColorMode === 'lifecycle' ? 'lifecycle' : state.pileColorMode === 'model' ? 'model' : 'cosmic',
+    colorMode: 'cosmic',
     onSelectConv: (cid) => {
       state.liveSelectedId = cid;
       _battlePileCtrl?.setSelectedId?.(cid || '', { pulse: false });
@@ -1126,36 +1126,6 @@ function bindBattlegroundsEvents(wrap, data, { playDrop = false } = {}) {
     onOpenConv: (cid, rev) => openConvDetail(data, cid, { revealed: rev }),
     playDrop,
     onDropPlayed: () => { _playedPileDropSeq = state.pileDropSeq; },
-  });
-  wrap.querySelectorAll('[data-pile-color]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const rawMode = btn.getAttribute('data-pile-color');
-      const mode = rawMode === 'lifecycle' ? 'lifecycle' : rawMode === 'model' ? 'model' : 'cosmic';
-      if (mode === (state.pileColorMode || 'cosmic')) return;
-      state.pileColorMode = mode;
-      const sw = btn.closest('[data-seg-id]');
-      if (sw) {
-        sw.querySelectorAll('[data-pile-color]').forEach((b) => {
-          b.classList.toggle('active', b === btn);
-          b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-        });
-        syncSlidingIndicator(sw);
-      }
-      _battlePileCtrl?.setColorMode?.(mode);
-    });
-  });
-  wrap.querySelectorAll('[data-pile-filter]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const f = btn.getAttribute('data-pile-filter') || 'all';
-      if (f === state.pileFilter) return;
-      state.pileFilter = f;
-      _MOD_RENDERERS['sec-eng-convs'](data);
-    });
-  });
-  wrap.querySelector('[data-toggle-star-labels]')?.addEventListener('click', () => {
-    state.starLabels = !state.starLabels;
-    persistExtPrefs({ star_labels: state.starLabels });
-    _MOD_RENDERERS['sec-eng-convs'](data);
   });
 }
 

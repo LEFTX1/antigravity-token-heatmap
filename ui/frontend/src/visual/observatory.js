@@ -129,9 +129,19 @@ function conversations(data){
     if(!Array.isArray(arr))continue;
     for(const it of arr){
       const id=String(it?.id||'');
-      if(!/^[A-Za-z0-9_-]{6,64}$/.test(id)||byId.has(id))continue;
-      byId.set(id,it);
+      if(!/^[A-Za-z0-9_-]{6,64}$/.test(id))continue;
+      const prev=byId.get(id);
+      if(!prev){
+        byId.set(id,it);
+      }else if(Number(it.subConvsCount||0)>Number(prev.subConvsCount||0)){
+        byId.set(id,{...prev,subConvsCount:Number(it.subConvsCount)});
+      }
     }
+  }
+  for(const tp of data.swarm?.topParents||[]){
+    const id=String(tp?.id||''),cnt=Number(tp?.children||0);
+    const prev=byId.get(id);
+    if(prev&&cnt>Number(prev.subConvsCount||0))byId.set(id,{...prev,subConvsCount:cnt});
   }
   if(byId.size<data.summary?.mainConvs){
     for(const day of Object.values(data.days||{})){
@@ -606,21 +616,14 @@ function drawSubagentMoons(c, p, x, y, r, clock, frontPass) {
   c.restore();
 }
 
-export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSelectConv,onOpenConv,playDrop,onDropPlayed}={}){
+export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode='cosmic',onSelectConv,onOpenConv,playDrop,onDropPlayed}={}){
 
   const canvas=scope?.querySelector('[data-battle-pile]');
   if(!canvas)return;
-  const c=canvas.getContext('2d',{alpha:false}),stage=canvas.parentNode,rawItems=worlds(data);
+  const c=canvas.getContext('2d',{alpha:false}),stage=canvas.parentNode,items=worlds(data);
   const starredSet = new Set(Object.keys(state?.starredConvs || data?.prefs?.starredConvs || {}));
-  const pileFilter = state?.pileFilter || 'all';
-  const items = rawItems.filter((p) => {
-    if (pileFilter === 'heavy') return Number(p.maxCtx || 0) >= 500000;
-    if (pileFilter === 'subagents') return Number(p.subConvsCount || 0) > 0;
-    if (pileFilter === 'starred') return starredSet.has(p.id);
-    return true;
-  });
-  const totalFreshAll = Number(data?.summary?.totalFresh || 0) || rawItems.reduce((s, p) => s + p.fresh, 0);
-  const peakAll = rawItems[0]?.fresh || 0;
+  const totalFreshAll = Number(data?.summary?.totalFresh || 0) || items.reduce((s, p) => s + p.fresh, 0);
+  const peakAll = items[0]?.fresh || 0;
   const era = resolveGalaxyEra(totalFreshAll, peakAll);
 
   const showAllTopLabels = Boolean(state?.starLabels);

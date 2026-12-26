@@ -2977,21 +2977,25 @@ pub fn collect_heatmap_data_with_roots(
         .filter_map(|r| {
             let cid = r.get("id").and_then(|v| v.as_str())?;
             let det = conv_detail_raw.get(cid)?;
-            Some(json!({
-                "id": cid,
-                "title": r["title"],
-                "workspace": r["workspace"],
-                "lifecycle": r.get("lifecycle").and_then(|v| v.as_str()).unwrap_or("active"),
-                "calls": r["calls"],
-                "fresh": r["fresh"],
-                "topModel": r["topModel"],
-                "maxCtx": r["maxCtx"],
-                "workDomainKey": r.get("workDomainKey").and_then(|v| v.as_str()).unwrap_or(""),
-                "workDomainLabel": r.get("workDomainLabel").and_then(|v| v.as_str()).unwrap_or(""),
-                "workDomainColor": r.get("workDomainColor").and_then(|v| v.as_str()).unwrap_or(""),
-                "firstDate": det.get("firstDate").and_then(|v| v.as_str()).unwrap_or(""),
-                "lastDate": det.get("lastDate").and_then(|v| v.as_str()).unwrap_or(""),
-            }))
+            let subs = r.get("subConvsCount").and_then(|v| v.as_i64()).unwrap_or(0);
+            let mut obj = serde_json::Map::new();
+            obj.insert("id".into(), json!(cid));
+            obj.insert("title".into(), r["title"].clone());
+            obj.insert("workspace".into(), r["workspace"].clone());
+            obj.insert("lifecycle".into(), json!(r.get("lifecycle").and_then(|v| v.as_str()).unwrap_or("active")));
+            obj.insert("calls".into(), r["calls"].clone());
+            obj.insert("fresh".into(), r["fresh"].clone());
+            obj.insert("topModel".into(), r["topModel"].clone());
+            obj.insert("maxCtx".into(), r["maxCtx"].clone());
+            if subs > 0 {
+                obj.insert("subConvsCount".into(), json!(subs));
+            }
+            obj.insert("workDomainKey".into(), json!(r.get("workDomainKey").and_then(|v| v.as_str()).unwrap_or("")));
+            obj.insert("workDomainLabel".into(), json!(r.get("workDomainLabel").and_then(|v| v.as_str()).unwrap_or("")));
+            obj.insert("workDomainColor".into(), json!(r.get("workDomainColor").and_then(|v| v.as_str()).unwrap_or("")));
+            obj.insert("firstDate".into(), json!(det.get("firstDate").and_then(|v| v.as_str()).unwrap_or("")));
+            obj.insert("lastDate".into(), json!(det.get("lastDate").and_then(|v| v.as_str()).unwrap_or("")));
+            Some(Value::Object(obj))
         })
         .collect();
 
