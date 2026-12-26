@@ -6,7 +6,10 @@ use crate::flipbook_html::save_and_open_flipbook;
 use crate::live_sessions::{
     collect_live_sessions_filtered, get_single_session_curve_with_roots,
 };
-use crate::storage::{get_data_dir, mtime_f64, plugin_root, save_ui_prefs, val_to_i64};
+use crate::storage::{
+    cache_file_bytes, get_data_dir, invalidate_and_rebuild_cache, load_ui_prefs, mtime_f64,
+    plugin_root, reset_ui_prefs, save_ui_prefs, save_ui_prefs_ext, val_to_i64,
+};
 use crate::updater::{apply_plugin_update, boot_version, check_plugin_update};
 use crate::weather::handle_world_weather;
 use base64::Engine;
@@ -19,13 +22,18 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use std::sync::Mutex;
+
 const PROTOCOL_VERSION: &str = "2025-11-25";
+const FIG_MESH_B64: &str = include_str!("assets/fig_mesh.b64");
+const RELIEF_B64: &str = include_str!("assets/relief.b64");
 
 struct ServerCtx {
     data_dir: PathBuf,
     ui_html_path: PathBuf,
     app_uri: String,
     server_version: String,
+    ui_cache: Mutex<Option<(f64, u64, String)>>,
 }
 
 impl ServerCtx {
@@ -42,7 +50,26 @@ impl ServerCtx {
             ui_html_path,
             app_uri,
             server_version,
+            ui_cache: Mutex::new(None),
         }
+    }
+
+    fn read_ui_html_cached(&self) -> Result<String, std::io::Error> {
+        let meta = fs::metadata(&self.ui_html_path)?;
+        let mt = mtime_f64(&meta);
+        let sz = meta.len();
+        if let Ok(g) = self.ui_cache.lock() {
+            if let Some((cmt, csz, ref html)) = *g {
+                if (cmt - mt).abs() < 1e-3 && csz == sz {
+                    return Ok(html.clone());
+                }
+            }
+        }
+        let html = fs::read_to_string(&self.ui_html_path)?;
+        if let Ok(mut g) = self.ui_cache.lock() {
+            *g = Some((mt, sz, html.clone()));
+        }
+        Ok(html)
     }
 
     fn stamp_version(&self, mut data: Value) -> Value {
@@ -53,6 +80,26 @@ impl ServerCtx {
         }
         data
     }
+}
+
+fn compact_heatmap_payload(mut data: Value) -> Value {
+    // Keep top 20 convDetails for instant first-open while preserving full convIndex for lazy fetch (#37)
+    if let Some(obj) = data.as_object_mut() {
+        let mut keep_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+        if let Some(Value::Array(top)) = obj.get("topConvs") {
+            for item in top.iter().take(20) {
+                if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                    keep_ids.insert(id.to_string());
+                }
+            }
+        }
+        if let Some(Value::Object(det)) = obj.get_mut("convDetails") {
+            if det.len() > 24 {
+                det.retain(|k, _| keep_ids.contains(k));
+            }
+        }
+    }
+    data
 }
 
 fn fmt_summary(data: &Value) -> String {
@@ -109,15 +156,20 @@ fn tool_ok(text: String, structured: Value) -> Value {
     })
 }
 
-fn tool_err(text: String, structured: Option<Value>) -> Value {
-    let mut out = json!({
-        "content": [{"type": "text", "text": text}],
-        "isError": true,
-    });
-    if let Some(sc) = structured {
-        out.as_object_mut().unwrap().insert("structuredContent".into(), sc);
+fn tool_err_code(code: &str, text: String, structured: Option<Value>) -> Value {
+    let mut sc = structured.unwrap_or_else(|| json!({}));
+    if let Some(o) = sc.as_object_mut() {
+        o.entry("error_code".to_string()).or_insert_with(|| json!(code));
     }
-    out
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": sc,
+        "isError": true,
+    })
+}
+
+fn tool_err(text: String, structured: Option<Value>) -> Value {
+    tool_err_code("TOOL_ERROR", text, structured)
 }
 
 fn tools_list(ctx: &ServerCtx) -> Value {
@@ -215,7 +267,19 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                         "collapsed_sections": {"type": ["array", "null"], "items": {"type": "string"}},
                         "pinned_badges": {"type": ["array", "null"], "items": {"type": "string"}},
                         "project_tags": {"type": ["object", "null"], "additionalProperties": {"type": "string"}},
-                        "conv_tags": {"type": ["object", "null"], "additionalProperties": {"type": "string"}}
+                        "conv_tags": {"type": ["object", "null"], "additionalProperties": {"type": "string"}},
+                        "offline_lock": {"type": ["boolean", "null"]},
+                        "privacy_all": {"type": ["boolean", "null"]},
+                        "hud_dodge": {"type": ["boolean", "null"]},
+                        "view_preset": {"type": ["string", "null"]},
+                        "hm_palette": {"type": ["string", "null"]},
+                        "currency": {"type": ["string", "null"]},
+                        "cny_rate": {"type": ["number", "null"]},
+                        "unit_style": {"type": ["string", "null"]},
+                        "ticker_fun": {"type": ["boolean", "null"]},
+                        "star_labels": {"type": ["boolean", "null"]},
+                        "stage_heights": {"type": ["object", "null"]},
+                        "starred_convs": {"type": ["object", "null"]}
                     }
                 },
                 "_meta": app_only,
@@ -292,6 +356,60 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                         "force": {"type": "boolean", "default": false},
                         "clear": {"type": "boolean", "default": false}
                     }
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "search_local_places",
+                "title": "离线搜索中国行政区划坐标",
+                "description": "使用内置 Rust 离线地名库检索省市区坐标（零前端包体积、零外网）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "partial": {"type": "boolean", "default": false}
+                    },
+                    "required": ["query"]
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "get_visual_assets",
+                "title": "按需获取高清视觉几何资源",
+                "description": "供前端按需读取世界树 3D 网格与行星地形贴图（纯本地零外网）。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "asset": {"type": "string"}
+                    },
+                    "required": ["asset"]
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "save_text_export",
+                "title": "导出 Markdown/CSV/JSON 战报文件",
+                "description": "将前端生成的战报保存至用户下载或报表目录。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "filename": {"type": "string"},
+                        "content": {"type": "string"}
+                    },
+                    "required": ["filename", "content"]
+                },
+                "_meta": app_only,
+            },
+            {
+                "name": "manage_cache",
+                "title": "数据体检、重建缓存与重置偏好",
+                "description": "查看本地缓存大小与日志根路径，或触发重建缓存 / 重置 UI 偏好。",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string"}
+                    },
+                    "required": ["action"]
                 },
                 "_meta": app_only,
             }
@@ -480,7 +598,7 @@ fn opt_str_map(args: &Value, key: &str) -> Option<HashMap<String, String>> {
 fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
     match name {
         "open_token_heatmap" => {
-            let data = ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), 0, true));
+            let data = compact_heatmap_payload(ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), 0, true)));
             tool_ok(fmt_summary(&data), data)
         }
         "get_heatmap_data" => {
@@ -488,7 +606,9 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 .get("window_days")
                 .and_then(val_to_i64)
                 .unwrap_or(0);
-            let data = ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), wdays, true));
+            let compact = args.get("compact").and_then(|v| v.as_bool()).unwrap_or(true);
+            let raw = ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), wdays, true));
+            let data = if compact { compact_heatmap_payload(raw) } else { raw };
             tool_ok(fmt_summary(&data), data)
         }
         "get_session_detail" => {
@@ -498,7 +618,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                     let title = det.get("title").and_then(|v| v.as_str()).unwrap_or(cid);
                     tool_ok(format!("已加载：{title}"), det)
                 }
-                None => tool_err("未找到对应对话明细".to_string(), None),
+                None => tool_err_code("CONV_NOT_FOUND", "未找到对应对话明细".to_string(), None),
             }
         }
         "get_live_sessions" => {
@@ -578,7 +698,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
             let pinned_badges = opt_str_vec(args, "pinned_badges");
             let project_tags = opt_str_map(args, "project_tags");
             let conv_tags = opt_str_map(args, "conv_tags");
-            let prefs = save_ui_prefs(
+            let _ = save_ui_prefs(
                 Some(&ctx.data_dir),
                 granularity,
                 theme_mode,
@@ -589,6 +709,7 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 project_tags.as_ref(),
                 conv_tags.as_ref(),
             );
+            let prefs = save_ui_prefs_ext(Some(&ctx.data_dir), args);
             let g = prefs.get("granularity").and_then(|v| v.as_i64()).unwrap_or(50);
             let tm = prefs
                 .get("themeMode")
@@ -695,7 +816,119 @@ fn handle_tool_call(ctx: &ServerCtx, name: &str, args: &Value) -> Value {
                 .unwrap_or("模拟");
             tool_ok(format!("天气同步：{city} · {kind}"), res)
         }
-        _ => tool_err(format!("Unknown tool: {name}"), None),
+        "search_local_places" => {
+            let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+            let partial = args.get("partial").and_then(|v| v.as_bool()).unwrap_or(false);
+            let hits = crate::places::search_local_places(q, partial);
+            let unusable = crate::places::is_unusable_province_label(q);
+            let has_admin = crate::places::has_known_admin_prefix(q);
+            tool_ok(
+                format!("离线匹配 {} 处", hits.len()),
+                json!({
+                    "ok": true,
+                    "matches": hits,
+                    "unusableProvince": unusable,
+                    "hasAdminPrefix": has_admin,
+                }),
+            )
+        }
+        "get_visual_assets" => {
+            let asset = args.get("asset").and_then(|v| v.as_str()).unwrap_or("");
+            match asset {
+                "fig_mesh" => tool_ok("fig_mesh loaded".to_string(), json!({"ok": true, "asset": "fig_mesh", "b64": FIG_MESH_B64.trim()})),
+                "relief" => tool_ok("relief loaded".to_string(), json!({"ok": true, "asset": "relief", "b64": RELIEF_B64.trim()})),
+                _ => tool_err_code("INVALID_INPUT", format!("Unknown asset: {asset}"), None),
+            }
+        }
+        "save_text_export" => {
+            let raw_name = args.get("filename").and_then(|v| v.as_str()).unwrap_or("token-heatmap-report.md");
+            let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            if content.len() > 16 * 1024 * 1024 {
+                return tool_err_code("INVALID_INPUT", "导出文件体积超出限制".to_string(), None);
+            }
+            let safe_name: String = raw_name
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                .collect();
+            let valid_ext = safe_name.ends_with(".md") || safe_name.ends_with(".csv") || safe_name.ends_with(".json");
+            let final_name = if safe_name.is_empty() || !valid_ext {
+                format!("token-heatmap-{}.md", Local::now().format("%Y%m%d-%H%M%S"))
+            } else {
+                safe_name
+            };
+            let out_dir = ctx.data_dir.join("reports");
+            if let Err(e) = fs::create_dir_all(&out_dir) {
+                return tool_err_code("CACHE_READ_FAIL", format!("创建导出目录失败：{e}"), None);
+            }
+            let out_path = out_dir.join(&final_name);
+            if let Err(e) = fs::write(&out_path, content.as_bytes()) {
+                return tool_err_code("CACHE_READ_FAIL", format!("写入导出文件失败：{e}"), None);
+            }
+            let fp = out_path.to_string_lossy().to_string();
+            tool_ok(
+                format!("已导出：{fp}"),
+                json!({"ok": true, "filePath": fp, "bytes": content.len()}),
+            )
+        }
+        "manage_cache" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("diagnostics");
+            match action {
+                "rebuild" => {
+                    invalidate_and_rebuild_cache(Some(&ctx.data_dir));
+                    let data = compact_heatmap_payload(ctx.stamp_version(collect_heatmap_data(Some(&ctx.data_dir), 0, true)));
+                    tool_ok("已强制重建缓存".to_string(), json!({"ok": true, "action": "rebuild", "data": data}))
+                }
+                "reset_prefs" => {
+                    let prefs = reset_ui_prefs(Some(&ctx.data_dir));
+                    tool_ok("已重置全部 UI 偏好".to_string(), json!({"ok": true, "action": "reset_prefs", "prefs": prefs}))
+                }
+                "open_reports" => {
+                    let out_dir = ctx.data_dir.join("reports");
+                    let _ = fs::create_dir_all(&out_dir);
+                    #[cfg(windows)]
+                    {
+                        let _ = Command::new("explorer").arg(&out_dir).spawn();
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        let _ = Command::new("open").arg(&out_dir).spawn();
+                    }
+                    #[cfg(all(unix, not(target_os = "macos")))]
+                    {
+                        let _ = Command::new("xdg-open").arg(&out_dir).spawn();
+                    }
+                    tool_ok(
+                        format!("已打开报表目录：{}", out_dir.display()),
+                        json!({"ok": true, "path": out_dir.to_string_lossy().to_string()}),
+                    )
+                }
+                _ => {
+                    let prefs = load_ui_prefs(Some(&ctx.data_dir));
+                    let html_bytes = fs::metadata(&ctx.ui_html_path).map(|m| m.len()).unwrap_or(0);
+                    let roots: Vec<String> = default_app_data_roots().iter().map(|r| r.to_string_lossy().to_string()).collect();
+                    let (parse_ms, tz_min) = crate::storage::mem_cache()
+                        .lock()
+                        .map(|g| (g.last_parse_ms, g.last_tz_offset_min))
+                        .unwrap_or((0.0, 0));
+                    tool_ok(
+                        "已读取诊断信息".to_string(),
+                        json!({
+                            "ok": true,
+                            "action": "diagnostics",
+                            "roots": roots,
+                            "dataDir": ctx.data_dir.to_string_lossy().to_string(),
+                            "cacheBytes": cache_file_bytes(Some(&ctx.data_dir)),
+                            "appHtmlBytes": html_bytes,
+                            "lastParseMs": parse_ms,
+                            "tzOffsetMin": tz_min,
+                            "offlineLock": prefs.get("offlineLock").cloned().unwrap_or(json!(false)),
+                            "version": ctx.server_version,
+                        }),
+                    )
+                }
+            }
+        }
+        _ => tool_err_code("UNKNOWN_TOOL", format!("Unknown tool: {name}"), None),
     }
 }
 
@@ -768,7 +1001,7 @@ fn dispatch_request(ctx: &ServerCtx, msg: &Value) -> Option<Value> {
         "resources/read" => {
             let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
             if uri == ctx.app_uri || uri.starts_with("ui://token-heatmap/app") {
-                match fs::read_to_string(&ctx.ui_html_path) {
+                match ctx.read_ui_html_cached() {
                     Ok(html) => json!({
                         "jsonrpc": "2.0",
                         "id": id_val,

@@ -27,8 +27,17 @@ pub fn discover_transcripts(roots: &[PathBuf]) -> HashMap<String, (PathBuf, f64,
     if use_ttl {
         if let Ok(g) = mem_cache().lock() {
             if let Some((ts, cached)) = g.discover_cache.get(roots) {
-                if now_m.duration_since(*ts) < Duration::from_secs_f64(2.5) {
+                if now_m.duration_since(*ts) < Duration::from_secs_f64(4.0) {
                     return cached.clone();
+                }
+            }
+            if let Some((ts, list, _, _)) = g.scan_agg_cache.get(roots) {
+                if now_m.duration_since(*ts) < Duration::from_secs_f64(4.0) {
+                    let mut found = HashMap::with_capacity(list.len());
+                    for (cid, fp, mt, sz) in list {
+                        found.insert(cid.clone(), (fp.clone(), *mt, *sz));
+                    }
+                    return found;
                 }
             }
         }
@@ -338,6 +347,13 @@ fn row_from_raw_curve(
         "ctxBirth": ctx_birth,
         "sparkCum": spark_cum,
         "sparkCtx": spark_ctx,
+        "lastActivity": if raw_main.last_activity.is_empty() { "work" } else { raw_main.last_activity.as_str() },
+        "lastToolName": raw_main.last_tool,
+        "recentActs": raw_main.recent_acts,
+        "recentErrorStreak": raw_main.recent_error_streak,
+        "totalErrors": raw_main.total_errors,
+        "recentCompacted": raw_main.recent_compacted,
+        "recentHeavyInput": raw_main.recent_heavy_input,
         "_needsSpark": false,
     })
 }
@@ -548,6 +564,13 @@ fn quick_row_from_disk_cache(
         "ctxBirth": 0,
         "sparkCum": [],
         "sparkCtx": [],
+        "lastActivity": "work",
+        "lastToolName": "",
+        "recentActs": [],
+        "recentErrorStreak": 0,
+        "totalErrors": parsed.error_events,
+        "recentCompacted": false,
+        "recentHeavyInput": false,
         "_needsSpark": true,
         "_hasLiveCtx": snap_ctx > 0,
     }))
@@ -844,6 +867,13 @@ pub fn collect_live_sessions_filtered(
                         } else {
                             json!([0, 0])
                         },
+                        "lastActivity": "think",
+                        "lastToolName": "",
+                        "recentActs": ["think"],
+                        "recentErrorStreak": 0,
+                        "totalErrors": 0,
+                        "recentCompacted": false,
+                        "recentHeavyInput": live_ctx >= 25_000,
                         "_needsSpark": false,
                     }));
                 }
@@ -1002,7 +1032,7 @@ pub fn collect_live_sessions_filtered(
         let ctx_max = row_i64(r, "ctxMax");
         let fallback_surge = row_i64(r, "maxSurge");
         let sc_key = format!(
-            "v2|{cid}|{st_mtime}|{st_size}|{ctx_cur}|{ctx_max}|{has_live_ctx}"
+            "v3|{cid}|{st_mtime}|{st_size}|{ctx_cur}|{ctx_max}|{has_live_ctx}"
         );
         let hit_patch = if let Ok(g) = mem_cache().lock() {
             g.spark_cache.get(&sc_key).cloned()
@@ -1058,6 +1088,16 @@ pub fn collect_live_sessions_filtered(
                 json!(if live_r != 0 { live_r } else { avg_r }),
             );
             patch.insert("maxSurge".into(), json!(m_surge));
+            patch.insert(
+                "lastActivity".into(),
+                json!(if raw_m.last_activity.is_empty() { "work" } else { raw_m.last_activity.as_str() }),
+            );
+            patch.insert("lastToolName".into(), json!(raw_m.last_tool));
+            patch.insert("recentActs".into(), json!(raw_m.recent_acts));
+            patch.insert("recentErrorStreak".into(), json!(raw_m.recent_error_streak));
+            patch.insert("totalErrors".into(), json!(raw_m.total_errors));
+            patch.insert("recentCompacted".into(), json!(raw_m.recent_compacted));
+            patch.insert("recentHeavyInput".into(), json!(raw_m.recent_heavy_input));
             if raw_m.birth_ts > 0.0 {
                 patch.insert("birthTs".into(), json!(round_dp(raw_m.birth_ts, 2)));
             }

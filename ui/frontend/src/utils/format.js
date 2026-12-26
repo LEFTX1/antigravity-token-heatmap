@@ -145,12 +145,35 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-export function fmtNum(n) {
+let _unitStyle = 'intl';
+export function setUnitStyle(style) {
+  _unitStyle = style === 'zh' ? 'zh' : 'intl';
+}
+export function getUnitStyle() {
+  return _unitStyle;
+}
+
+export function fmtNum(n, styleOverride) {
   const v = Number(n || 0);
+  const st = styleOverride || _unitStyle;
+  if (st === 'zh') {
+    if (Math.abs(v) >= 100_000_000) return `${(v / 100_000_000).toFixed(2)}亿`;
+    if (Math.abs(v) >= 10_000) return `${(v / 10_000).toFixed(v >= 1_000_000 ? 1 : 2)}万`;
+    return Math.round(v).toLocaleString();
+  }
   if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(2)}B`;
   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
   if (v >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
   return String(v);
+}
+
+export function fmtMoney(usdVal, currency = 'USD', rate = 7.25) {
+  const v = Math.max(0, Number(usdVal || 0));
+  if (currency === 'CNY') {
+    const cny = v * (Number(rate) || 7.25);
+    return `¥${cny >= 1000 ? fmtNum(Math.round(cny)) : cny.toFixed(cny >= 10 ? 0 : 2)}`;
+  }
+  return `$${v >= 1000 ? fmtNum(Math.round(v)) : v.toFixed(v >= 10 ? 0 : 2)}`;
 }
 
 export function parseLocalDate(yyyyMmDd) {

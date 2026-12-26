@@ -49,12 +49,20 @@ pub fn model_labels() -> &'static HashMap<&'static str, &'static str> {
             ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
             ("gemini-4-neon", "Gemini 4 Neon"),
             ("gemini-4-argon", "Gemini 4 Argon"),
+            ("gemini-4-carbon", "Gemini 4 Carbon"),
+            ("gemini-4-helium", "Gemini 4 Helium"),
             ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+            ("gemini-2.5-pro", "Gemini 2.5 Pro"),
+            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
             ("gemini-flash-worker-agy", "Gemini Flash Worker"),
             ("orchestrator-neon", "Orchestrator (Neon)"),
+            ("orchestrator-carbon", "Orchestrator (Carbon)"),
             ("claude-opus-5-5", "Claude Opus 5.5"),
+            ("claude-opus-4-6", "Claude Opus 4.6"),
+            ("claude-opus-4-5", "Claude Opus 4.5"),
             ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
             ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+            ("claude-haiku-4-5", "Claude Haiku 4.5"),
         ])
     })
 }
@@ -139,11 +147,19 @@ pub const DEFAULT_PRICING_PER_M: (f64, f64, f64) = (1.50, 0.20, 8.00);
 
 pub fn model_pricing_per_m(canon_id: &str) -> (f64, f64, f64) {
     match canon_id {
-        "claude-opus-5-5" => (15.0, 1.50, 75.0),
+        "claude-opus-5-5" | "claude-opus-4-6" | "claude-opus-4-5" => (15.0, 1.50, 75.0),
         "claude-sonnet-5-5" | "claude-sonnet-4-6" => (3.0, 0.30, 15.0),
-        "gemini-4-hydrogen" | "gemini-4-neon" => (1.25, 0.31, 10.0),
-        "orchestrator-neon" => (2.00, 0.25, 10.0),
-        "gemini-4-argon" | "gemini-3.8-flash" | "gemini-flash-worker-agy" => (0.30, 0.075, 2.50),
+        "claude-haiku-4-5" => (0.80, 0.08, 4.00),
+        "gemini-4-hydrogen" | "gemini-4-neon" | "gemini-4-carbon" | "gemini-4-helium" | "gemini-2.5-pro" => (1.25, 0.31, 10.0),
+        "orchestrator-neon" | "orchestrator-carbon" => (2.00, 0.25, 10.0),
+        "gemini-4-argon" | "gemini-3.8-flash" | "gemini-2.5-flash" | "gemini-flash-worker-agy" => (0.30, 0.075, 2.50),
+        id if id.contains("opus") => (15.0, 1.50, 75.0),
+        id if id.contains("sonnet") => (3.0, 0.30, 15.0),
+        id if id.contains("haiku") => (0.80, 0.08, 4.00),
+        id if id.contains("flash-lite") => (0.10, 0.025, 0.40),
+        id if id.contains("flash") || id.contains("argon") => (0.30, 0.075, 2.50),
+        id if id.contains("orchestrator") => (2.00, 0.25, 10.0),
+        id if id.contains("gemini") || id.contains("neon") || id.contains("carbon") || id.contains("helium") || id.contains("hydrogen") => (1.25, 0.31, 10.0),
         _ => DEFAULT_PRICING_PER_M,
     }
 }
@@ -198,6 +214,12 @@ pub fn tool_label(name: &str) -> &str {
         "ask_question" => "需求澄清",
         "search_marketplace" => "插件检索",
         "read_url_content" => "网页精读",
+        "run_workflow" => "工作流编排",
+        "swarm" => "蜂群协作",
+        "define_subagent" => "定义子代理",
+        "list_resources" => "MCP 资源清单",
+        "read_resource" => "MCP 资源读取",
+        "list_plugin_accounts" => "插件账号查询",
         _ => name,
     }
 }

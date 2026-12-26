@@ -36,11 +36,15 @@ pub struct CachedManifestSignals {
 #[derive(Default)]
 pub struct MemCache {
     pub disk_by_dir: HashMap<PathBuf, Arc<DiskCacheMap>>,
-    pub meta_by_roots: HashMap<Vec<PathBuf>, (Vec<(f64, f64, f64)>, ConvMeta)>,
+    pub meta_by_roots: HashMap<Vec<PathBuf>, (Vec<(f64, f64, u64, f64, f64)>, ConvMeta)>,
+    pub annot_file_cache: HashMap<PathBuf, (f64, u64, bool, Option<String>)>,
     pub dir_mf_v2: HashMap<PathBuf, CachedManifestSignals>,
     pub dir_mf_loaded_dirs: HashSet<PathBuf>,
     pub dir_mf_dirty: bool,
-    pub dir_exists: AHashMap<String, bool>,
+    pub dir_exists: AHashMap<String, (Instant, bool)>,
+    pub last_disk_flush: Option<Instant>,
+    pub last_parse_ms: f64,
+    pub last_tz_offset_min: i32,
     pub raw_curve_files: HashMap<PathBuf, RawCurveFile>,
     pub raw_curve_lru: Vec<PathBuf>,
     pub spark_cache: HashMap<String, Value>,
@@ -359,13 +363,16 @@ pub fn save_disk_cache(data_dir: Option<&Path>, cache: &DiskCacheMap) {
         Some((growth_key(path, item), json!(growth)))
     }).collect();
     atomic_write_json(&dd.join(GROWTH_FILE), &Value::Object(index), false);
-    for old_v in 2..CACHE_VERSION {
+    for old_v in 1..CACHE_VERSION {
         for ext in ["json", "bin"] {
             let old_p = dd.join(format!("transcript_cache_v{old_v}.{ext}"));
             if old_p.exists() {
                 let _ = fs::remove_file(old_p);
             }
         }
+    }
+    if let Ok(mut g) = mem_cache().lock() {
+        g.last_disk_flush = Some(Instant::now());
     }
 }
 
@@ -517,6 +524,31 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
             let pt = normalize_project_tags_val(raw.get("projectTags"), 120);
             let ct = normalize_project_tags_val(raw.get("convTags"), 120);
             let wl = normalize_weather_location_val(raw.get("weatherLocation"));
+            let offline_lock = raw.get("offlineLock").and_then(|v| v.as_bool()).unwrap_or(false);
+            let privacy_all = raw.get("privacyAll").and_then(|v| v.as_bool()).unwrap_or(false);
+            let hud_dodge = raw.get("hudDodge").and_then(|v| v.as_bool()).unwrap_or(true);
+            let view_preset = match raw.get("viewPreset").and_then(|v| v.as_str()).unwrap_or("full") {
+                "compact" | "full" => raw.get("viewPreset").and_then(|v| v.as_str()).unwrap_or("full"),
+                _ => "full",
+            };
+            let hm_palette = match raw.get("hmPalette").and_then(|v| v.as_str()).unwrap_or("aurora") {
+                "aurora" | "ocean" | "amber" | "viridis" => raw.get("hmPalette").and_then(|v| v.as_str()).unwrap_or("aurora"),
+                _ => "aurora",
+            };
+            let currency = match raw.get("currency").and_then(|v| v.as_str()).unwrap_or("USD") {
+                "USD" | "CNY" => raw.get("currency").and_then(|v| v.as_str()).unwrap_or("USD"),
+                _ => "USD",
+            };
+            let cny_rate = raw.get("cnyRate").and_then(|v| v.as_f64()).filter(|x| x.is_finite() && *x > 1.0 && *x < 20.0).unwrap_or(7.25);
+            let unit_style = match raw.get("unitStyle").and_then(|v| v.as_str()).unwrap_or("intl") {
+                "intl" | "zh" => raw.get("unitStyle").and_then(|v| v.as_str()).unwrap_or("intl"),
+                _ => "intl",
+            };
+            let ticker_fun = raw.get("tickerFun").and_then(|v| v.as_bool()).unwrap_or(false);
+            let star_labels = raw.get("starLabels").and_then(|v| v.as_bool()).unwrap_or(false);
+            let stage_heights = raw.get("stageHeights").filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
+            let starred_convs = normalize_project_tags_val(raw.get("starredConvs"), 200);
+            let tz_offset_min = raw.get("tzOffsetMin").and_then(val_to_i64);
             return json!({
                 "granularity": g,
                 "themeMode": tm,
@@ -527,6 +559,19 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
                 "projectTags": pt,
                 "convTags": ct,
                 "weatherLocation": wl,
+                "offlineLock": offline_lock,
+                "privacyAll": privacy_all,
+                "hudDodge": hud_dodge,
+                "viewPreset": view_preset,
+                "hmPalette": hm_palette,
+                "currency": currency,
+                "cnyRate": cny_rate,
+                "unitStyle": unit_style,
+                "tickerFun": ticker_fun,
+                "starLabels": star_labels,
+                "stageHeights": stage_heights,
+                "starredConvs": starred_convs,
+                "tzOffsetMin": tz_offset_min,
                 "saved": true,
             });
         }
@@ -541,6 +586,19 @@ pub fn load_ui_prefs(data_dir: Option<&Path>) -> Value {
         "projectTags": {},
         "convTags": {},
         "weatherLocation": null,
+        "offlineLock": false,
+        "privacyAll": false,
+        "hudDodge": true,
+        "viewPreset": "full",
+        "hmPalette": "aurora",
+        "currency": "USD",
+        "cnyRate": 7.25,
+        "unitStyle": "intl",
+        "tickerFun": false,
+        "starLabels": false,
+        "stageHeights": {},
+        "starredConvs": {},
+        "tzOffsetMin": null,
         "saved": false,
     })
 }
@@ -586,17 +644,7 @@ pub fn save_weather_location(data_dir: Option<&Path>, loc: Option<&Value>) -> Va
         obj.insert("weatherLocation".into(), norm.clone());
         obj.insert("saved".into(), json!(true));
     }
-    let persist = json!({
-        "granularity": cur.get("granularity").cloned().unwrap_or(json!(50)),
-        "themeMode": cur.get("themeMode").cloned().unwrap_or(json!("auto")),
-        "customPhrases": cur.get("customPhrases").cloned().unwrap_or(json!([])),
-        "customAiPhrases": cur.get("customAiPhrases").cloned().unwrap_or(json!([])),
-        "collapsedSections": cur.get("collapsedSections").cloned().unwrap_or(json!([])),
-        "pinnedBadges": cur.get("pinnedBadges").cloned().unwrap_or(json!([])),
-        "projectTags": cur.get("projectTags").cloned().unwrap_or(json!({})),
-        "convTags": cur.get("convTags").cloned().unwrap_or(json!({})),
-        "weatherLocation": norm,
-    });
+    let persist = build_persist_prefs_obj(cur.as_object().unwrap());
     let p = get_data_dir(data_dir).join("prefs.json");
     atomic_write_json(&p, &persist, false);
     if let Ok(mut g) = mem_cache().lock() {
@@ -674,18 +722,7 @@ pub fn save_ui_prefs(
     }
     obj.insert("saved".into(), json!(true));
 
-    let persist = json!({
-        "granularity": obj.get("granularity").cloned().unwrap_or(json!(50)),
-        "themeMode": obj.get("themeMode").cloned().unwrap_or(json!("auto")),
-        "customPhrases": obj.get("customPhrases").cloned().unwrap_or(json!([])),
-        "customAiPhrases": obj.get("customAiPhrases").cloned().unwrap_or(json!([])),
-        "collapsedSections": obj.get("collapsedSections").cloned().unwrap_or(json!([])),
-        "pinnedBadges": obj.get("pinnedBadges").cloned().unwrap_or(json!([])),
-        "projectTags": obj.get("projectTags").cloned().unwrap_or(json!({})),
-        "convTags": obj.get("convTags").cloned().unwrap_or(json!({})),
-        "weatherLocation": obj.get("weatherLocation").cloned().unwrap_or(Value::Null),
-    });
-
+    let persist = build_persist_prefs_obj(obj);
     let p = get_data_dir(data_dir).join("prefs.json");
     atomic_write_json(&p, &persist, false);
 
@@ -696,6 +733,145 @@ pub fn save_ui_prefs(
         g.live_sessions_ttl.clear();
     }
     cur
+}
+
+fn build_persist_prefs_obj(obj: &serde_json::Map<String, Value>) -> Value {
+    json!({
+        "granularity": obj.get("granularity").cloned().unwrap_or(json!(50)),
+        "themeMode": obj.get("themeMode").cloned().unwrap_or(json!("auto")),
+        "customPhrases": obj.get("customPhrases").cloned().unwrap_or(json!([])),
+        "customAiPhrases": obj.get("customAiPhrases").cloned().unwrap_or(json!([])),
+        "collapsedSections": obj.get("collapsedSections").cloned().unwrap_or(json!([])),
+        "pinnedBadges": obj.get("pinnedBadges").cloned().unwrap_or(json!([])),
+        "projectTags": obj.get("projectTags").cloned().unwrap_or(json!({})),
+        "convTags": obj.get("convTags").cloned().unwrap_or(json!({})),
+        "weatherLocation": obj.get("weatherLocation").cloned().unwrap_or(Value::Null),
+        "offlineLock": obj.get("offlineLock").cloned().unwrap_or(json!(false)),
+        "privacyAll": obj.get("privacyAll").cloned().unwrap_or(json!(false)),
+        "hudDodge": obj.get("hudDodge").cloned().unwrap_or(json!(true)),
+        "viewPreset": obj.get("viewPreset").cloned().unwrap_or(json!("full")),
+        "hmPalette": obj.get("hmPalette").cloned().unwrap_or(json!("aurora")),
+        "currency": obj.get("currency").cloned().unwrap_or(json!("USD")),
+        "cnyRate": obj.get("cnyRate").cloned().unwrap_or(json!(7.25)),
+        "unitStyle": obj.get("unitStyle").cloned().unwrap_or(json!("intl")),
+        "tickerFun": obj.get("tickerFun").cloned().unwrap_or(json!(false)),
+        "starLabels": obj.get("starLabels").cloned().unwrap_or(json!(false)),
+        "stageHeights": obj.get("stageHeights").cloned().unwrap_or(json!({})),
+        "starredConvs": obj.get("starredConvs").cloned().unwrap_or(json!({})),
+        "tzOffsetMin": obj.get("tzOffsetMin").cloned().unwrap_or(Value::Null),
+    })
+}
+
+pub fn save_ui_prefs_ext(data_dir: Option<&Path>, args: &Value) -> Value {
+    let mut cur = load_ui_prefs(data_dir);
+    let obj = cur.as_object_mut().unwrap();
+    if let Some(v) = args.get("offline_lock").and_then(|x| x.as_bool()) {
+        obj.insert("offlineLock".into(), json!(v));
+    }
+    if let Some(v) = args.get("privacy_all").and_then(|x| x.as_bool()) {
+        obj.insert("privacyAll".into(), json!(v));
+    }
+    if let Some(v) = args.get("hud_dodge").and_then(|x| x.as_bool()) {
+        obj.insert("hudDodge".into(), json!(v));
+    }
+    if let Some(v) = args.get("view_preset").and_then(|x| x.as_str()) {
+        if matches!(v, "compact" | "full") {
+            obj.insert("viewPreset".into(), json!(v));
+        }
+    }
+    if let Some(v) = args.get("hm_palette").and_then(|x| x.as_str()) {
+        if matches!(v, "aurora" | "ocean" | "amber" | "viridis") {
+            obj.insert("hmPalette".into(), json!(v));
+        }
+    }
+    if let Some(v) = args.get("currency").and_then(|x| x.as_str()) {
+        if matches!(v, "USD" | "CNY") {
+            obj.insert("currency".into(), json!(v));
+        }
+    }
+    if let Some(v) = args.get("cny_rate").and_then(|x| x.as_f64()) {
+        if v.is_finite() && v > 1.0 && v < 20.0 {
+            obj.insert("cnyRate".into(), json!((v * 100.0).round() / 100.0));
+        }
+    }
+    if let Some(v) = args.get("unit_style").and_then(|x| x.as_str()) {
+        if matches!(v, "intl" | "zh") {
+            obj.insert("unitStyle".into(), json!(v));
+        }
+    }
+    if let Some(v) = args.get("ticker_fun").and_then(|x| x.as_bool()) {
+        obj.insert("tickerFun".into(), json!(v));
+    }
+    if let Some(v) = args.get("star_labels").and_then(|x| x.as_bool()) {
+        obj.insert("starLabels".into(), json!(v));
+    }
+    if let Some(Value::Object(sh)) = args.get("stage_heights") {
+        let mut clean = serde_json::Map::new();
+        for (k, v) in sh {
+            if let Some(n) = val_to_i64(v) {
+                if (120..=1200).contains(&n) {
+                    clean.insert(k.chars().take(32).collect(), json!(n));
+                }
+            }
+        }
+        obj.insert("stageHeights".into(), Value::Object(clean));
+    }
+    if let Some(Value::Object(sc)) = args.get("starred_convs") {
+        let mut patch = HashMap::new();
+        for (k, v) in sc {
+            if let Some(s) = v.as_str() {
+                patch.insert(k.clone(), s.to_string());
+            } else if v.is_null() {
+                patch.insert(k.clone(), String::new());
+            }
+        }
+        let m = merge_tag_map(obj.get("starredConvs"), &patch);
+        obj.insert("starredConvs".into(), json!(m));
+    }
+    obj.insert("saved".into(), json!(true));
+    let persist = build_persist_prefs_obj(obj);
+    let p = get_data_dir(data_dir).join("prefs.json");
+    atomic_write_json(&p, &persist, false);
+    if let Ok(mut g) = mem_cache().lock() {
+        g.results.clear();
+        g.results_lru.clear();
+    }
+    cur
+}
+
+pub fn reset_ui_prefs(data_dir: Option<&Path>) -> Value {
+    let p = get_data_dir(data_dir).join("prefs.json");
+    let _ = fs::remove_file(&p);
+    if let Ok(mut g) = mem_cache().lock() {
+        g.results.clear();
+        g.results_lru.clear();
+        g.all_details.clear();
+    }
+    load_ui_prefs(data_dir)
+}
+
+pub fn invalidate_and_rebuild_cache(data_dir: Option<&Path>) -> bool {
+    let dd = get_data_dir(data_dir);
+    let _ = fs::remove_file(dd.join(CACHE_BIN_FILENAME));
+    let _ = fs::remove_file(dd.join(CACHE_FILENAME));
+    let _ = fs::remove_file(dd.join(GROWTH_FILE));
+    if let Ok(mut g) = mem_cache().lock() {
+        g.disk_by_dir.remove(&dd);
+        g.results.clear();
+        g.results_lru.clear();
+        g.all_details.clear();
+        g.discover_cache.clear();
+        g.scan_agg_cache.clear();
+        g.live_sessions_ttl.clear();
+    }
+    true
+}
+
+pub fn cache_file_bytes(data_dir: Option<&Path>) -> u64 {
+    let dd = get_data_dir(data_dir);
+    fs::metadata(dd.join(CACHE_BIN_FILENAME))
+        .map(|m| m.len())
+        .unwrap_or(0)
 }
 
 pub fn mtime_f64(meta: &fs::Metadata) -> f64 {

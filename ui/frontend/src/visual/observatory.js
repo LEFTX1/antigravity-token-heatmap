@@ -1,4 +1,5 @@
 import { emission } from './environment.js';
+import {ensureRelief} from '../bridge/lazy_assets.js';
 import {surface,identity} from './planet_art.js';
 import {scene,random,bitmap,releaseCanvas,glow,tau,clamp} from './scene.js';
 import {clearStageHeight,syncStageGripState} from '../utils/stage_resize.js';
@@ -188,7 +189,26 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
 
   const canvas=scope?.querySelector('[data-battle-pile]');
   if(!canvas)return;
-  const c=canvas.getContext('2d',{alpha:false}),stage=canvas.parentNode,items=worlds(data);
+  const c=canvas.getContext('2d',{alpha:false}),stage=canvas.parentNode,rawItems=worlds(data);
+  const starredSet = new Set(Object.keys(state?.starredConvs || data?.prefs?.starredConvs || {}));
+  const pileFilter = state?.pileFilter || 'all';
+  const items = rawItems.filter((p) => {
+    if (pileFilter === 'heavy') return Number(p.maxCtx || 0) >= 500000;
+    if (pileFilter === 'subagents') return Number(p.subConvsCount || 0) > 0;
+    if (pileFilter === 'starred') return starredSet.has(p.id);
+    return true;
+  });
+  const showAllTopLabels = Boolean(state?.starLabels);
+  if (state?.appRef) {
+    ensureRelief(state.appRef).then((ok) => {
+      if (ok && canvas.isConnected) {
+        cache.forEach((v) => releaseCanvas(v?.image));
+        cache.clear();
+        detailKey = '';
+        redraw?.();
+      }
+    });
+  }
   const q=s=>scope.querySelector(s),revealed=isModuleRevealed(state,'sec-eng-convs');
   const select=q('.star-select'),caption=q('.star-caption'),legend=q('[data-bp-legend]');
   const index=new Map(items.map((p,i)=>{
@@ -204,7 +224,7 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
     if(previousInfo===next)return;
     previousInfo=next;
     caption.hidden=!next;
-    caption.textContent=next?(next===active?'↓ 曲线':'预览')+'   ·   '+[next.name,next.kind,fmtNum(next.fresh)+' Token',revealed?next.title:''].filter(Boolean).join('   /   '):'';
+    caption.textContent=next?(next===active?'↗ 透视':'预览')+'   ·   '+[next.name,next.kind,fmtNum(next.fresh)+' Token',revealed?next.title:''].filter(Boolean).join('   /   '):'';
   }
   // The picker is paginated independently of the full, uncapped catalogue.
   const search=q('.star-find'),pager=q('.star-pager'),pageSize=512;
@@ -505,10 +525,13 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
       c.rotate(azimuth);c.drawImage(shadow,-r,-r,r*2,r*2);
       c.beginPath();c.arc(0,0,r*.99,-1.18,1.18);c.lineWidth=Math.max(.75,r*.024);
       c.strokeStyle='#fff4d6ad';c.stroke();c.restore();
+      if(starredSet.has(p.id)){
+        c.beginPath();c.arc(x,y,r+5.5,0,tau);c.lineWidth=1.8;c.strokeStyle='#fbbf24';c.stroke();
+      }
       if(lit||colorMode!=='cosmic'){
         c.beginPath();c.arc(x,y,r+3,0,tau);c.lineWidth=lit?1.8:1.3;c.strokeStyle=lit?'#9bffda':col;c.stroke();
       }
-      if(i<5||lit)labels.unshift({p,x,y,r,lit});
+      if(i<(showAllTopLabels?10:5)||lit||starredSet.has(p.id))labels.unshift({p,x,y,r,lit});
     }
     const portrait=closeUp(w,h);
     const occupied=focus?[{x:portrait.x,y:portrait.y+portrait.r*1.24,a:80}]:[];
@@ -637,8 +660,9 @@ export function bindBattlePileCanvas(scope,data,{state,selectedId,colorMode,onSe
     return p;
   }
   on(caption,'click',()=>{
-    if(!active)return;
-    document.querySelector('#sec-live .live-stage')?.scrollIntoView({block:'center',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+    // Directly open the selected planet's session inspector modal (#24)
+    const target=active||hover;
+    if(target)onOpenConv?.(target.id,revealed);
   });
   on(select,'change',()=>selectPlanet(index.get(select.value),true));
   on(canvas,'pointerdown',e=>{

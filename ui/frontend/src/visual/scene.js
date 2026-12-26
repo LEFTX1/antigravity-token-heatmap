@@ -245,6 +245,7 @@ export function scene(el, paint, dispose = () => {}, fps = 60, ambientFps = 30, 
   const fast =
     el.hasAttribute('data-wt-canvas') ||
     el.hasAttribute('data-battle-pile') ||
+    el.hasAttribute('data-loot-canvas') ||
     el.classList.contains('cash-vault-canvas');
 
   let running = false, due = 0, target = 0;
@@ -377,24 +378,26 @@ export function scene(el, paint, dispose = () => {}, fps = 60, ambientFps = 30, 
     if (blurredAt > 0) {
       const elapsed = now - blurredAt;
       const pane = surfaceMode === 'pane';
-      if (elapsed < (pane ? 2600 : 4000)) return Math.min(cruiseRate, 20);
-      return elapsed < (pane ? 8000 : 12000) ? 12 : 0;
+      // Yield GPU/compositor quickly when user returns to chat so token streaming stays smooth.
+      return elapsed < (pane ? 1200 : 2000) ? 12 : 0;
     }
     if (surfaceMode === 'pane' && !pointerInDoc && !document.hasFocus()) {
       const elapsed = now - (paneLeftAt || Math.max(lastInteract, visibleSince));
-      if (paneLeftAt) return elapsed < 6000 ? Math.min(cruiseRate, 20) : elapsed < 11000 ? 12 : 0;
-      return elapsed < 15000 ? cruiseRate : elapsed < 22000 ? 12 : 0;
+      if (paneLeftAt) return elapsed < 2200 ? Math.min(cruiseRate, 15) : 0;
+      return elapsed < 6000 ? Math.min(cruiseRate, 18) : 0;
     }
-    if (coverage < 0.22) return now - Math.max(lastInteract, lastPageActivity) < 10000 ? 12 : 0;
+    if (coverage < 0.22) return now - Math.max(lastInteract, lastPageActivity) < 4000 ? 10 : 0;
     const sceneIdle = now - lastInteract;
-    const isAct = pointerInScene && sceneIdle < 18000;
+    const isAct = pointerInScene && sceneIdle < 14000;
     if (visibleScenes.has(el)) visibleScenes.set(el, { coverage, active: isAct });
-    if (!isDominantScene(el, coverage, isAct)) return 12;
+    if (!isDominantScene(el, coverage, isAct)) {
+      return now - Math.max(lastPageActivity, lastInteract) < 6000 ? 8 : 0;
+    }
     if (coverage >= 0.52 && isAct) return peakRate;
     const pageIdle = now - Math.max(lastPageActivity, lastInteract, visibleSince);
-    const cruiseLimit = surfaceMode === 'pane' ? 45000 : 120000;
+    const cruiseLimit = surfaceMode === 'pane' ? 16000 : 45000;
     const watchingStars = running === 'stars' && coverage >= .52;
-    return pageIdle < cruiseLimit ? (watchingStars ? peakRate : cruiseRate) : pageIdle < cruiseLimit + 15000 ? 12 : 0;
+    return pageIdle < cruiseLimit ? (watchingStars ? peakRate : cruiseRate) : pageIdle < cruiseLimit + 5000 ? 10 : 0;
   }
 
   // A sleeping world tree needs only one frame on the local minute boundary.
@@ -412,19 +415,23 @@ export function scene(el, paint, dispose = () => {}, fps = 60, ambientFps = 30, 
   }
 
   function resizeBuffer() {
-    // Render small details above CSS resolution. Bound pixel area as well
-    // as width, particularly for tall stages and very wide desktop windows.
-    const vault = el.hasAttribute('data-cash-canvas');
-    const pixelBudget = vault ? 4350000 : el.dataset.gl ? 2400000 : 2050000;
-    const d = Math.min(vault ? 3 : 2.25, Math.max(vault ? 2.25 : 1.55, window.devicePixelRatio || 1),
-      Math.sqrt(pixelBudget / Math.max(1, w*h)), (vault ? 4096 : 3072)/Math.max(1,w,h));
+    // Keep scenes crisp without forced heavy supersampling on 1x Electron surfaces.
+    const hiRes = el.hasAttribute('data-cash-canvas') || el.hasAttribute('data-loot-canvas');
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    const pixelBudget = hiRes ? 2200000 : el.dataset.gl ? 1600000 : 1350000;
+    const d = Math.min(
+      hiRes ? 2.0 : 1.75,
+      Math.max(hiRes ? 1.35 : 1.15, dpr),
+      Math.sqrt(pixelBudget / Math.max(1, w * h)),
+      (hiRes ? 2560 : 2048) / Math.max(1, w, h)
+    );
     needsSize = false;
     const width = Math.max(1, Math.round(d * w)), height = Math.max(1, Math.round(d * h));
     if (el.width !== width) el.width = width;
     if (el.height !== height) el.height = height;
     if (!el.dataset.gl) {
-      const c=el.getContext('2d');
-      if(c){ c.setTransform(el.width/w,0,0,el.height/h,0,0); c.imageSmoothingQuality='high'; }
+      const c = el.getContext('2d');
+      if (c) { c.setTransform(el.width / w, 0, 0, el.height / h, 0, 0); c.imageSmoothingQuality = 'medium'; }
     }
   }
 

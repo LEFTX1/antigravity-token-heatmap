@@ -30,7 +30,7 @@ function calcInputDeltaPct(mom = {}) {
   return Math.max(-99, Math.min(999, Math.round(((cur - prev) / prev) * 100)));
 }
 
-export function buildKpiDefs(data) {
+export function buildKpiDefs(data, { funMode = false } = {}) {
   const s = data.summary || {};
   const t = data.tools || {};
   const lev = data.leverage || {};
@@ -126,7 +126,7 @@ export function buildKpiDefs(data) {
       icon: 'brain',
       color: '#c084fc',
       label: '深度推演',
-      valHtml: `<span class="kpi-num" data-num-key="kpi-brain" data-num-val="${thinkingWan}" data-num-fmt="wan">${thinkingWan.toLocaleString()}</span><span class="kpi-unit">万</span><span class="kpi-val-desc">字深度思考</span>`,
+      valHtml: `<span class="kpi-num" data-num-key="kpi-brain" data-num-val="${thinkingChars}" data-num-fmt="fmtNum">${fmtNum(thinkingChars)}</span><span class="kpi-val-desc">字深度思考</span>`,
       slides: [
         eqSlide('深思触发', `${thinkingCalls.toLocaleString()} 次`, `均 ${avgThinkingChars} 字`),
         eqSlide('深思占比', `${Math.round((thinkingCalls / Math.max(1,totalCalls)) * 100)}%`, '总轮次中'),
@@ -203,7 +203,7 @@ export function buildKpiDefs(data) {
         eqSlide('勋章进度', `${unlockedCnt}/${totalBadges} 枚`, '点击可查详情'),
       ],
     },
-  ],data,fmtNum,eqSlide);
+  ], data, fmtNum, eqSlide, funMode);
 }
 
 export function getKpiSlideIdx(kpiIdx, len, kpiStep = 0) {
@@ -213,13 +213,17 @@ export function getKpiSlideIdx(kpiIdx, len, kpiStep = 0) {
 export function transitionKpiCell(cell, slideHtml) {
   const stage = cell.querySelector('.kpi-ticker-stage');
   if (!stage) return;
+  // Generation counter eliminates race condition with overlapping timers (#27)
+  const gen = Number(stage.dataset.tickerGen || 0) + 1;
+  stage.dataset.tickerGen = String(gen);
 
   stage.querySelectorAll('.kpi-ticker-line.is-exit').forEach((n) => n.remove());
   const prev = stage.querySelector('.kpi-ticker-line.is-active');
   if (prev) {
     prev.classList.remove('is-active');
     prev.classList.add('is-exit');
-    setTimeout(() => prev.remove(), 520);
+    prev.addEventListener('transitionend', () => prev.remove(), { once: true });
+    setTimeout(() => { if (prev.isConnected) prev.remove(); }, 320);
   }
 
   const next = document.createElement('div');
@@ -227,6 +231,7 @@ export function transitionKpiCell(cell, slideHtml) {
   next.innerHTML = slideHtml;
   stage.appendChild(next);
   void next.offsetWidth;
+  if (Number(stage.dataset.tickerGen) !== gen) { next.remove(); return; }
   next.classList.remove('is-enter');
   next.classList.add('is-active');
 }
@@ -243,19 +248,45 @@ const KPI_ART_META = {
   peak: { title: '巅峰', desc: '单日全新净消耗 Token 最高的巅峰爆肝纪录日', w1: '#db2777', w2: '#f59e0b', dark1: '#f9a8d4', dark2: '#fde047' },
 };
 
+const KPI_DRILL_MAP = {
+  input: 'hm:input',
+  output: 'hm:output',
+  throughput: 'hm:total',
+  brain: 'sec:sec-heatmap',
+  code: 'sec:sec-lang-dna',
+  terminal: 'dock:tools',
+  orbit: 'dock:scout',
+  fire: 'sec:sec-heatmap',
+};
+
 export function renderKpiSection(data, { state, effectiveTheme }) {
-  const kpis = buildKpiDefs(data);
+  const kpis = buildKpiDefs(data, { funMode: Boolean(state.tickerFun) });
   const mom = data.momentum || {};
+  const sp = mom.sparklines || {};
+  const curS = Number(data.summary?.currentStreak || 0);
+  const maxS = Number(data.summary?.longestStreak || 0);
+  // Accurate metric-matched 7-day deltas (#11, #12, #13) — NO fake streak delta!
   const deltaMap = {
+    input: mom.inputDeltaPct ?? calcInputDeltaPct(mom),
     output: mom.outputDeltaPct,
-    input: calcInputDeltaPct(mom),
-    throughput: mom.freshDeltaPct,
+    throughput: mom.processedDeltaPct ?? mom.freshDeltaPct,
     brain: mom.thinkingDeltaPct,
+    code: mom.writesDeltaPct,
     terminal: mom.toolsDeltaPct,
-    fire: mom.callsDeltaPct,
+    orbit: mom.scoutDeltaPct,
+  };
+  const sparkMap = {
+    input: sp.input,
+    output: sp.output,
+    throughput: sp.processed,
+    brain: sp.thinking,
+    code: sp.writes,
+    terminal: sp.tools,
+    orbit: sp.scout,
+    fire: sp.calls,
   };
   const isLight = effectiveTheme === 'light';
-  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip">输入 ${fmtNum(data.summary?.totalInput)}</span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${data.summary?.currentStreak || 0}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slideCount, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; return `<div class="kpi-cell" style="--kpi-ink:${c1}" data-kpi-idx="${idx}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 28)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slideAt(slideIdx)}</div></div></div>`; }).join('')}</section>`;
+  return `<section class="kpi-bar" id="kpi-bar" data-mod-id="kpi-bar" data-mod-title="核心战力总览 (8 项)"><div class="kpi-mod-head"><div class="sec-title-line"><span class="section-title">${uiIcon('sparkles', 15)} <span>核心战力总览</span></span><span class="sec-chip">输入 ${fmtNum(data.summary?.totalInput)}</span><span class="sec-chip accent">输出 ${fmtNum(data.summary?.totalOutput)}</span><span class="sec-chip">吞吐 ${fmtNum(data.summary?.totalProcessed)}</span><span class="sec-chip">${curS}天连击</span></div></div>${kpis.map((item, idx) => { const slideIdx = getKpiSlideIdx(idx, item.slideCount, state.kpiStep); const am = KPI_ART_META[item.icon] || KPI_ART_META.output; const c1 = isLight ? am.w1 : am.dark1; const c2 = isLight ? am.w2 : am.dark2; const dVal = deltaMap[item.icon]; const deltaHtml = item.icon === 'fire' ? (curS >= maxS && curS > 0 ? `<span class="kpi-delta up" title="当前已追平或刷新历史最长连击纪录">★ 破纪录</span>` : `<span class="kpi-delta flat" title="距历史最长 ${maxS} 天还差 ${Math.max(0, maxS - curS)} 天">差 ${Math.max(0, maxS - curS)} 天</span>`) : dVal !== null && dVal !== undefined ? `<span class="kpi-delta ${dVal >= 0 ? 'up' : 'down'}" title="近 7 天较前 7 天真实环比">${dVal >= 0 ? '↗' : '↘'} ${dVal >= 0 ? '+' : ''}${dVal}%</span>` : ''; const drill = KPI_DRILL_MAP[item.icon] || ''; return `<button type="button" class="kpi-cell is-drillable" style="--kpi-ink:${c1}" data-kpi-idx="${idx}" data-kpi-drill="${drill}" data-tip-title="${escapeHtml(item.label)}" data-tip-desc="${escapeHtml(am.desc)}" data-tip-color="${c1}" data-tip-hint="点击直达关联板块"><div class="kpi-head kpi-art-head"><div class="kpi-art-lockup">${renderKpiArt(item.icon, 26)}<span class="kpi-art-word" style="--w1:${c1};--w2:${c2}">${am.title}</span></div><div class="kpi-head-right">${deltaHtml}${renderKpiWaveSvg(item.color, idx, sparkMap[item.icon], sp.labels)}</div></div><div class="kpi-val ${item.accent ? 'accent' : ''}">${item.valHtml}</div><div class="kpi-ticker-stage"><div class="kpi-ticker-line is-active">${item.slideAt(slideIdx)}</div></div></button>`; }).join('')}</section>`;
 }
 
 export function buildRadarInspectorHtml(radar, activeKey) {
@@ -294,9 +325,21 @@ export function renderPulseRadarSection(data, { state }) {
   const avgScore = radar.length
     ? Math.round(radar.reduce((acc, ax) => acc + Number(ax.score || 0), 0) / radar.length)
     : 0;
-  const freshFill = Math.max(4, Math.min(100, Number(tr.freshPct || 0)));
-  const callsFill = Math.max(4, Math.min(100, Number(tr.callsPct || 0)));
+  const freshPctRaw = Number(tr.freshPct || 0);
+  const callsPctRaw = Number(tr.callsPct || 0);
+  const freshFill = Math.max(4, Math.min(100, freshPctRaw));
+  const callsFill = Math.max(4, Math.min(100, callsPctRaw));
   const streakFill = Math.max(8, Math.min(100, Math.round((Number(s.currentStreak || 0) / Math.max(1, Number(s.longestStreak || 1))) * 100)));
+  const freshBadge = freshPctRaw > 100 ? `${(freshPctRaw / 100).toFixed(1)}×` : `${freshPctRaw}%`;
+  const callsBadge = callsPctRaw > 100 ? `${(callsPctRaw / 100).toFixed(1)}×` : `${callsPctRaw}%`;
+  const humanFlowH = Number(lev.humanFlowHours || 0);
+  const flowVal = humanFlowH > 0 ? humanFlowH : Number(lev.longestFlowHours || 0);
+  const flowTip = humanFlowH > 0
+    ? `人工往返连续心流峰值 ${humanFlowH} 小时 · 含后台自主跑批峰值 ${lev.longestFlowHours || 0} 小时 · 单指令最长自主 ${lev.longestAutoMin || 0} 分钟 · 累计心流 ${lev.totalFlowHours || 0} 小时`
+    : `最长连续心流 ${lev.longestFlowHours || 0} 小时，累计心流 ${lev.totalFlowHours || 0} 小时`;
+  const savedDisplay = state.currency === 'CNY'
+    ? `¥${fmtNum(Math.round(Number(api.savedUsd || 0) * Number(state.cnyRate || 7.25)))}`
+    : `$${fmtNum(Math.round(api.savedUsd || 0))}`;
 
   return `
     <div class="pulse-grid">
@@ -310,22 +353,22 @@ export function renderPulseRadarSection(data, { state }) {
         </div>
 
         <div class="tri-rings-row">
-          ${renderTriRingsSvg(tr, 114)}
+          ${renderTriRingsSvg(tr, 108, { currentStreak: s.currentStreak, longestStreak: s.longestStreak })}
           <div class="tri-legend">
-            <div class="tri-row-rich" title="今日净耗算力 vs 历史日均 (${tr.freshPct || 0}%)">
-              ${renderRingRowArt('fresh', 20)}
+            <div class="tri-row-rich" data-tri-hover="fresh" data-tri-val="${freshPctRaw}%" data-tri-lbl="净耗${freshPctRaw > 100 ? ` ${(freshPctRaw/100).toFixed(1)}×` : ''}" title="今日净耗算力 vs 历史日均 (${freshPctRaw}%)">
+              ${renderRingRowArt('fresh', 18)}
               <span class="tri-name">净耗</span>
               <div class="tri-mid-track"><div class="tri-mid-fill" style="width:${freshFill}%;background:linear-gradient(90deg,#3de066,#10b981)"></div></div>
-              <span class="tri-val"><span data-num-key="tri-fresh" data-num-val="${Number(tr.fresh || 0)}" data-num-fmt="fmtNum">${fmtNum(tr.fresh || 0)}</span><span class="tri-pct" style="color:#10b981"><span data-num-key="tri-fresh-pct" data-num-val="${Number(tr.freshPct || 0)}" data-num-fmt="pct">${tr.freshPct || 0}%</span></span></span>
+              <span class="tri-val"><span data-num-key="tri-fresh" data-num-val="${Number(tr.fresh || 0)}" data-num-fmt="fmtNum">${fmtNum(tr.fresh || 0)}</span><span class="tri-pct" style="color:#10b981">${freshBadge}</span></span>
             </div>
-            <div class="tri-row-rich" title="今日交互轮次 vs 历史日均 (${tr.callsPct || 0}%)">
-              ${renderRingRowArt('calls', 20)}
+            <div class="tri-row-rich" data-tri-hover="calls" data-tri-val="${callsPctRaw}%" data-tri-lbl="轮次${callsPctRaw > 100 ? ` ${(callsPctRaw/100).toFixed(1)}×` : ''}" title="今日交互轮次 vs 历史日均 (${callsPctRaw}%)">
+              ${renderRingRowArt('calls', 18)}
               <span class="tri-name">轮次</span>
               <div class="tri-mid-track"><div class="tri-mid-fill" style="width:${callsFill}%;background:linear-gradient(90deg,#38bdf8,#0284c7)"></div></div>
-              <span class="tri-val"><span data-num-key="tri-calls" data-num-val="${Number(tr.calls || 0)}" data-num-fmt="int">${(tr.calls || 0).toLocaleString()}</span><span class="tri-pct" style="color:#0ea5e9"><span data-num-key="tri-calls-pct" data-num-val="${Number(tr.callsPct || 0)}" data-num-fmt="pct">${tr.callsPct || 0}%</span></span></span>
+              <span class="tri-val"><span data-num-key="tri-calls" data-num-val="${Number(tr.calls || 0)}" data-num-fmt="int">${(tr.calls || 0).toLocaleString()}</span><span class="tri-pct" style="color:#0ea5e9">${callsBadge}</span></span>
             </div>
-            <div class="tri-row-rich" title="当前连击 / 历史峰值 ${s.longestStreak || 0} 天">
-              ${renderRingRowArt('streak', 20)}
+            <div class="tri-row-rich" data-tri-hover="streak" data-tri-val="${streakFill}%" data-tri-lbl="连击" title="当前连击 / 历史峰值 ${s.longestStreak || 0} 天">
+              ${renderRingRowArt('streak', 18)}
               <span class="tri-name">连击</span>
               <div class="tri-mid-track"><div class="tri-mid-fill" style="width:${streakFill}%;background:linear-gradient(90deg,#f472b6,#fb923c)"></div></div>
               <span class="tri-val">${s.currentStreak || 0}天<span class="tri-pct" style="color:#ec4899">/${s.longestStreak || 0}天</span></span>
@@ -335,7 +378,7 @@ export function renderPulseRadarSection(data, { state }) {
 
         <div class="lev-grid">
           <div class="lev-tile-rich" data-tip-color="#10b981" title="人机字数产出杠杆：每输入 1 字撬动 ${lev.charRatio || 0} 字 AI 产出（共 ${(lev.userPrompts || 0).toLocaleString()} 次提问）">
-            <div class="lev-art-box">${renderLeverageArt(44)}</div>
+            <div class="lev-art-box">${renderLeverageArt(38)}</div>
             <div class="lev-body">
               <div class="lev-top-line">
                 <span class="lev-tag-word" style="--t1:#10b981;--t2:#0ea5e9">人机杠杆</span>
@@ -344,18 +387,18 @@ export function renderPulseRadarSection(data, { state }) {
               <div class="lev-hero-num" data-num-key="lev-ratio" data-num-val="${Number(lev.charRatio || 0)}" data-num-fmt="ratio">1 : ${lev.charRatio || 0}</div>
             </div>
           </div>
-          <div class="lev-tile-rich" data-tip-color="#0ea5e9" title="最长连续心流：单次最长不间断心流 ${lev.longestFlowHours || 0} 小时，历史累计心流 ${lev.totalFlowHours || 0} 小时">
-            <div class="lev-art-box">${renderFlowHourglassArt(44)}</div>
+          <div class="lev-tile-rich" data-tip-color="#0ea5e9" title="${escapeHtml(flowTip)}">
+            <div class="lev-art-box">${renderFlowHourglassArt(38)}</div>
             <div class="lev-body">
               <div class="lev-top-line">
-                <span class="lev-tag-word" style="--t1:#0284c7;--t2:#6366f1">最长心流</span>
-                <span class="lev-sub-pill">累计 ${lev.totalFlowHours || 0}h</span>
+                <span class="lev-tag-word" style="--t1:#0284c7;--t2:#6366f1">${humanFlowH > 0 ? '人工心流' : '最长心流'}</span>
+                <span class="lev-sub-pill">${lev.longestAutoMin ? `自主${Math.round(lev.longestAutoMin)}m` : `累计${lev.totalFlowHours || 0}h`}</span>
               </div>
-              <div class="lev-hero-num"><span data-num-key="lev-flow" data-num-val="${Number(lev.longestFlowHours || 0)}" data-num-fmt="float1">${lev.longestFlowHours || 0}</span><small>h</small></div>
+              <div class="lev-hero-num"><span data-num-key="lev-flow" data-num-val="${flowVal}" data-num-fmt="float1">${flowVal}</span><small>h</small></div>
             </div>
           </div>
           <div class="lev-tile-rich" data-tip-color="#9333ea" title="局部代码替换一次命中率 ${lev.editHitRate ?? 100}% · 本地工具无报错完成率 ${lev.toolCleanRate ?? 100}%（平均每问 ${lev.toolsPerPrompt || 0} 工具）">
-            <div class="lev-art-box">${renderDebugHealArt(44)}</div>
+            <div class="lev-art-box">${renderDebugHealArt(38)}</div>
             <div class="lev-body">
               <div class="lev-top-line">
                 <span class="lev-tag-word" style="--t1:#9333ea;--t2:#ec4899">编辑命中</span>
@@ -365,13 +408,13 @@ export function renderPulseRadarSection(data, { state }) {
             </div>
           </div>
           <div class="lev-tile-rich" data-tip-color="#f59e0b" title="按同级公开 API 定价折算，Prompt 缓存命中省下约 $${(api.savedUsd || 0).toLocaleString()} 工作量（减负 ${api.savedPct || 0}%）">
-            <div class="lev-art-box">${renderSavingsBillArt(44)}</div>
+            <div class="lev-art-box">${renderSavingsBillArt(38)}</div>
             <div class="lev-body">
               <div class="lev-top-line">
                 <span class="lev-tag-word" style="--t1:#d97706;--t2:#10b981">API 等效省费</span>
                 <span class="lev-sub-pill save">省 ${Math.round(api.savedPct || 0)}%</span>
               </div>
-              <div class="lev-hero-num" data-num-key="lev-saved" data-num-val="${Math.round(api.savedUsd || 0)}" data-num-fmt="usdFmt">$${fmtNum(Math.round(api.savedUsd || 0))}</div>
+              <div class="lev-hero-num">${savedDisplay}</div>
             </div>
           </div>
         </div>
@@ -381,11 +424,11 @@ export function renderPulseRadarSection(data, { state }) {
         <div class="section-head">
           <div class="sec-title-line">
             <h2 class="section-title">${uiIcon('orbit', 16)} <span>六维雷达</span></h2>
-            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="查看综合表现"><span data-num-key="radar-avg" data-num-val="${avgScore}" data-num-fmt="int">${avgScore}</span></span>
+            <span class="sec-chip accent radar-avg-btn" id="radar-avg-chip" tabindex="0" role="button" title="六项能力算术均分（基准 100 · 无上限）">均分 <span data-num-key="radar-avg" data-num-val="${avgScore}" data-num-fmt="int">${avgScore}</span></span>
           </div>
         </div>
         <div class="hex-radar-wrap">
-          ${renderHexRadarSvg(radar, 240, state.activeRadarKey || (radar.length ? [...radar].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0].key : ''))}
+          ${renderHexRadarSvg(radar, 218, state.activeRadarKey || (radar.length ? [...radar].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0].key : ''))}
         </div>
         <div class="radar-inspector" id="radar-inspector" style="--ri-c:${(RADAR_AXIS_META[state.activeRadarKey] || RADAR_AXIS_META[[...radar].sort((a, b) => Number(b.score || 0) - Number(a.score || 0))[0]?.key] || { color: 'var(--accent)' }).color}">
           ${buildRadarInspectorHtml(radar, state.activeRadarKey || '')}

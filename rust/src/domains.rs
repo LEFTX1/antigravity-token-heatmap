@@ -42,9 +42,14 @@ fn ascii_word_contains(haystack: &str, needle: &str) -> bool {
 #[inline]
 fn cached_is_dir(parent: &Path) -> bool {
     let key = parent.to_string_lossy();
+    let now = std::time::Instant::now();
     if let Ok(g) = mem_cache().lock() {
-        if let Some(&v) = g.dir_exists.get(key.as_ref()) {
-            return v;
+        if let Some(&(ts, v)) = g.dir_exists.get(key.as_ref()) {
+            // Negative entries expire after 60s so reconnected drives recover automatically (#71)
+            let ttl = if v { 300 } else { 60 };
+            if now.duration_since(ts).as_secs() < ttl {
+                return v;
+            }
         }
     }
     let exists = parent.is_dir();
@@ -52,7 +57,7 @@ fn cached_is_dir(parent: &Path) -> bool {
         if g.dir_exists.len() >= 4096 {
             g.dir_exists.clear();
         }
-        g.dir_exists.insert(key.into_owned(), exists);
+        g.dir_exists.insert(key.into_owned(), (now, exists));
     }
     exists
 }

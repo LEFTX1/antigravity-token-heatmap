@@ -3,6 +3,39 @@
 // Supports smooth pointer drag, quick -/+ steps, double-click reset, and localStorage persistence.
 
 const STORAGE_KEY = 'th_stage_heights_v1';
+let _onHeightsChange = null;
+export function setStageHeightsListener(fn) {
+  _onHeightsChange = typeof fn === 'function' ? fn : null;
+}
+
+export function getSavedStageHeights() {
+  return readSavedHeights();
+}
+
+export function applyStageHeightPreset(preset) {
+  const presets = {
+    compact: { 'world-tree': 260, 'cash-vault': 230, 'lang-zoo': 210, 'battle-pile': 290 },
+    standard: {},
+    cinema: { 'world-tree': 540, 'cash-vault': 420, 'lang-zoo': 420, 'battle-pile': 640 },
+  };
+  const target = presets[preset] || {};
+  for (const spec of STAGE_RESIZE_SPECS) {
+    const val = Number(target[spec.key] || 0);
+    document.querySelectorAll(spec.selector).forEach((stage) => {
+      applyHeight(stage, spec, val, { persist: true, notify: true });
+    });
+    if (!document.querySelector(spec.selector)) writeSavedHeight(spec.key, val);
+  }
+}
+
+export function hydrateStageHeights(serverMap) {
+  if (!serverMap || typeof serverMap !== 'object') return;
+  try {
+    const local = readSavedHeights();
+    const merged = { ...serverMap, ...local };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+  } catch {}
+}
 
 export const STAGE_RESIZE_SPECS = [
   { selector: '.world-tree-stage', key: 'world-tree', label: '世界树窗口', min: 220, max: 820, step: 70 },
@@ -28,6 +61,7 @@ function writeSavedHeight(key, value) {
     if (value && Number.isFinite(value)) map[key] = Math.round(value);
     else delete map[key];
     localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    _onHeightsChange?.(map);
   } catch {}
 }
 
@@ -89,7 +123,8 @@ function bindSingleStage(stage, spec, savedMap) {
     grip.dataset.srgFor = spec.key;
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', 'horizontal');
-    grip.setAttribute('aria-label', `调整${spec.label}高度`);
+    grip.setAttribute('tabindex', '0');
+    grip.setAttribute('aria-label', `调整${spec.label}高度（上下键微调，Home 复位）`);
     grip.innerHTML =
       `<div class="srg-pill">` +
         `<button type="button" class="srg-btn" data-srg-act="shrink" title="缩小${spec.label}">−</button>` +
@@ -161,6 +196,21 @@ function bindSingleStage(stage, spec, savedMap) {
     e.stopPropagation();
     if (e.target.closest('[data-srg-act]')) return;
     applyHeight(stage, spec, 0, { persist: true, notify: true });
+  });
+
+  grip.addEventListener('keydown', (e) => {
+    if (e.target.closest('[data-srg-act]')) return;
+    const cur = Math.round(stage.getBoundingClientRect().height || spec.min);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      applyHeight(stage, spec, cur + (e.shiftKey ? spec.step : 24), { persist: true, notify: true });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      applyHeight(stage, spec, cur - (e.shiftKey ? spec.step : 24), { persist: true, notify: true });
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      applyHeight(stage, spec, 0, { persist: true, notify: true });
+    }
   });
 
   grip.querySelectorAll('[data-srg-act]').forEach((btn) => {

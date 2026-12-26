@@ -1,22 +1,59 @@
 // Continuous perceptual multi-stop heatmap color engine with segmented scale & granularity control
 
-const STOPS_DARK = [
-  [0.00, [15, 46, 58]],    // Midnight Cyan
-  [0.22, [13, 92, 99]],    // Deep Ocean Teal
-  [0.44, [14, 143, 107]],  // Lush Jade
-  [0.66, [31, 199, 101]],  // Vibrant Emerald
-  [0.85, [110, 232, 62]],  // Electric Lime
-  [1.00, [226, 249, 70]],  // Solar Chartreuse Crest
-];
+const PALETTES = {
+  aurora: {
+    dark: [
+      [0.00, [15, 46, 58]], [0.22, [13, 92, 99]], [0.44, [14, 143, 107]],
+      [0.66, [31, 199, 101]], [0.85, [110, 232, 62]], [1.00, [226, 249, 70]],
+    ],
+    light: [
+      [0.00, [207, 250, 254]], [0.22, [110, 231, 183]], [0.45, [16, 185, 129]],
+      [0.68, [4, 120, 87]], [0.86, [6, 78, 59]], [1.00, [2, 44, 34]],
+    ],
+  },
+  ocean: {
+    dark: [
+      [0.00, [15, 32, 68]], [0.24, [18, 66, 128]], [0.48, [14, 116, 184]],
+      [0.72, [56, 189, 248]], [0.88, [125, 211, 252]], [1.00, [224, 242, 254]],
+    ],
+    light: [
+      [0.00, [219, 234, 254]], [0.25, [147, 197, 253]], [0.50, [59, 130, 246]],
+      [0.75, [29, 78, 216]], [1.00, [23, 37, 84]],
+    ],
+  },
+  amber: {
+    dark: [
+      [0.00, [56, 28, 18]], [0.25, [118, 46, 18]], [0.50, [194, 88, 14]],
+      [0.75, [245, 158, 11]], [0.90, [252, 211, 77]], [1.00, [254, 249, 195]],
+    ],
+    light: [
+      [0.00, [254, 243, 199]], [0.25, [252, 211, 77]], [0.50, [245, 158, 11]],
+      [0.75, [194, 65, 12]], [1.00, [124, 45, 18]],
+    ],
+  },
+  viridis: {
+    dark: [
+      [0.00, [68, 1, 84]], [0.25, [59, 82, 139]], [0.50, [33, 145, 140]],
+      [0.75, [94, 201, 98]], [1.00, [253, 231, 37]],
+    ],
+    light: [
+      [0.00, [240, 249, 33]], [0.25, [94, 201, 98]], [0.50, [33, 145, 140]],
+      [0.75, [59, 82, 139]], [1.00, [68, 1, 84]],
+    ],
+  },
+};
 
-const STOPS_LIGHT = [
-  [0.00, [207, 250, 254]], // Soft Ice Mist
-  [0.22, [110, 231, 183]], // Fresh Mint
-  [0.45, [16, 185, 129]],  // Emerald Green
-  [0.68, [4, 120, 87]],    // Deep Jade
-  [0.86, [6, 78, 59]],     // Dark Forest
-  [1.00, [2, 44, 34]],     // Obsidian Pine Crest
-];
+let _activePalette = 'aurora';
+export function setHeatmapPalette(name) {
+  _activePalette = PALETTES[name] ? name : 'aurora';
+}
+export function getHeatmapPalette() {
+  return _activePalette;
+}
+function getStops(isLight) {
+  const p = PALETTES[_activePalette] || PALETTES.aurora;
+  return isLight ? p.light : p.dark;
+}
 
 function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
@@ -65,7 +102,7 @@ export function fmtScaleCompact(n) {
 }
 
 export function interpolatePalette(t, isLight = false) {
-  const stops = isLight ? STOPS_LIGHT : STOPS_DARK;
+  const stops = getStops(isLight);
   const u = clamp01(t);
   const [r, g, b] = sampleStops(u, stops);
   const bg = `rgb(${r},${g},${b})`;
@@ -82,7 +119,7 @@ export function interpolatePalette(t, isLight = false) {
 }
 
 export function getSpectrumCss(isLight = false) {
-  const stops = isLight ? STOPS_LIGHT : STOPS_DARK;
+  const stops = getStops(isLight);
   const parts = stops.map(([pos, [r, g, b]]) => `rgb(${r},${g},${b}) ${Math.round(pos * 100)}%`);
   return `linear-gradient(90deg, ${parts.join(', ')})`;
 }
@@ -127,7 +164,7 @@ export function buildContinuousScale(daysMap, metric = 'fresh', granularity = 50
 
   const tickPositions = [0.03, 0.25, 0.50, 0.75, 1.0];
   const ticks = tickPositions.map((pos) => {
-    const v = pos <= 0.04 ? Math.max(dataMin, floorVal) : valueForRatio(pos);
+    const v = pos <= 0.04 ? floorVal : valueForRatio(pos);
     return {
       pos,
       val: v,

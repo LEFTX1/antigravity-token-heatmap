@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 
 mod achievements;
+mod agg_metrics;
 mod aggregator;
 mod constants;
 mod curve_analytics;
@@ -11,6 +12,7 @@ mod live_state;
 mod mcp_stdio;
 mod metadata;
 mod parser;
+mod places;
 mod proxy;
 mod session_curve;
 mod storage;

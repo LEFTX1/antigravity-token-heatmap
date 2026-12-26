@@ -347,6 +347,12 @@ pub fn handle_world_weather(
         });
     }
 
+    let prefs_now = load_ui_prefs(data_dir);
+    let offline_locked = prefs_now
+        .get("offlineLock")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     let mut candidates: Vec<Value> = Vec::new();
     let target_loc: Option<Value> = if let Some(loc) = explicit_loc.filter(|v| v.get("lat").is_some() && v.get("lon").is_some()) {
         if save {
@@ -354,29 +360,49 @@ pub fn handle_world_weather(
         }
         Some(loc.clone())
     } else if let Some(q) = query.map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        match resolve_location_candidates(q) {
-            Ok(list) => {
-                candidates = list;
-                let picked = candidates.first().cloned();
-                if save {
-                    if let Some(ref p) = picked {
-                        save_weather_location(data_dir, Some(p));
-                    }
+        let local_hits = crate::places::search_local_places(q, false);
+        if !local_hits.is_empty() {
+            candidates = local_hits;
+            let picked = candidates.first().cloned();
+            if save && candidates.len() == 1 {
+                if let Some(ref p) = picked {
+                    save_weather_location(data_dir, Some(p));
                 }
-                picked
             }
-            Err(err) => {
-                return json!({
-                    "ok": false,
-                    "mode": "error",
-                    "error": err,
-                    "candidates": [],
-                });
+            picked
+        } else if offline_locked {
+            return json!({
+                "ok": false,
+                "mode": "offline",
+                "error_code": "OFFLINE_LOCKED",
+                "error": "已开启纯离线锁，已阻断外部地理编码请求（仅支持内置中国城市离线库）。",
+                "candidates": crate::places::search_local_places(q, true),
+            });
+        } else {
+            match resolve_location_candidates(q) {
+                Ok(list) => {
+                    candidates = list;
+                    let picked = candidates.first().cloned();
+                    if save {
+                        if let Some(ref p) = picked {
+                            save_weather_location(data_dir, Some(p));
+                        }
+                    }
+                    picked
+                }
+                Err(err) => {
+                    return json!({
+                        "ok": false,
+                        "mode": "error",
+                        "error_code": "NETWORK_OFFLINE",
+                        "error": err,
+                        "candidates": [],
+                    });
+                }
             }
         }
     } else {
-        let prefs = load_ui_prefs(data_dir);
-        prefs
+        prefs_now
             .get("weatherLocation")
             .filter(|v| v.is_object() && v.get("lat").is_some() && v.get("lon").is_some())
             .cloned()
@@ -396,18 +422,30 @@ pub fn handle_world_weather(
     let key = cache_key_for(lat, lon);
     let now = now_epoch();
 
-    if !force {
+    if !force || offline_locked {
         if let Some(mut cached) = read_weather_cache(data_dir, &key) {
             let fetched = cached.get("fetchedAt").and_then(|v| v.as_f64()).unwrap_or(0.0);
-            if now - fetched < WEATHER_TTL_SEC {
+            if offline_locked || now - fetched < WEATHER_TTL_SEC {
                 if let Some(obj) = cached.as_object_mut() {
                     obj.insert("cached".into(), json!(true));
+                    obj.insert("offlineLocked".into(), json!(offline_locked));
                     obj.insert("location".into(), loc.clone());
                     obj.insert("candidates".into(), json!(candidates));
                 }
                 return cached;
             }
         }
+    }
+
+    if offline_locked {
+        return json!({
+            "ok": false,
+            "mode": "offline",
+            "error_code": "OFFLINE_LOCKED",
+            "error": "已开启纯离线锁，已跳过外部天气联网拉取（使用本地模拟天气）。",
+            "location": loc,
+            "candidates": candidates,
+        });
     }
 
     match fetch_open_meteo(&loc) {

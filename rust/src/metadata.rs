@@ -7,13 +7,15 @@ use crate::parser::FileRwRow;
 use crate::storage::{mem_cache, mtime_f64, plugin_root};
 use ahash::AHashMap;
 use chrono::{Duration, Local, NaiveDate, TimeZone};
+use memchr::memmem;
 use regex::Regex;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Default)]
 pub struct ConvMeta {
@@ -202,16 +204,44 @@ pub fn parse_workspace_name(raw_ws: &str) -> String {
     basename_for_workspace(&full_p)
 }
 
+fn parse_pbtxt_fast(bytes: &[u8]) -> (bool, Option<String>) {
+    let is_arch =
+        memmem::find(bytes, b"archived:true").is_some() || memmem::find(bytes, b"archived: true").is_some();
+    let title = memmem::find(bytes, b"title:\"").and_then(|pos| {
+        let start = pos + 7;
+        let rest = bytes.get(start..)?;
+        let mut i = 0usize;
+        while i < rest.len() {
+            if rest[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if rest[i] == b'"' {
+                let raw = String::from_utf8_lossy(&rest[..i]);
+                let clean = strip_prefixes(&raw);
+                return if clean.is_empty() { None } else { Some(clean) };
+            }
+            i += 1;
+        }
+        None
+    });
+    (is_arch, title)
+}
+
 pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
     let mut sig_parts = Vec::with_capacity(roots.len());
     for root in roots {
         let db = root.join("conversation_summaries.db");
+        let wal = root.join("conversation_summaries.db-wal");
         let annot = root.join("annotations");
         let convs = root.join("conversations");
         let db_mt = fs::metadata(&db).map(|m| mtime_f64(&m)).unwrap_or(0.0);
+        let (wal_mt, wal_sz) = fs::metadata(&wal)
+            .map(|m| (mtime_f64(&m), m.len()))
+            .unwrap_or((0.0, 0));
         let an_mt = fs::metadata(&annot).map(|m| mtime_f64(&m)).unwrap_or(0.0);
         let cv_mt = fs::metadata(&convs).map(|m| mtime_f64(&m)).unwrap_or(0.0);
-        sig_parts.push((db_mt, an_mt, cv_mt));
+        sig_parts.push((db_mt, wal_mt, wal_sz, an_mt, cv_mt));
     }
 
     if let Ok(guard) = mem_cache().lock() {
@@ -222,103 +252,237 @@ pub fn load_conv_meta_with_roots(roots: &[PathBuf]) -> ConvMeta {
         }
     }
 
-    static PBTXT_TITLE_RE: OnceLock<Regex> = OnceLock::new();
-    let title_re = PBTXT_TITLE_RE.get_or_init(|| Regex::new(r#"title:"((?:\\.|[^"\\])*)""#).unwrap());
+    let prev_annot: HashMap<PathBuf, (f64, u64, bool, Option<String>)> = mem_cache()
+        .lock()
+        .map(|g| g.annot_file_cache.clone())
+        .unwrap_or_default();
 
     let mut meta = ConvMeta::default();
+    let mut all_updated_annot: Vec<(PathBuf, (f64, u64, bool, Option<String>))> = Vec::new();
+
     for root in roots {
-        let db = root.join("conversation_summaries.db");
-        if db.is_file() {
-            if let Ok(conn) = Connection::open_with_flags(&db, OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
-                if let Ok(mut stmt) = conn.prepare(
-                    "SELECT conversation_id, title, parent_conversation_id, workspace_uris, nesting_depth FROM conversation_summaries",
-                ) {
-                    if let Ok(rows) = stmt.query_map([], |r| {
-                        let cid: Option<String> = r.get(0)?;
-                        let title: Option<String> = r.get(1)?;
-                        let parent: Option<String> = r.get(2)?;
-                        let ws_raw: Option<String> = r.get(3)?;
-                        let nest: Option<i64> = r.get(4)?;
-                        Ok((cid, title, parent, ws_raw, nest))
-                    }) {
-                        for row in rows.flatten() {
-                            let Some(cid) = row.0.filter(|s| !s.is_empty()) else {
-                                continue;
-                            };
-                            if let Some(parent) = row.2.filter(|s| !s.is_empty()) {
-                                meta.children.insert(cid.clone());
-                                meta.parent_map.entry(cid.clone()).or_insert(parent);
-                            }
-                            if let Some(n) = row.4 {
-                                if n > meta.max_nesting {
-                                    meta.max_nesting = n;
-                                }
-                            }
-                            if let Some(ws_raw) = row.3.filter(|s| !s.is_empty()) {
-                                if !meta.workspaces.contains_key(&cid) {
-                                    let ws_full = parse_workspace_path(&ws_raw);
-                                    let ws_name = basename_for_workspace(&ws_full);
-                                    if !ws_name.is_empty() {
-                                        meta.workspaces.insert(cid.clone(), ws_name);
-                                    }
-                                    if !ws_full.is_empty() {
-                                        meta.ws_paths.insert(cid.clone(), ws_full);
-                                    }
-                                }
-                            }
-                            if let Some(t) = row.1.filter(|s| !s.is_empty()) {
-                                meta.titles.entry(cid).or_insert_with(|| strip_prefixes(&t));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
+        let db_path = root.join("conversation_summaries.db");
         let convs_dir = root.join("conversations");
-        if convs_dir.is_dir() {
-            if let Ok(rd) = fs::read_dir(&convs_dir) {
-                for entry in rd.flatten() {
-                    if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
-                        if !stem.is_empty() {
-                            meta.has_conv_dir = true;
-                            meta.live_pbs.insert(stem.to_string());
-                        }
-                    }
-                }
-            }
-        }
-
         let annot_dir = root.join("annotations");
-        if annot_dir.is_dir() {
-            if let Ok(rd) = fs::read_dir(&annot_dir) {
-                for entry in rd.flatten() {
-                    let fn_str = entry.file_name().to_string_lossy().to_string();
-                    let Some(cid) = fn_str.strip_suffix(".pbtxt") else {
-                        continue;
-                    };
-                    if let Ok(bytes) = fs::read(entry.path()) {
-                        let txt = String::from_utf8_lossy(&bytes);
-                        if txt.contains("archived:true") || txt.contains("archived: true") {
-                            meta.archived.insert(cid.to_string());
-                        }
-                        if !meta.titles.contains_key(cid) {
-                            if let Some(caps) = title_re.captures(&txt) {
-                                let raw_t = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-                                let clean_t = strip_prefixes(raw_t);
-                                if !clean_t.is_empty() {
-                                    meta.titles.insert(cid.to_string(), clean_t);
+
+        // Run SQLite summary scan, conversations dir scan, and multi-threaded annotations scan concurrently!
+        let (db_res, conv_res, annot_res) = std::thread::scope(|s| {
+            let db_h = s.spawn(|| {
+                let mut titles: HashMap<String, String> = HashMap::new();
+                let mut children: HashSet<String> = HashSet::new();
+                let mut parent_map: HashMap<String, String> = HashMap::new();
+                let mut workspaces: HashMap<String, String> = HashMap::new();
+                let mut ws_paths: HashMap<String, String> = HashMap::new();
+                let mut max_nesting = 0i64;
+                if db_path.is_file() {
+                    if let Ok(conn) = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                        let _ = conn.busy_timeout(std::time::Duration::from_millis(1500));
+                        if let Ok(mut stmt) = conn.prepare(
+                            "SELECT conversation_id, title, parent_conversation_id, workspace_uris, nesting_depth FROM conversation_summaries",
+                        ) {
+                            if let Ok(rows) = stmt.query_map([], |r| {
+                                let cid: Option<String> = r.get(0)?;
+                                let title: Option<String> = r.get(1)?;
+                                let parent: Option<String> = r.get(2)?;
+                                let ws_raw: Option<String> = r.get(3)?;
+                                let nest: Option<i64> = r.get(4)?;
+                                Ok((cid, title, parent, ws_raw, nest))
+                            }) {
+                                for row in rows.flatten() {
+                                    let Some(cid) = row.0.filter(|s| !s.is_empty()) else {
+                                        continue;
+                                    };
+                                    if let Some(parent) = row.2.filter(|s| !s.is_empty()) {
+                                        children.insert(cid.clone());
+                                        parent_map.entry(cid.clone()).or_insert(parent);
+                                    }
+                                    if let Some(n) = row.4 {
+                                        if n > max_nesting {
+                                            max_nesting = n;
+                                        }
+                                    }
+                                    if let Some(ws_raw) = row.3.filter(|s| !s.is_empty()) {
+                                        if !workspaces.contains_key(&cid) {
+                                            let ws_full = parse_workspace_path(&ws_raw);
+                                            let ws_name = basename_for_workspace(&ws_full);
+                                            if !ws_name.is_empty() {
+                                                workspaces.insert(cid.clone(), ws_name);
+                                            }
+                                            if !ws_full.is_empty() {
+                                                ws_paths.insert(cid.clone(), ws_full);
+                                            }
+                                        }
+                                    }
+                                    if let Some(t) = row.1.filter(|s| !s.is_empty()) {
+                                        titles.entry(cid).or_insert_with(|| strip_prefixes(&t));
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
+                (titles, children, parent_map, workspaces, ws_paths, max_nesting)
+            });
+
+            let conv_h = s.spawn(|| {
+                let mut has_conv_dir = false;
+                let mut live_pbs: HashSet<String> = HashSet::new();
+                if convs_dir.is_dir() {
+                    if let Ok(rd) = fs::read_dir(&convs_dir) {
+                        for entry in rd.flatten() {
+                            if let Some(stem) = entry.path().file_stem().and_then(|st| st.to_str()) {
+                                if !stem.is_empty() {
+                                    has_conv_dir = true;
+                                    live_pbs.insert(stem.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                (has_conv_dir, live_pbs)
+            });
+
+            let annot_h = s.spawn(|| {
+                let mut archived: HashSet<String> = HashSet::new();
+                let mut annot_titles: HashMap<String, String> = HashMap::new();
+                let mut updated: Vec<(PathBuf, (f64, u64, bool, Option<String>))> = Vec::new();
+                if !annot_dir.is_dir() {
+                    return (archived, annot_titles, updated);
+                }
+                let mut misses: Vec<(String, PathBuf, f64, u64)> = Vec::new();
+                if let Ok(rd) = fs::read_dir(&annot_dir) {
+                    for entry in rd.flatten() {
+                        let fn_str = entry.file_name().to_string_lossy().to_string();
+                        let Some(cid) = fn_str.strip_suffix(".pbtxt") else {
+                            continue;
+                        };
+                        let path = entry.path();
+                        let (mt, sz) = entry
+                            .metadata()
+                            .or_else(|_| fs::metadata(&path))
+                            .map(|m| (mtime_f64(&m), m.len()))
+                            .unwrap_or((0.0, 0));
+                        if let Some((c_mt, c_sz, c_arch, c_title)) = prev_annot.get(&path) {
+                            if (*c_mt - mt).abs() < 1e-3 && *c_sz == sz && sz > 0 {
+                                if *c_arch {
+                                    archived.insert(cid.to_string());
+                                }
+                                if let Some(t) = c_title {
+                                    annot_titles.entry(cid.to_string()).or_insert_with(|| t.clone());
+                                }
+                                continue;
+                            }
+                        }
+                        misses.push((cid.to_string(), path, mt, sz));
+                    }
+                }
+                if misses.len() <= 16 {
+                    for (cid, path, mt, sz) in misses {
+                        if let Ok(bytes) = fs::read(&path) {
+                            let (is_arch, parsed_title) = parse_pbtxt_fast(&bytes);
+                            if is_arch {
+                                archived.insert(cid.clone());
+                            }
+                            if let Some(ref clean_t) = parsed_title {
+                                annot_titles.entry(cid).or_insert_with(|| clean_t.clone());
+                            }
+                            updated.push((path, (mt, sz, is_arch, parsed_title)));
+                        }
+                    }
+                } else {
+                    let n_threads = std::thread::available_parallelism()
+                        .map(|n| n.get())
+                        .unwrap_or(6)
+                        .min(8)
+                        .min(misses.len());
+                    let next_i = AtomicUsize::new(0);
+                    let out_mu: Mutex<Vec<(String, PathBuf, f64, u64, bool, Option<String>)>> =
+                        Mutex::new(Vec::with_capacity(misses.len()));
+                    std::thread::scope(|ascp| {
+                        for _ in 0..n_threads {
+                            ascp.spawn(|| {
+                                let mut local = Vec::new();
+                                loop {
+                                    let j = next_i.fetch_add(1, Ordering::Relaxed);
+                                    if j >= misses.len() {
+                                        break;
+                                    }
+                                    let (ref cid, ref path, mt, sz) = misses[j];
+                                    if let Ok(bytes) = fs::read(path) {
+                                        let (is_arch, parsed_title) = parse_pbtxt_fast(&bytes);
+                                        local.push((cid.clone(), path.clone(), mt, sz, is_arch, parsed_title));
+                                    }
+                                }
+                                if !local.is_empty() {
+                                    if let Ok(mut g) = out_mu.lock() {
+                                        g.extend(local);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                    for (cid, path, mt, sz, is_arch, parsed_title) in out_mu.into_inner().unwrap_or_default() {
+                        if is_arch {
+                            archived.insert(cid.clone());
+                        }
+                        if let Some(ref clean_t) = parsed_title {
+                            annot_titles.entry(cid).or_insert_with(|| clean_t.clone());
+                        }
+                        updated.push((path, (mt, sz, is_arch, parsed_title)));
+                    }
+                }
+                (archived, annot_titles, updated)
+            });
+
+            (
+                db_h.join().unwrap_or_default(),
+                conv_h.join().unwrap_or_default(),
+                annot_h.join().unwrap_or_default(),
+            )
+        });
+
+        let (titles, children, parent_map, workspaces, ws_paths, max_nesting) = db_res;
+        for (cid, t) in titles {
+            meta.titles.entry(cid).or_insert(t);
         }
+        for cid in children {
+            meta.children.insert(cid);
+        }
+        for (cid, p) in parent_map {
+            meta.parent_map.entry(cid).or_insert(p);
+        }
+        for (cid, ws) in workspaces {
+            meta.workspaces.entry(cid).or_insert(ws);
+        }
+        for (cid, wp) in ws_paths {
+            meta.ws_paths.entry(cid).or_insert(wp);
+        }
+        if max_nesting > meta.max_nesting {
+            meta.max_nesting = max_nesting;
+        }
+        let (has_conv_dir, live_pbs) = conv_res;
+        if has_conv_dir {
+            meta.has_conv_dir = true;
+        }
+        meta.live_pbs.extend(live_pbs);
+
+        let (archived, annot_titles, updated) = annot_res;
+        meta.archived.extend(archived);
+        for (cid, t) in annot_titles {
+            meta.titles.entry(cid).or_insert(t);
+        }
+        all_updated_annot.extend(updated);
     }
 
     if let Ok(mut guard) = mem_cache().lock() {
+        if !all_updated_annot.is_empty() {
+            if guard.annot_file_cache.len() + all_updated_annot.len() > 4096 {
+                guard.annot_file_cache.clear();
+            }
+            for (p, v) in all_updated_annot {
+                guard.annot_file_cache.insert(p, v);
+            }
+        }
         if guard.meta_by_roots.len() >= 8 {
             guard.meta_by_roots.clear();
         }

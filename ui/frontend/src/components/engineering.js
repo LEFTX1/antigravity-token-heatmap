@@ -132,6 +132,16 @@ export function renderLangDnaRibbon(data, ctx = {}) {
     <div class="lang-dna-bar ribbon-bar">${barHtml}</div>
     ${drawerHtml}`
     : '';
+  const selectedZoo = ctx?.state?.selectedZooLang || '';
+  const zooDrawerHtml = selectedZoo ? (() => {
+    const info = allLangs.find((x) => x.name === selectedZoo);
+    const gRow = feed?.[selectedZoo] || {};
+    const topFiles = (data.hotFiles || []).filter((f) => String(f.lang || '').toLowerCase() === selectedZoo.toLowerCase()).slice(0, 5);
+    return `<div class="zoo-detail-drawer">
+      <div class="zdd-head"><strong>${renderRichLangIcon(selectedZoo, info?.color || '#3de066', 18)} ${escapeHtml(selectedZoo)}</strong><span class="sec-chip">占比 ${info?.pct || 0}%</span><span class="sec-chip">写入 ${Number(gRow.writes || 0).toLocaleString()} 次</span><span class="sec-chip">分摊 ${fmtNum(gRow.tokens || 0)}</span><button type="button" class="mini-jump" data-close-zoo-lang="1">收起</button></div>
+      <div class="zdd-files">${topFiles.length ? topFiles.map((f) => `<span class="sec-chip">${escapeHtml(f.name)} · ${f.writes}写/${f.reads}读</span>`).join('') : '<span class="muted">暂无该语言高频热点文件记录</span>'}</div>
+    </div>`;
+  })() : '';
   return `<section class="surface lang-ribbon lang-habitat-card" id="sec-lang-dna" data-mod-id="sec-lang-dna" aria-label="代码语言动物园">
     <div class="section-head">
       <div class="sec-title-line">
@@ -140,6 +150,7 @@ export function renderLangDnaRibbon(data, ctx = {}) {
       </div>
     </div>
     ${zooBodyHtml}
+    ${zooDrawerHtml}
     ${arsenalDockHtml}
   </section>`;
 }
@@ -161,6 +172,10 @@ export function renderBattlegroundsCard(data, ctx = {}) {
             <span class="sec-chip accent" title="高净耗对话显示为行星，其余以星光呈现。每个对话都有独立纹理 · 主指挥 ${sw.parents || 0} 场 · 子代理 ${sw.subs || 0} 个">${uiIcon('sparkles', 11)} ${totalConvsCnt} 颗对话星体${sw.subs ? ` · ${sw.subs} 子代理` : ''}</span>
           </div>
           <div class="head-controls">
+            <div class="range-switch" data-seg-id="pile-filter" role="tablist" aria-label="星体筛选">
+              ${[['all', '全部'], ['heavy', '500K+'], ['subagents', '含子代理'], ['starred', '星标']].map(([fk, fl]) => `<button type="button" class="range-btn ${(ctx?.state?.pileFilter || 'all') === fk ? 'active' : ''}" role="tab" aria-selected="${(ctx?.state?.pileFilter || 'all') === fk ? 'true' : 'false'}" data-pile-filter="${fk}">${fl}</button>`).join('')}
+            </div>
+            <button type="button" class="mini-jump ${ctx?.state?.starLabels ? 'is-active' : ''}" data-toggle-star-labels="1" title="切换显示 Top 10 行星常驻星名标签">标签${ctx?.state?.starLabels ? '10' : '5'}</button>
             <div class="range-switch" data-seg-id="pile-color" role="tablist" aria-label="星海着色模式">
               <button type="button" class="range-btn ${colorMode === 'cosmic' ? 'active' : ''}" role="tab" aria-selected="${colorMode === 'cosmic' ? 'true' : 'false'}" data-pile-color="cosmic">行星原色</button>
               <button type="button" class="range-btn ${colorMode === 'model' ? 'active' : ''}" role="tab" aria-selected="${colorMode === 'model' ? 'true' : 'false'}" data-pile-color="model">按模型</button>
@@ -552,7 +567,7 @@ export async function generatePosterCanvas(data, { state }) {
     layout,
     theme,
     state.pinnedBadges || [],
-    { maskPrivate, annualMode, edition:state.posterEdition }
+    { maskPrivate, annualMode, edition:state.posterEdition, customTitle:state.posterCustomTitle, customAuthor:state.posterCustomAuthor }
   );
 }
 

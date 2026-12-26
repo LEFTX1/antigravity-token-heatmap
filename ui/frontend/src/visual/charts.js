@@ -2,54 +2,59 @@
 
 let _chartUid = 0;
 
-export function renderTriRingsSvg(todayRing = {}, size = 116) {
-  const fPct = Math.min(1, Number(todayRing.freshPct || 0) / 100);
-  const cPct = Math.min(1, Number(todayRing.callsPct || 0) / 100);
-  const sPct = todayRing.streakActive ? 1 : 0;
-  const uidPrefix = ++_chartUid;
+/** Shared global SVG gradient defs sprite to cut duplicate inline <defs> (#40) */
+export function renderSharedChartDefs() {
+  return `<svg width="0" height="0" style="position:absolute;pointer-events:none;overflow:hidden" aria-hidden="true"><defs>
+    <linearGradient id="ag-rg-f" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3de066"/><stop offset="100%" stop-color="#10b981"/></linearGradient>
+    <linearGradient id="ag-rg-c" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#0ea5e9"/></linearGradient>
+    <linearGradient id="ag-rg-s" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#fb923c"/></linearGradient>
+    <linearGradient id="ag-rad-beam" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3de066" stop-opacity="0.34"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/></linearGradient>
+    <radialGradient id="ag-rad-fill" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.40"/><stop offset="100%" stop-color="#3de066" stop-opacity="0.16"/></radialGradient>
+    <radialGradient id="ag-rad-fill-od" cx="50%" cy="50%" r="55%"><stop offset="0%" stop-color="#fbbf24" stop-opacity="0.42"/><stop offset="100%" stop-color="#3de066" stop-opacity="0.16"/></radialGradient>
+  </defs></svg>`;
+}
+
+export function renderTriRingsSvg(todayRing = {}, size = 116, streakInfo = {}) {
+  const fRaw = Number(todayRing.freshPct || 0) / 100;
+  const cRaw = Number(todayRing.callsPct || 0) / 100;
+  // Unify streak ring ratio with legend progress bar: currentStreak / longestStreak (#17)
+  const curS = Number(streakInfo.currentStreak || 0);
+  const maxS = Math.max(1, Number(streakInfo.longestStreak || 1));
+  const sRaw = curS > 0 ? curS / maxS : (todayRing.streakActive ? 1 : 0);
 
   const rings = [
-    { r: 48, pct: fPct, c1: '#3de066', c2: '#10b981', id: `rg-${uidPrefix}-f` },
-    { r: 37, pct: cPct, c1: '#38bdf8', c2: '#0ea5e9', id: `rg-${uidPrefix}-c` },
-    { r: 26, pct: sPct, c1: '#f472b6', c2: '#fb923c', id: `rg-${uidPrefix}-s` },
+    { key: 'fresh', label: '净耗', r: 48, raw: fRaw, pct: Math.min(1, fRaw), gid: 'ag-rg-f', c2: '#10b981' },
+    { key: 'calls', label: '轮次', r: 37, raw: cRaw, pct: Math.min(1, cRaw), gid: 'ag-rg-c', c2: '#0ea5e9' },
+    { key: 'streak', label: '连击', r: 26, raw: sRaw, pct: Math.min(1, sRaw), gid: 'ag-rg-s', c2: '#fb923c' },
   ];
-
-  const defs = rings
-    .map(
-      (rg) =>
-        `<linearGradient id="${rg.id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${rg.c1}"/><stop offset="100%" stop-color="${rg.c2}"/></linearGradient>`
-    )
-    .join('');
 
   const arcs = rings
     .map((rg) => {
       const circ = 2 * Math.PI * rg.r;
       const fillLen = Math.max(0, circ * rg.pct);
-      const theta=Math.PI*2*rg.pct;
-      const endX=60+rg.r*Math.sin(theta),endY=60-rg.r*Math.cos(theta);
+      const over = rg.raw > 1.01;
+      const overLen = over ? Math.max(0, circ * Math.min(1, rg.raw - 1)) : 0;
+      const theta = Math.PI * 2 * rg.pct;
+      const endX = 60 + rg.r * Math.sin(theta), endY = 60 - rg.r * Math.cos(theta);
       return `
         <circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="var(--border)" stroke-width="7.5" opacity="0.45"/>
-        <g opacity="${fillLen>0?1:0}">
-        <circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="url(#${rg.id})" stroke-width="7.5" stroke-linecap="round"
-          stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 60 60)"/>
-        <circle cx="${endX}" cy="${endY}" r="2.4" fill="#f4fffe" stroke="${rg.c2}" stroke-width="1.1"/></g>`;
+        <g opacity="${fillLen > 0 ? 1 : 0}">
+          <circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="url(#${rg.gid})" stroke-width="7.5" stroke-linecap="round"
+            stroke-dasharray="${fillLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 60 60)"/>
+          ${over ? `<circle cx="60" cy="60" r="${rg.r}" fill="none" stroke="#fef08a" stroke-opacity="0.72" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${overLen.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 60 60)"/>` : ''}
+          <circle cx="${endX.toFixed(1)}" cy="${endY.toFixed(1)}" r="2.4" fill="#f4fffe" stroke="${rg.c2}" stroke-width="1.1"/>
+        </g>`;
     })
     .join('');
 
-  return `<svg width="${size}" height="${size}" viewBox="0 0 120 120" class="tri-rings-svg" role="img" aria-label="今日三色闭环">
-    <defs>${defs}</defs>
+  const fPctInt = Math.round(todayRing.freshPct || 0);
+  const centerSub = fPctInt > 100 ? `净耗 ${(fPctInt / 100).toFixed(1)}×` : '净耗';
+
+  return `<svg width="${size}" height="${size}" viewBox="0 0 120 120" class="tri-rings-svg" data-tri-svg="1" role="img" aria-label="今日三色闭环">
     <circle cx="60" cy="60" r="56" stroke="var(--fg-muted)" stroke-dasharray=".84 6.49" stroke-width="2.6" fill="none" opacity=".45"/>
     ${arcs}
-    <text x="60" y="56" text-anchor="middle" fill="var(--fg)" font-size="14" font-weight="900">${todayRing.freshPct || 0}%</text>
-    ${
-      todayRing.streakActive
-        ? `<g transform="translate(60, 69)">
-            <circle class="kin-sonar" cx="-12" cy="-2" r="3.6" fill="#3de066" opacity="0.38"/>
-            <circle cx="-12" cy="-2" r="2.2" fill="#3de066"/>
-            <text x="4" y="1" text-anchor="middle" fill="var(--fg-muted)" font-size="8.5" font-weight="700">今日</text>
-          </g>`
-        : `<text x="60" y="70" text-anchor="middle" fill="var(--fg-muted)" font-size="8.5" font-weight="700">今日</text>`
-    }
+    <text x="60" y="56" text-anchor="middle" fill="var(--fg)" font-size="13.5" font-weight="900" data-tri-center-val="1">${fPctInt}%</text>
+    <text x="60" y="70" text-anchor="middle" fill="var(--fg-muted)" font-size="8.8" font-weight="700" data-tri-center-lbl="1">${centerSub}</text>
   </svg>`;
 }
 
@@ -133,29 +138,22 @@ export function renderHexRadarSvg(radarStats = [], size = 248, activeKey = '') {
     })
     .join('');
 
-  const uidPrefix = ++_chartUid;
-  const fillId = `hex-radar-fill-${uidPrefix}`;
-  const beamId = `radar-beam-grad-${uidPrefix}`;
+  const ticksSvg = [0.33, 0.66, 1.0].map((f) => {
+    const val = Math.round(maxScore * f);
+    const ty = (cy - maxR * f).toFixed(1);
+    return `<text x="${(cx + 3).toFixed(1)}" y="${ty}" fill="var(--fg-muted)" font-size="8.2" font-weight="600" opacity="0.72" dominant-baseline="central">${val}</text>`;
+  }).join('');
 
-  return `<svg width="${size + 62}" height="${size - 20}" viewBox="0 0 330 228" class="hex-radar-svg" role="img" aria-label="六维能力雷达图">
-    <defs>
-      <radialGradient id="${fillId}" cx="50%" cy="50%" r="55%">
-        <stop offset="0%" stop-color="${hasOverdrive ? '#fbbf24' : '#38bdf8'}" stop-opacity="0.42"/>
-        <stop offset="100%" stop-color="#3de066" stop-opacity="0.16"/>
-      </radialGradient>
-      <linearGradient id="${beamId}" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#3de066" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-      </linearGradient>
-    </defs>
+  return `<svg width="${size + 62}" height="${size - 26}" viewBox="0 6 330 216" class="hex-radar-svg" role="img" aria-label="六维能力雷达图">
     <circle cx="${cx}" cy="${cy}" r="${maxR+3}" stroke="var(--fg-muted)" stroke-width="2.5" fill="none" stroke-dasharray=".8 6.635" opacity=".28"/>
     ${grids}
     ${baseline100Ring}
     ${spokes}
     <g class="kin-radar-sweep" style="transform-origin:${cx}px ${cy}px">
-      <path d="M${cx},${cy} L${cx},${cy - maxR} A${maxR},${maxR} 0 0,1 ${cx + Math.round(maxR * 0.72)},${cy - Math.round(maxR * 0.69)} Z" fill="url(#${beamId})"/>
+      <path d="M${cx},${cy} L${cx},${cy - maxR} A${maxR},${maxR} 0 0,1 ${cx + Math.round(maxR * 0.72)},${cy - Math.round(maxR * 0.69)} Z" fill="url(#ag-rad-beam)"/>
     </g>
-    <polygon class="radar-poly" points="${polyPts}" fill="url(#${fillId})" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    <polygon class="radar-poly" points="${polyPts}" fill="url(#${hasOverdrive ? 'ag-rad-fill-od' : 'ag-rad-fill'})" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    ${ticksSvg}
     <circle cx="${cx}" cy="${cy}" r="2" fill="var(--accent)" pointer-events="none"/>
     ${nodesAndLabels}
   </svg>`;

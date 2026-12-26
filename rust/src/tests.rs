@@ -756,6 +756,7 @@ fn test_downsample_and_sparkline_preserve_landmarks() {
             rec: 0,
             miss: false,
             msw: false,
+            act: String::new(),
             note: String::new(),
         })
         .collect();
@@ -1243,4 +1244,192 @@ fn test_daily_hourly_binary_cache_roundtrip() {
     assert_eq!(got_day[3], [12, 1000, 4000, 500]);
     assert_eq!(got_day[21], [5, 300, 800, 120]);
     assert_eq!(got_day[10], [0, 0, 0, 0]);
+}
+
+#[test]
+fn test_live_worker_activity_classification() {
+    let tmp = make_temp_dir("worker_act");
+    let root = tmp.join("antigravity");
+    let cid = "conv_worker_test_01";
+    let tr = root
+        .join("brain")
+        .join(cid)
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    let base = Utc::now() - Duration::minutes(4);
+    write_jsonl(
+        &tr,
+        &[
+            json!({
+                "source": "USER_EXPLICIT",
+                "content": "<USER_REQUEST>Build pixel factory</USER_REQUEST>",
+                "created_at": iso_at(base, 0)
+            }),
+            json!({
+                "source": "MODEL",
+                "model": "gemini-4-neon",
+                "created_at": iso_at(base, 10),
+                "step_index": 1,
+                "input_tokens": 30_000,
+                "cache_read_tokens": 0,
+                "output_tokens": 200,
+                "thinking": "Analyzing architecture"
+            }),
+            json!({
+                "source": "MODEL",
+                "model": "gemini-4-neon",
+                "created_at": iso_at(base, 25),
+                "step_index": 2,
+                "input_tokens": 2000,
+                "cache_read_tokens": 28000,
+                "output_tokens": 500,
+                "tool_calls": [{"name": "read_file", "args": {"Path": "src/main.rs"}}]
+            }),
+            json!({
+                "source": "MODEL",
+                "model": "gemini-4-neon",
+                "created_at": iso_at(base, 45),
+                "step_index": 3,
+                "input_tokens": 2500,
+                "cache_read_tokens": 30000,
+                "output_tokens": 900,
+                "tool_calls": [{"name": "edit_file", "args": {"Path": "src/main.rs"}}]
+            }),
+            json!({
+                "type": "CHECKPOINT",
+                "created_at": iso_at(base, 55),
+                "step_index": 4
+            }),
+            json!({
+                "source": "MODEL",
+                "model": "gemini-4-neon",
+                "created_at": iso_at(base, 70),
+                "step_index": 5,
+                "input_tokens": 1200,
+                "cache_read_tokens": 9000,
+                "output_tokens": 600,
+                "tool_calls": [{"name": "invoke_subagent", "args": {"Role": "Helper"}}]
+            }),
+        ],
+    );
+
+    let curve = build_session_curve_with_roots(
+        std::slice::from_ref(&root),
+        cid,
+        &[],
+        true,
+        None,
+        0.0,
+        None,
+        None,
+        None,
+    )
+    .expect("curve should build");
+    let pts = curve["points"].as_array().expect("points array");
+    let acts: Vec<&str> = pts
+        .iter()
+        .filter_map(|p| p.get("act").and_then(|v| v.as_str()))
+        .collect();
+    assert!(acts.contains(&"truck"), "expected truck act in {acts:?}");
+    assert!(acts.contains(&"read"), "expected read act in {acts:?}");
+    assert!(acts.contains(&"code"), "expected code act in {acts:?}");
+    assert!(acts.contains(&"compact"), "expected compact act in {acts:?}");
+
+    let dd = tmp.join("data");
+    fs::create_dir_all(&dd).unwrap();
+    let mock_rt = json!({"connected": false, "runtimeMap": {}, "liveSnapshots": {}});
+    let live = collect_live_sessions_with_roots(
+        std::slice::from_ref(&root),
+        Some(&dd),
+        "recent",
+        "recent",
+        "desc",
+        true,
+        cid,
+        "",
+        true,
+        16,
+        Some(&mock_rt),
+    );
+    let sess = live["sessions"].as_array().unwrap();
+    assert_eq!(sess.len(), 1);
+    let row = &sess[0];
+    assert_eq!(row["lastActivity"], json!("compact"));
+    assert_eq!(row["recentCompacted"], json!(true));
+    assert!(row["recentActs"].as_array().unwrap().len() >= 4);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn test_new_models_places_sha256_and_offline_lock() {
+    use crate::constants::{model_labels, model_pricing_per_m};
+    use crate::places::search_local_places;
+    use crate::storage::save_ui_prefs_ext;
+    use crate::updater::sha256_hex;
+    use crate::weather::handle_world_weather;
+    use crate::agg_metrics::{build_efficiency_audit, build_momentum_payload, build_monthly_comparison};
+    use chrono::NaiveDate;
+
+    // 1. New models & family pricing fallback (#63)
+    assert_eq!(model_labels().get("gemini-4-carbon").copied(), Some("Gemini 4 Carbon"));
+    assert_eq!(model_labels().get("orchestrator-carbon").copied(), Some("Orchestrator (Carbon)"));
+    assert_eq!(model_pricing_per_m("claude-opus-9-9"), (15.0, 1.50, 75.0));
+    assert_eq!(model_pricing_per_m("gemini-5-flash-lite"), (0.10, 0.025, 0.40));
+
+    // 2. Offline Chinese places search moved to Rust (#34)
+    let sh = search_local_places("上海", false);
+    assert!(!sh.is_empty());
+    assert_eq!(sh[0]["name"], json!("上海市"));
+    let ns = search_local_places("深圳南山", false);
+    assert!(!ns.is_empty());
+    assert_eq!(ns[0]["name"], json!("南山区"));
+    let py = search_local_places("chengdu", true);
+    assert!(!py.is_empty());
+
+    // 3. SHA-256 standard test vector (#93)
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    // 4. Momentum deltas + sparklines + monthly comparison + efficiency audit (#12, #13, #14, #87, #91)
+    let mut days = serde_json::Map::new();
+    days.insert("2026-11-28".into(), json!({"input": 100, "output": 20, "fresh": 120, "total": 1000, "calls": 5}));
+    days.insert("2026-12-10".into(), json!({"input": 100, "output": 20, "fresh": 120, "total": 1000, "calls": 5}));
+    days.insert("2026-12-18".into(), json!({"input": 200, "output": 40, "fresh": 240, "total": 2500, "calls": 10}));
+    let mut dops = ahash::AHashMap::new();
+    dops.insert("2026-12-10".to_string(), [10, 2]);
+    dops.insert("2026-12-18".to_string(), [20, 4]);
+    let mut eops = ahash::AHashMap::new();
+    eops.insert("2026-12-10".to_string(), [4, 2]);
+    eops.insert("2026-12-18".to_string(), [8, 6]);
+    let mom = build_momentum_payload(NaiveDate::from_ymd_opt(2026, 12, 18).unwrap(), &days, &dops, &eops);
+    assert_eq!(mom["processedDeltaPct"], json!(150));
+    assert_eq!(mom["writesDeltaPct"], json!(100));
+    assert_eq!(mom["scoutDeltaPct"], json!(200));
+    assert_eq!(mom["sparklines"]["processed"].as_array().unwrap().len(), 7);
+    let mc = build_monthly_comparison(&days);
+    assert_eq!(mc["months"].as_array().unwrap().len(), 2);
+    let audit = build_efficiency_audit(93.0, 620_000, 2, 12, 96.0, 95.0, 10, 2, 90.0, "Big Session");
+    assert!(audit["score"].as_i64().unwrap() >= 70);
+    assert!(!audit["tips"].as_array().unwrap().is_empty());
+
+    // 5. Extended prefs & offline lock (#94)
+    let tmp = std::env::temp_dir().join(format!("th_ext_prefs_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let prefs = save_ui_prefs_ext(Some(&tmp), &json!({
+        "offline_lock": true,
+        "currency": "CNY",
+        "hm_palette": "viridis",
+        "starred_convs": {"conv123456": "milestone"},
+    }));
+    assert_eq!(prefs["offlineLock"], json!(true));
+    assert_eq!(prefs["currency"], json!("CNY"));
+    assert_eq!(prefs["hmPalette"], json!("viridis"));
+    assert_eq!(prefs["starredConvs"]["conv123456"], json!("milestone"));
+    let w = handle_world_weather(Some(&tmp), Some("AtlantisNonExistentCityXYZ"), None, false, true, false);
+    assert_eq!(w["error_code"], json!("OFFLINE_LOCKED"));
+    let _ = fs::remove_dir_all(&tmp);
 }

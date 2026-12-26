@@ -17,8 +17,9 @@ assert(fs.existsSync(UI_HTML), 'ui/app.html must exist after build');
 
 const html = fs.readFileSync(UI_HTML, 'utf8');
 const bytes = Buffer.byteLength(html, 'utf8');
-assert(bytes > 30_000 && bytes < 2_500_000, `Unexpected ui/app.html size: ${bytes} bytes`);
+assert(bytes > 30_000 && bytes < 1_500_000, `Unexpected ui/app.html size: ${bytes} bytes (target < 1.5MB)`);
 assert(html.includes('<!doctype html>') || html.includes('<!DOCTYPE html>'), 'Missing doctype');
+assert(html.includes('Content-Security-Policy'), 'Missing CSP meta tag');
 assert(html.includes('<style>') && html.includes('</style>'), 'Missing inline style block');
 assert(html.includes('<script>') && html.includes('</script>'), 'Missing inline script block');
 
@@ -26,6 +27,16 @@ assert(html.includes('<script>') && html.includes('</script>'), 'Missing inline 
 for (const forbidden of ['topRuns', 'topExact']) {
   assert(!html.includes(forbidden), `Forbidden identifier found in ui/app.html: ${forbidden}`);
 }
+
+// 2b. Verify no dead nav/scroll-spy IDs or undefined fmtUpdErr calls remain
+const mainSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'main.js'), 'utf8');
+const modalSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'components', 'session_modal.js'), 'utf8');
+const obsSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'visual', 'observatory.js'), 'utf8');
+assert(mainSrc.includes('function fmtUpdErr('), 'main.js must define fmtUpdErr');
+assert(!mainSrc.includes("'sec-rhythm'"), 'main.js must not reference dead sec-rhythm');
+assert(!modalSrc.includes("'sec-rhythm'") && !modalSrc.includes("'sec-live'"), 'session_modal.js must not link to dead sections');
+assert(!obsSrc.includes('#sec-live'), 'observatory.js must not scroll to missing #sec-live');
+assert(fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'components', 'kpi_pulse.js'), 'utf8').includes('data-kpi-drill'), 'KPI drill-downs missing');
 
 // 3. Ensure all 63 Rust achievement IDs are covered in frontend medals / bundle
 const achSrc = fs.readFileSync(ACH_RS, 'utf8');

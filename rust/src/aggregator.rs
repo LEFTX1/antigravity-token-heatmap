@@ -1,4 +1,8 @@
 use crate::achievements::build_achievements;
+use crate::agg_metrics::{
+    build_efficiency_audit, build_momentum_payload, build_monthly_comparison, build_radar_stats,
+    finalize_project_ledger, ProjectLedgerAcc,
+};
 use crate::constants::{
     archetype_def, container_skip_dirs, default_app_data_roots, default_phrase_rules, ext_lang,
     generic_dirs, is_read_tool, is_write_tool, model_pricing_per_m, tool_label, ARCHETYPE_DEFS,
@@ -10,10 +14,11 @@ use crate::domains::{
 use crate::live_sessions::{
     collect_live_sessions_with_roots, get_single_session_curve_with_roots,
 };
+use crate::live_state::fetch_live_runtime_index_with_roots;
 use crate::metadata::{
     calc_model_usd, canonical_model, chronotype_label, classify_conv_archetype_typed,
     clean_ai_reply_text, compile_user_wildcard, compute_streaks, find_root_parent,
-    load_conv_meta_with_roots, load_plugin_repo, parse_iso_fast_local, pct_delta,
+    load_conv_meta_with_roots, load_plugin_repo, parse_iso_fast_local,
     project_op_counts_typed, resolve_conv_title, resolve_conv_workspace_typed, round_dp, ConvMeta,
 };
 use crate::parser::{parse_transcript_typed, FileRwRow, ParsedTranscript};
@@ -66,8 +71,23 @@ fn scan_transcripts(roots: &[PathBuf]) -> (Vec<(String, PathBuf, f64, u64)>, u64
     if use_ttl {
         if let Ok(g) = mem_cache().lock() {
             if let Some((ts, list, sz, mt)) = g.scan_agg_cache.get(roots) {
-                if now_m.duration_since(*ts) < Duration::from_secs_f64(2.5) {
+                if now_m.duration_since(*ts) < Duration::from_secs_f64(4.0) {
                     return (list.clone(), *sz, *mt);
+                }
+            }
+            if let Some((ts, map)) = g.discover_cache.get(roots) {
+                if now_m.duration_since(*ts) < Duration::from_secs_f64(4.0) {
+                    let mut uniq_stat = Vec::with_capacity(map.len());
+                    let mut sum_size = 0u64;
+                    let mut max_mtime = 0.0f64;
+                    for (cid, (fp, mt, sz)) in map {
+                        uniq_stat.push((cid.clone(), fp.clone(), *mt, *sz));
+                        sum_size = sum_size.saturating_add(*sz);
+                        if *mt > max_mtime {
+                            max_mtime = *mt;
+                        }
+                    }
+                    return (uniq_stat, sum_size, max_mtime);
                 }
             }
         }
@@ -520,91 +540,7 @@ fn build_conv_detail_payload(
     (Value::Object(row), Value::Object(detail))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_radar_stats(
-    write_cnt: i64,
-    read_cnt: i64,
-    think_chars: i64,
-    think_calls: i64,
-    cmd_cnt: i64,
-    web_cnt: i64,
-    browser_cnt: i64,
-    sub_count: i64,
-    agent_msgs: i64,
-    longest_streak: i64,
-    max_conv_calls: i64,
-) -> Vec<Value> {
-    // Higher mastery benchmarks + uncapped Overdrive (>100): no artificial 99 ceiling
-    let norm = |val: f64, bench: f64| -> i64 {
-        if val <= 0.0 {
-            return 10;
-        }
-        let ratio = (val / bench.max(1.0)).powf(0.56) * 100.0;
-        (ratio.round() as i64).max(10)
-    };
-    let code_val = write_cnt + read_cnt;
-    let think_wan = (think_chars as f64 / 10000.0).round() as i64;
-    let scout_val = web_cnt + browser_cnt;
-    let swarm_val = sub_count * 12 + agent_msgs;
-    let endur_val = longest_streak * 220 + max_conv_calls;
-
-    vec![
-        json!({
-            "key": "code",
-            "label": "代码铸造",
-            "score": norm(code_val as f64, 60000.0),
-            "raw": code_val,
-            "desc": "源码编辑写入与工程阅读检视的综合编码强度",
-            "detail": format!("改写 {} + 阅读 {} = {} 次", fmt_comma(write_cnt), fmt_comma(read_cnt), fmt_comma(code_val)),
-            "formula": "round((代码读写总数 / 60,000)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-        json!({
-            "key": "think",
-            "label": "深度推演",
-            "score": norm(think_wan as f64, 4800.0),
-            "raw": think_wan,
-            "desc": "驱动 AI 进行长链深度思考与架构推演的总字量",
-            "detail": format!("深度思考 {} 万字（共触发 {} 次）", fmt_comma(think_wan), fmt_comma(think_calls)),
-            "formula": "round((深度思考万字数 / 4,800)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-        json!({
-            "key": "cmd",
-            "label": "终端执行",
-            "score": norm(cmd_cnt as f64, 65000.0),
-            "raw": cmd_cnt,
-            "desc": "命令行编译、测试、脚本与自动化运维驱动强度",
-            "detail": format!("累计执行终端命令 {} 次", fmt_comma(cmd_cnt)),
-            "formula": "round((终端命令次数 / 65,000)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-        json!({
-            "key": "scout",
-            "label": "情报侦察",
-            "score": norm(scout_val as f64, 10000.0),
-            "raw": scout_val,
-            "desc": "实时联网检索、资料核验与内置浏览器真机实操",
-            "detail": format!("网页检索 {} + 浏览器实操 {} = {} 次", fmt_comma(web_cnt), fmt_comma(browser_cnt), fmt_comma(scout_val)),
-            "formula": "round((检索+浏览器操作 / 10,000)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-        json!({
-            "key": "swarm",
-            "label": "集群统帅",
-            "score": norm(swarm_val as f64, 4500.0),
-            "raw": sub_count,
-            "desc": "多代理并发派发与跨代理消息协同指挥能力",
-            "detail": format!("子代理 {}×12 + 调度消息 {} = {} 点", sub_count, fmt_comma(agent_msgs), fmt_comma(swarm_val)),
-            "formula": "round(((子代理×12 + 调度消息) / 4,500)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-        json!({
-            "key": "endurance",
-            "label": "持久耐力",
-            "score": norm(endur_val as f64, 22000.0),
-            "raw": longest_streak,
-            "desc": "连续作战毅力与单场超长深度交互马拉松实力",
-            "detail": format!("最长连击 {}天×220 + 单场最高 {}轮 = {} 点", longest_streak, fmt_comma(max_conv_calls), fmt_comma(endur_val)),
-            "formula": "round(((最长连击×220 + 单场最高轮) / 22,000)^0.56 × 100)，满格基准 100 · 无上限",
-        }),
-    ]
-}
+// Radar builder moved to crate::agg_metrics::build_radar_stats (#64)
 
 fn build_autonomy_and_phrases(
     run_durations_agg: &[f64],
@@ -1098,11 +1034,13 @@ pub fn collect_heatmap_data_with_roots(
         })
         .sum();
 
+    let tz_offset_min = Local::now().offset().local_minus_utc() / 60;
     let sig = format!(
-        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
+        "{:?}|{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{:?}|{:?}",
         dd,
         roots,
         today_now_str,
+        tz_offset_min,
         wdays,
         uniq_stat.len(),
         sum_size,
@@ -1144,26 +1082,42 @@ pub fn collect_heatmap_data_with_roots(
 
     let prof = std::env::var_os("TH_PROFILE").is_some();
     let t0 = Instant::now();
-    let meta = load_conv_meta_with_roots(roots);
-    let t_meta = t0.elapsed();
-    hydrate_manifest_cache(&dd);
-    let mut disk_cache_arc: Arc<DiskCacheMap> = {
-        let hit = mem_cache()
-            .lock()
-            .ok()
-            .and_then(|g| g.disk_by_dir.get(&dd).cloned());
-        match hit {
-            Some(d) => d,
-            None => {
-                let loaded = Arc::new(load_disk_cache(Some(&dd)));
-                if let Ok(mut g) = mem_cache().lock() {
-                    g.disk_by_dir.insert(dd.clone(), Arc::clone(&loaded));
+    // Run metadata (SQLite + parallel annotations), disk cache load, manifest hydrate,
+    // and live runtime RPC pre-warm concurrently to collapse cold-start waterfall!
+    let (meta, mut disk_cache_arc) = std::thread::scope(|s| {
+        let meta_h = s.spawn(|| load_conv_meta_with_roots(roots));
+        let live_h = if with_live {
+            Some(s.spawn(|| {
+                let _ = fetch_live_runtime_index_with_roots(roots, 8, &[]);
+            }))
+        } else {
+            None
+        };
+        hydrate_manifest_cache(&dd);
+        let cache_arc: Arc<DiskCacheMap> = {
+            let hit = mem_cache()
+                .lock()
+                .ok()
+                .and_then(|g| g.disk_by_dir.get(&dd).cloned());
+            match hit {
+                Some(d) => d,
+                None => {
+                    let loaded = Arc::new(load_disk_cache(Some(&dd)));
+                    if let Ok(mut g) = mem_cache().lock() {
+                        g.disk_by_dir.insert(dd.clone(), Arc::clone(&loaded));
+                    }
+                    loaded
                 }
-                loaded
             }
+        };
+        let meta = meta_h.join().unwrap_or_default();
+        if let Some(lh) = live_h {
+            let _ = lh.join();
         }
-    };
-    let t_cache = t0.elapsed();
+        (meta, cache_arc)
+    });
+    let t_meta = t0.elapsed();
+    let t_cache = t_meta;
 
     // Phase 1: Check cache hits & parallel-parse all missing/stale transcripts across CPU cores!
     let mut parsed_entries: Vec<Option<Arc<ParsedTranscript>>> = vec![None; uniq_stat.len()];
@@ -1304,6 +1258,9 @@ pub fn collect_heatmap_data_with_roots(
     }
     let mut daily_agg: BTreeMap<String, DayAgg> = BTreeMap::new();
     let mut daily_ops_agg: AHashMap<String, [i64; 2]> = AHashMap::new();
+    let mut daily_ext_ops_agg: AHashMap<String, [i64; 2]> = AHashMap::new();
+    let mut has_exact_ext_ops = false;
+    let mut total_cache_creation = 0i64;
     let mut hourly_calls = [0i64; 24];
     let mut hourly_fresh = [0i64; 24];
     let mut hourly_input = [0i64; 24];
@@ -1322,6 +1279,7 @@ pub fn collect_heatmap_data_with_roots(
     let mut ext_agg: AHashMap<String, i64> = AHashMap::new();
     let mut growth = HashMap::<&str, [i64; 3]>::new();
     let mut unique_files_agg: AHashSet<String> = AHashSet::new();
+    let mut project_ledger_acc: HashMap<String, ProjectLedgerAcc> = HashMap::new();
     let mut workspaces_agg: AHashMap<String, (i64, i64, i64, i64)> = AHashMap::new();
     let mut conv_rows: Vec<Value> = Vec::new();
     let mut conv_detail_raw: HashMap<String, Value> = HashMap::new();
@@ -1371,6 +1329,7 @@ pub fn collect_heatmap_data_with_roots(
     let mut total_checkpoints = 0i64;
     let mut longest_flow_sec = 0i64;
     let mut total_flow_sec = 0i64;
+    let mut human_flow_sec_max = 0i64;
     let mut max_single_out = 0i64;
     let mut max_single_in = 0i64;
     let mut max_conv_calls = 0i64;
@@ -1467,6 +1426,8 @@ pub fn collect_heatmap_data_with_roots(
 
         longest_flow_sec = longest_flow_sec.max(c_flow_s);
         total_flow_sec += parsed.total_flow_sec;
+        human_flow_sec_max = human_flow_sec_max.max(parsed.human_flow_sec);
+        total_cache_creation += parsed.cache_creation_tokens;
         max_single_out = max_single_out.max(parsed.max_single_out);
         max_single_in = max_single_in.max(c_sin_n);
         max_conv_calls = max_conv_calls.max(c_calls_n);
@@ -1511,6 +1472,14 @@ pub fn collect_heatmap_data_with_roots(
             let row = daily_ops_agg.entry(dk.clone()).or_insert([0, 0]);
             row[0] += op_v[0];
             row[1] += op_v[1];
+        }
+        if !parsed.daily_ext_ops.is_empty() {
+            has_exact_ext_ops = true;
+            for (dk, eo_v) in &parsed.daily_ext_ops {
+                let row = daily_ext_ops_agg.entry(dk.clone()).or_insert([0, 0]);
+                row[0] += eo_v[0];
+                row[1] += eo_v[1];
+            }
         }
         for (tn, &tc) in &parsed.tools {
             *tools_agg.entry(tn.clone()).or_insert(0) += tc;
@@ -1915,8 +1884,13 @@ pub fn collect_heatmap_data_with_roots(
         cid: String,
         ws_key: String,
         c_calls: i64,
+        m_in: i64,
+        m_ca: i64,
         m_fresh: i64,
         m_out: i64,
+        m_writes: i64,
+        m_act_usd: f64,
+        top_model: String,
         cache_eligible: bool,
         conv_row: Value,
         conv_det: Value,
@@ -1951,13 +1925,20 @@ pub fn collect_heatmap_data_with_roots(
             &dom_meta,
         );
         let cache_eligible = cutoff_str.is_empty() || w.parsed.first_day.as_str() >= cutoff_str.as_str();
+        let m_writes: i64 = w.parsed.tools.iter().filter(|(k, _)| is_write_tool(k)).map(|(_, v)| *v).sum();
+        let top_model = w.cm_fresh.iter().max_by(|a, b| a.1.cmp(b.1)).map(|(k, _)| k.clone()).unwrap_or_default();
         MainOut {
             idx: w.idx,
             cid: w.cid.clone(),
             ws_key,
             c_calls,
+            m_in: w.m_in,
+            m_ca: w.m_ca,
             m_fresh: w.m_fresh,
             m_out: w.m_out,
+            m_writes,
+            m_act_usd: w.m_act_usd,
+            top_model,
             cache_eligible,
             conv_row,
             conv_det,
@@ -2003,11 +1984,23 @@ pub fn collect_heatmap_data_with_roots(
             new_details_for_cache.insert(mo.cid.clone(), mo.conv_det.clone());
         }
         conv_detail_raw.insert(mo.cid, mo.conv_det);
-        let wrow = workspaces_agg.entry(mo.ws_key).or_insert((0, 0, 0, 0));
+        let wrow = workspaces_agg.entry(mo.ws_key.clone()).or_insert((0, 0, 0, 0));
         wrow.0 += 1;
         wrow.1 += mo.c_calls;
         wrow.2 += mo.m_fresh;
         wrow.3 += mo.m_out;
+        let pl = project_ledger_acc.entry(mo.ws_key).or_default();
+        pl.convs += 1;
+        pl.calls += mo.c_calls;
+        pl.fresh += mo.m_fresh;
+        pl.input += mo.m_in;
+        pl.cache += mo.m_ca;
+        pl.output += mo.m_out;
+        pl.writes += mo.m_writes;
+        pl.est_usd += mo.m_act_usd;
+        if !mo.top_model.is_empty() {
+            *pl.model_fresh.entry(mo.top_model).or_insert(0) += mo.m_fresh;
+        }
     }
 
     let t_after_main = t0.elapsed();
@@ -2022,7 +2015,16 @@ pub fn collect_heatmap_data_with_roots(
         }
     }
     if cache_dirty {
+        #[cfg(test)]
         save_disk_cache(Some(&dd), &disk_cache_arc);
+        #[cfg(not(test))]
+        {
+            let dd_bg = dd.clone();
+            let cache_bg = Arc::clone(&disk_cache_arc);
+            let _ = std::thread::Builder::new()
+                .name("th-cache-save".to_string())
+                .spawn(move || save_disk_cache(Some(&dd_bg), &cache_bg));
+        }
     }
     if prof {
         eprintln!(
@@ -2191,9 +2193,13 @@ pub fn collect_heatmap_data_with_roots(
     } else {
         0.0
     };
-    let out_chars_est = (total_output as f64 * 0.75) as i64;
+    let out_chars_est = if ai_stats_agg[1] > 0 {
+        ai_stats_agg[1]
+    } else {
+        (total_output as f64 * 0.75) as i64
+    };
     let est_code_lines = (total_output as f64 / 9.0).round() as i64;
-    let a4_pages = (out_chars_est as f64 / 800.0).round() as i64;
+    let a4_pages = (out_chars_est as f64 / 500.0).round() as i64;
     let avg_daily_fresh = (total_fresh as f64 / active_keys.len().max(1) as f64).round() as i64;
     let avg_daily_calls = (total_calls as f64 / active_keys.len().max(1) as f64).round() as i64;
 
@@ -2340,39 +2346,7 @@ pub fn collect_heatmap_data_with_roots(
         max_conv_calls,
     );
 
-    let mut ws_vec: Vec<(String, i64, i64, i64, i64)> = workspaces_agg
-        .into_iter()
-        .map(|(nm, (convs, calls, fresh, output))| (nm, convs, calls, fresh, output))
-        .collect();
-    ws_vec.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(&b.0)));
-    let tot_proj_fresh: i64 = ws_vec.iter().map(|w| w.3).sum::<i64>().max(1);
-    let workspaces_out: Vec<Value> = ws_vec
-        .iter()
-        .take(8)
-        .map(|(nm, convs, calls, fresh, output)| {
-            json!({
-                "name": nm,
-                "convs": convs,
-                "calls": calls,
-                "fresh": fresh,
-                "output": output,
-            })
-        })
-        .collect();
-    let projects_out: Vec<Value> = ws_vec
-        .iter()
-        .take(8)
-        .map(|(nm, convs, calls, fresh, output)| {
-            json!({
-                "name": nm,
-                "convs": convs,
-                "calls": calls,
-                "fresh": fresh,
-                "output": output,
-                "pct": round_dp((*fresh as f64 / tot_proj_fresh as f64) * 100.0, 1),
-            })
-        })
-        .collect();
+    let (workspaces_out, projects_out) = finalize_project_ledger(project_ledger_acc);
 
     let mut top_convs_sorted = conv_rows.clone();
     top_convs_sorted.sort_by(|a, b| v_i64(b.get("fresh")).cmp(&v_i64(a.get("fresh"))));
@@ -2645,47 +2619,19 @@ pub fn collect_heatmap_data_with_roots(
     let anchor_str = active_keys.last().cloned().unwrap_or_else(|| today_str.clone());
     let anchor_dt =
         NaiveDate::parse_from_str(&anchor_str, "%Y-%m-%d").unwrap_or(today_date);
-    let (mut c7_fresh, mut c7_out, mut c7_calls, mut c7_tools, mut c7_think, mut c7_days) =
-        (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
-    let (mut p7_fresh, mut p7_out, mut p7_calls, mut p7_tools, mut p7_think, mut p7_days) =
-        (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
-    for i in 0..7i64 {
-        let dk_c = (anchor_dt - ChronoDuration::days(i))
-            .format("%Y-%m-%d")
-            .to_string();
-        if let Some(row) = days_out.get(&dk_c) {
-            c7_days += 1;
-            c7_fresh += v_i64(row.get("fresh"));
-            c7_out += v_i64(row.get("output"));
-            c7_calls += v_i64(row.get("calls"));
-        }
-        if let Some(op) = daily_ops_agg.get(&dk_c) {
-            c7_tools += op[0];
-            c7_think += op[1];
-        }
-        let dk_p = (anchor_dt - ChronoDuration::days(7 + i))
-            .format("%Y-%m-%d")
-            .to_string();
-        if let Some(row) = days_out.get(&dk_p) {
-            p7_days += 1;
-            p7_fresh += v_i64(row.get("fresh"));
-            p7_out += v_i64(row.get("output"));
-            p7_calls += v_i64(row.get("calls"));
-        }
-        if let Some(op) = daily_ops_agg.get(&dk_p) {
-            p7_tools += op[0];
-            p7_think += op[1];
+    if !has_exact_ext_ops && total_tool_calls > 0 {
+        let wr_ratio = write_cnt as f64 / total_tool_calls as f64;
+        let sc_ratio = (web_cnt + browser_cnt) as f64 / total_tool_calls as f64;
+        for (dk, op) in &daily_ops_agg {
+            let t_day = op[0] as f64;
+            daily_ext_ops_agg.insert(
+                dk.clone(),
+                [(t_day * wr_ratio).round() as i64, (t_day * sc_ratio).round() as i64],
+            );
         }
     }
-
-    let mut momentum_out = json!({
-        "cur7Fresh": c7_fresh, "prev7Fresh": p7_fresh, "freshDeltaPct": pct_delta(c7_fresh, p7_fresh),
-        "cur7Output": c7_out, "prev7Output": p7_out, "outputDeltaPct": pct_delta(c7_out, p7_out),
-        "cur7Calls": c7_calls, "prev7Calls": p7_calls, "callsDeltaPct": pct_delta(c7_calls, p7_calls),
-        "cur7Tools": c7_tools, "prev7Tools": p7_tools, "toolsDeltaPct": pct_delta(c7_tools, p7_tools),
-        "cur7Thinking": c7_think, "prev7Thinking": p7_think, "thinkingDeltaPct": pct_delta(c7_think, p7_think),
-        "cur7ActiveDays": c7_days, "prev7ActiveDays": p7_days,
-    });
+    let mut momentum_out = build_momentum_payload(anchor_dt, &days_out, &daily_ops_agg, &daily_ext_ops_agg);
+    let monthly_comparison_out = build_monthly_comparison(&days_out);
 
     let mut action_specs = vec![
         ("cmd", "终端命令行执行", "编译、测试、脚本与系统自动化执行", "#38bdf8", cmd_cnt),
@@ -2798,6 +2744,10 @@ pub fn collect_heatmap_data_with_roots(
         })
         .collect();
 
+    let mut c7_fresh = v_i64(momentum_out.get("cur7Fresh"));
+    let mut p7_fresh = v_i64(momentum_out.get("prev7Fresh"));
+    let mut c7_out = v_i64(momentum_out.get("cur7Output"));
+    let mut c7_days = v_i64(momentum_out.get("cur7ActiveDays"));
     let full_data = if wdays > 0 {
         Some(collect_heatmap_data_with_roots(roots, Some(&dd), 0, false))
     } else {
@@ -3055,17 +3005,42 @@ pub fn collect_heatmap_data_with_roots(
     } else {
         0.0
     };
+    let longest_auto_min = run_durations_agg
+        .iter()
+        .copied()
+        .fold(0.0f64, f64::max);
+    let top_heavy_title = ctx_top_convs
+        .first()
+        .and_then(|c| c.get("title"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let efficiency_audit_out = build_efficiency_audit(
+        cache_hit_rate,
+        max_ctx_val,
+        cb3 as i64,
+        total_checkpoints,
+        edit_hit_rate,
+        tool_clean_rate,
+        err_sum_raw,
+        *error_cats_agg.get("api_net").unwrap_or(&0),
+        longest_auto_min,
+        top_heavy_title,
+    );
     let leverage_stats = json!({
         "userPrompts": total_user_prompts,
         "userChars": total_user_chars,
         "outChars": out_chars_est,
+        "outCharsMeasured": ai_stats_agg[1] > 0,
         "charRatio": char_ratio,
         "toolsPerPrompt": tools_per_prompt,
         "errorRecoveries": total_error_events,
         "localToolErrors": local_tool_errs,
         "editHitRate": edit_hit_rate,
         "toolCleanRate": tool_clean_rate,
+        "cacheCreationTokens": total_cache_creation,
         "longestFlowHours": round_dp(longest_flow_sec as f64 / 3600.0, 1),
+        "humanFlowHours": round_dp(human_flow_sec_max as f64 / 3600.0, 1),
+        "longestAutoMin": round_dp(longest_auto_min, 1),
         "totalFlowHours": round_dp(total_flow_sec as f64 / 3600.0, 1),
     });
 
@@ -3281,9 +3256,27 @@ pub fn collect_heatmap_data_with_roots(
         .cloned()
         .unwrap_or_else(|| today_str.clone());
 
+    let parse_ms = round_dp(t0.elapsed().as_secs_f64() * 1000.0, 1);
+    if let Ok(mut g) = mem_cache().lock() {
+        g.last_parse_ms = parse_ms;
+        g.last_tz_offset_min = tz_offset_min;
+    }
+    let diagnostics_out = json!({
+        "roots": roots.iter().map(|r| r.to_string_lossy().to_string()).collect::<Vec<_>>(),
+        "dataDir": dd.to_string_lossy().to_string(),
+        "cacheBytes": crate::storage::cache_file_bytes(Some(&dd)),
+        "indexedFiles": uniq_stat.len(),
+        "lastParseMs": parse_ms,
+        "tzOffsetMin": tz_offset_min,
+        "offlineLock": ui_prefs.get("offlineLock").cloned().unwrap_or(json!(false)),
+        "hasExactExtOps": has_exact_ext_ops,
+        "cacheVersion": crate::constants::CACHE_VERSION,
+        "binVersion": 4,
+    });
     let result = json!({
         "windowDays": wdays,
         "today": today_str,
+        "tzOffsetMin": tz_offset_min,
         "firstDate": first_date,
         "lastDate": last_date,
         "prefs": ui_prefs,
@@ -3325,6 +3318,9 @@ pub fn collect_heatmap_data_with_roots(
         "promptPhrases": prompt_phrases_out,
         "aiPhrases": ai_phrases_out,
         "momentum": momentum_out,
+        "monthlyComparison": monthly_comparison_out,
+        "efficiencyAudit": efficiency_audit_out,
+        "diagnostics": diagnostics_out,
         "toolBreakdown": tool_breakdown_out,
         "actionBreakdown": action_breakdown_out,
         "mcpEcosystem": mcp_eco_out,
@@ -3447,9 +3443,12 @@ pub fn get_single_session_detail_with_roots(
             let p = Arc::new(parse_transcript_typed(&fp, "")?);
             let mut next_cache = (*disk_cache_arc).clone();
             next_cache.insert(fp_key, Arc::clone(&p));
-            save_disk_cache(Some(&dd), &next_cache);
-            if let Ok(mut g) = mem_cache().lock() {
-                g.disk_by_dir.insert(dd.clone(), Arc::new(next_cache));
+            let should_flush = mem_cache().lock().ok().map(|mut g| {
+                g.disk_by_dir.insert(dd.clone(), Arc::new(next_cache.clone()));
+                g.last_disk_flush.map(|t| t.elapsed() >= Duration::from_secs(10)).unwrap_or(true)
+            }).unwrap_or(false);
+            if should_flush {
+                save_disk_cache(Some(&dd), &next_cache);
             }
             p
         }
@@ -3555,9 +3554,12 @@ pub fn get_single_session_detail_with_roots(
     }
     if cache_dirty {
         if let Some(next_cache) = working_cache {
-            save_disk_cache(Some(&dd), &next_cache);
-            if let Ok(mut g) = mem_cache().lock() {
-                g.disk_by_dir.insert(dd.clone(), Arc::new(next_cache));
+            let should_flush = mem_cache().lock().ok().map(|mut g| {
+                g.disk_by_dir.insert(dd.clone(), Arc::new(next_cache.clone()));
+                g.last_disk_flush.map(|t| t.elapsed() >= Duration::from_secs(10)).unwrap_or(true)
+            }).unwrap_or(false);
+            if should_flush {
+                save_disk_cache(Some(&dd), &next_cache);
             }
         }
     }

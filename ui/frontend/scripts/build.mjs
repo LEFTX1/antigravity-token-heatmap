@@ -34,7 +34,8 @@ async function main() {
   const compactLogo = rawLogo.replace(/>\s+</g, '><').replace(/\s+/g, ' ').trim();
   const faviconTag = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(compactLogo)}" />`;
 
-  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Token 热力图与战绩墙</title>${faviconTag}<style>${cssResult.code}</style></head><body><div id="app"></div><div id="modal-root"></div><script>${jsText}</script></body></html>`;
+  const csp = "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; connect-src 'none'; worker-src blob:; object-src 'none'; base-uri 'none';";
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="${csp}" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Token 热力图与战绩墙</title>${faviconTag}<style>${cssResult.code}</style></head><body><div id="app"></div><div id="modal-root"></div><script>${jsText}</script></body></html>`;
 
   const outPath = resolve(FRONTEND_DIR, '../app.html');
   mkdirSync(dirname(outPath), { recursive: true });

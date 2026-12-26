@@ -5,6 +5,9 @@ All notable changes to `antigravity-token-heatmap` are documented in this file.
 ## [Unreleased]
 
 ### Added & Changed
+- **全链路冷启并发化与 Electron 侧栏零空载渲染优化 (`metadata.rs` / `aggregator.rs` / `live_sessions.rs` / `scene.js` / `cash_cannon.js` / `habitat.js` / `main.js` / `layout.css` / `scenes.css`)**：
+  - Rust 后端：`load_conv_meta_with_roots` 将 SQLite、目录扫描与多线程并行 `annotations/*.pbtxt` 零正则字节扫描并发执行，并新增单文件 `(mtime, size)` 缓存与 SQLite `-wal` 签名感知；`collect_heatmap_data` 将元数据、二进制缓存加载与实时运行时探针三路并发，合并扫描缓存并改为后台线程异步落盘 `transcript_cache_v11.bin`。
+  - 前端渲染：`cash_cannon.js` 与 `habitat.js`（语言动物园）接入 `whenVisible` 视口懒挂载消除首屏离屏强制重排，`renderModals()` 无弹窗时短路跳过，`scene.js` 取消 1× 屏强制 1.55×–2.25× 过采样并收紧失焦/离窗休眠时间（1.2s–2.2s 即休眠让出 GPU 给对话流式吐字），收窄粘性顶栏与浮层 `backdrop-filter` 模糊半径。
 - **全场景 100× 级动画性能与显存重构 (`scene.js` / `world_tree.js` / `cash_cannon.js` / `observatory.js` / `rhythm_stage.js` / `element_stage.js` / `live_stage3d.js` / `habitat.js`)**：引入物理不可见即停 + 离屏显存驱逐与秒级重载、全页/侧边栏焦点区分与移走鼠标转 30fps 长观赏巡航调度，闲置 Canvas 显存压降至 `0 MB`、活跃 CPU 降耗 `2.1×–10.9×`。
 - **算力世界树光学深空、精准天际线与分段成长曲线 (`world_tree.js` / `atmosphere.js` / `growth.js` / `weather.rs`)**：
   - 支持配置国内/全球城市地区实时同步天气并全量模拟晴/多云/雨/雪/雷暴/雾/沙尘粒子与昼夜色温；

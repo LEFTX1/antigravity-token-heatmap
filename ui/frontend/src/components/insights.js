@@ -4,6 +4,7 @@
 
 import { uiIcon } from '../visual/icons.js';
 import { ledger, usd, VAULT_MILESTONES } from '../visual/cash_cannon.js';
+import { fmtMoney } from '../utils/format.js';
 
 export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
   const ch = data.contextHealth || {};
@@ -31,21 +32,40 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
         .join('')
     : '<span class="vault-ms-prefix"></span>';
 
+  const cur = state.currency === 'CNY' ? 'CNY' : 'USD';
+  const rate = Number(state.cnyRate || 7.25);
+  const mny = (n) => fmtMoney(n, cur, rate);
+  const actualSharePct = total > 0 ? Math.max(2, Math.min(98, Math.round((actual / total) * 100))) : 50;
+  const pricingRows = Array.isArray(finops.byModel) ? finops.byModel.slice(0, 6) : [];
+
   return `<section id="sec-insights" class="insights-single">
     <section class="surface" data-mod-id="sec-insights-brief">
       <div class="section-head">
         <div class="sec-title-line"><h2 class="section-title">${uiIcon('dollar', 16)} Token 等效金库</h2><span class="sec-chip vault-head-tier" style="--tier-col:${vm.tier.color}">${escapeHtml(vm.tierBadge)} · ${vm.fillPct}%</span>${momBadgeHtml}</div>
-        <div class="sec-head-actions"><span class="sec-chip accent">缓存省 ${finops.savedPct || 0}%</span></div>
+        <div class="sec-head-actions">
+          <button type="button" class="mini-jump ${cur === 'CNY' ? 'is-active' : ''}" data-toggle-currency="1" title="切换美元 / 人民币估值显示">${cur === 'CNY' ? '¥ CNY' : '$ USD'}</button>
+          <button type="button" class="mini-jump ${state.vaultSplitMode ? 'is-active' : ''}" data-toggle-vault-split="1" title="查看折后净成本 vs 缓存省费对照">${state.vaultSplitMode ? '收起账单' : '账单与单价'}</button>
+          <span class="sec-chip accent">缓存省 ${finops.savedPct || 0}%</span>
+        </div>
       </div>
       <div class="finops-panoramic">
         <div class="vault-tags">
-          <span class="vault-total" data-tip="全部 Token 按未折扣 API 价格估算，非实际账单">未折扣估值 <strong>${usd(total)}</strong></span>
-          <span>折后 <b>${usd(actual)}</b></span>
-          <span>节省 <b>${usd(saved)}</b></span>
-          <span>日均 <b>${usd(finops.avgDailyUsd || 0)}</b></span>
+          <span class="vault-total" data-tip="全部 Token 按未折扣 API 价格估算，非实际账单">未折扣估值 <strong>${mny(total)}</strong></span>
+          <span>折后 <b>${mny(actual)}</b></span>
+          <span>节省 <b>${mny(saved)}</b></span>
+          <span>日均 <b>${mny(finops.avgDailyUsd || 0)}</b></span>
           ${lev.editHitRate != null ? `<span>编辑命中 <b>${lev.editHitRate}%</b></span>` : ''}
           ${ch.totalCheckpoints != null ? `<span>压缩 <b>${Number(ch.totalCheckpoints).toLocaleString()} 次</b></span>` : ''}
         </div>
+        <div class="vault-split-bar" data-tip="折后实际等效 ${mny(actual)} (${actualSharePct}%) vs Prompt 缓存节省 ${mny(saved)} (${100 - actualSharePct}%)">
+          <span class="vsb-actual" style="width:${actualSharePct}%"></span>
+          <span class="vsb-saved" style="width:${100 - actualSharePct}%"></span>
+        </div>
+        ${state.vaultSplitMode && pricingRows.length ? `<div class="vault-price-table">
+          <div class="vpt-head"><span>模型</span><span>未折扣估值</span><span>折后估算</span><span>节省比例</span></div>
+          ${pricingRows.map((m) => `<div class="vpt-row"><span>${escapeHtml(m.displayName || m.model)}</span><b>${mny(m.withoutCacheUsd || 0)}</b><b>${mny(m.actualUsd || 0)}</b><span class="accent">${m.savedPct || 0}%</span></div>`).join('')}
+          <div class="vpt-note">注：以上金额均按同级公开 API 挂牌单价（Input / Cache / Output）估算，仅供理解算力体量，非实际扣费账单。</div>
+        </div>` : ''}
         <div class="cash-vault-stage" data-cash-vault>
           <canvas class="cash-vault-canvas" data-cash-canvas aria-label="等效金额逐张叠钞"></canvas>
           <div class="cash-vault-top">
@@ -69,7 +89,6 @@ export function renderInsightsFinopsSection(data, state, { escapeHtml }) {
           <div class="vault-ms-row">
             <div class="vault-ms-list">${milestoneHtml}</div>
             <div class="vault-ms-right">
-              
               <button type="button" class="vault-reset-btn" data-vault-reset hidden>回到当前</button>
             </div>
           </div>
@@ -142,10 +161,10 @@ export function renderArsenalDockHtml(data, { fmtNum, escapeHtml, collapsed = fa
   const ecoChipsHtml = mcps.length || shells.length
     ? `<div class="ars-eco-chips is-minimal-rail">${mcps
         .slice(0, 5)
-        .map((m) => `<span class="sec-chip eco-pod is-mcp" data-tip="MCP 服务 ${escapeHtml(m.server)} · ${m.calls} 次">${uiIcon('plug', 11)} ${escapeHtml(m.server)} <b>${m.calls}</b></span>`)
+        .map((m) => `<button type="button" class="sec-chip eco-pod is-mcp is-clickable" data-search-query="${escapeHtml(m.server)}" data-tip="MCP 服务 ${escapeHtml(m.server)} · ${m.calls} 次 · 点击筛选相关战局">${uiIcon('plug', 11)} ${escapeHtml(m.server)} <b>${m.calls}</b></button>`)
         .join('')}${shells
         .slice(0, 6)
-        .map((s) => `<span class="sec-chip eco-pod is-cli" data-tip="终端运行 ${escapeHtml(s.cmd)} · ${s.calls} 次">${uiIcon('terminal', 11)} ${escapeHtml(s.cmd)} <b>${s.calls}</b></span>`)
+        .map((s) => `<button type="button" class="sec-chip eco-pod is-cli is-clickable" data-search-query="${escapeHtml(s.cmd)}" data-tip="终端运行 ${escapeHtml(s.cmd)} · ${s.calls} 次 · 点击筛选相关战局">${uiIcon('terminal', 11)} ${escapeHtml(s.cmd)} <b>${s.calls}</b></button>`)
         .join('')}</div>`
     : '';
 

@@ -247,7 +247,89 @@ fn write_cache(data_dir: &Path, payload: &Value) {
     atomic_write_json(&path, payload, true);
 }
 
+pub fn sha256_hex(data: &[u8]) -> String {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    let mut msg = Vec::with_capacity(data.len() + 72);
+    msg.extend_from_slice(data);
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            let b = i * 4;
+            w[i] = u32::from_be_bytes([chunk[b], chunk[b + 1], chunk[b + 2], chunk[b + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *slot = slot.wrapping_add(delta);
+        }
+    }
+    let mut out = String::with_capacity(64);
+    for word in h {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{word:08x}");
+    }
+    out
+}
+
 pub fn check_plugin_update(data_dir: Option<&Path>, force: bool) -> Value {
+    let prefs = crate::storage::load_ui_prefs(data_dir);
+    if prefs.get("offlineLock").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let root = plugin_root();
+        let manifest = read_local_manifest(&root);
+        let local_ver = manifest
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("0.0.0")
+            .trim()
+            .to_string();
+        return json!({
+            "ok": false,
+            "error_code": "OFFLINE_LOCKED",
+            "current_version": local_ver,
+            "latest_version": local_ver,
+            "has_update": false,
+            "error": "已开启纯离线锁，已阻断 GitHub 版本检测请求。",
+        });
+    }
     check_plugin_update_with(
         data_dir,
         force,
@@ -671,6 +753,23 @@ fn rebuild_native_binary_if_possible(root: &Path) -> Result<bool, String> {
 }
 
 pub fn apply_plugin_update(data_dir: Option<&Path>) -> Value {
+    let prefs = crate::storage::load_ui_prefs(data_dir);
+    if prefs.get("offlineLock").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let root = plugin_root();
+        let manifest = read_local_manifest(&root);
+        let local_ver = manifest
+            .get("version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("0.0.0")
+            .trim()
+            .to_string();
+        return json!({
+            "ok": false,
+            "error_code": "OFFLINE_LOCKED",
+            "current_version": local_ver,
+            "error": "已开启纯离线锁，已阻断远程更新下载。",
+        });
+    }
     let root = plugin_root();
     apply_plugin_update_with(
         data_dir,
@@ -818,26 +917,47 @@ where
             (now_epoch() * 1000.0) as u64
         ));
         let _ = fs::remove_dir_all(&stage_dir);
-        let apply_res = (|| -> Result<(), String> {
+        let apply_res = (|| -> Result<String, String> {
             fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
             let zip_url = format!("{repo_url}/archive/refs/heads/{DEFAULT_BRANCH}.zip");
             let zip_path = stage_dir.join("plugin.zip");
             download_file(&zip_url, &zip_path, timeout_sec)?;
+            let zip_bytes = fs::read(&zip_path).map_err(|e| format!("读取更新包失败: {e}"))?;
+            let digest = sha256_hex(&zip_bytes);
+            // Verify optional companion SHA-256 checksum if published (#93)
+            let sha_url = format!("https://raw.githubusercontent.com/{slug}/{DEFAULT_BRANCH}/plugin.zip.sha256");
+            if let Ok(expected_raw) = fetch_text(&sha_url, 3.0) {
+                let expected = expected_raw.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                if expected.len() == 64 && expected.bytes().all(|b| b.is_ascii_hexdigit()) && expected != digest {
+                    return Err(format!("更新包 SHA-256 校验失败（期望 {expected}，实得 {digest}）"));
+                }
+            }
             let extracted = safe_extract_zip(&zip_path, &stage_dir.join("src"))?;
-            sync_managed_tree(&extracted, root)?;
-            Ok(())
+            // Backup managed tree before overwriting so we can roll back on failure (#93)
+            let backup_dir = stage_dir.join("backup");
+            fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+            let _ = sync_managed_tree(root, &backup_dir);
+            if let Err(err) = sync_managed_tree(&extracted, root) {
+                let _ = sync_managed_tree(&backup_dir, root);
+                return Err(format!("{err}（已自动回滚原版本）"));
+            }
+            Ok(digest)
         })();
         let _ = fs::remove_dir_all(&stage_dir);
-        if let Err(exc) = apply_res {
-            return json!({
-                "ok": false,
-                "needs_manual": true,
-                "current_version": prev_ver,
-                "repo_url": repo_url,
-                "commands": cmds,
-                "error": format!("写入更新失败：{exc}"),
-            });
-        }
+        let zip_sha256 = match apply_res {
+            Ok(d) => d,
+            Err(exc) => {
+                return json!({
+                    "ok": false,
+                    "needs_manual": true,
+                    "current_version": prev_ver,
+                    "repo_url": repo_url,
+                    "commands": cmds,
+                    "error": format!("写入更新失败：{exc}"),
+                });
+            }
+        };
+        let _ = zip_sha256;
     }
 
     if let Err(build_err) = rebuild_native_binary_if_possible(root) {

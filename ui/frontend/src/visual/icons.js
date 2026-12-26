@@ -40,6 +40,7 @@ export function uiIcon(name, size = 15, cls = 'ui-ico') {
     moon: `<path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z" fill="currentColor" fill-opacity="0.22"/>`,
     sunrise: `<path d="M17 18a5 5 0 0 0-10 0"/><line x1="12" y1="9" x2="12" y2="2"/><line x1="4.22" y1="10.22" x2="5.64" y2="11.64"/><line x1="1" y1="18" x2="3" y2="18"/><line x1="21" y1="18" x2="23" y2="18"/><line x1="18.36" y1="11.64" x2="19.78" y2="10.22"/><line x1="23" y1="22" x2="1" y2="22"/>`,
     sun: `<g class="kin-spin-slow"><circle cx="12" cy="12" r="4.5" fill="currentColor" fill-opacity="0.2"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.8 1.8M17.27 17.27l1.8 1.8M2 12h2.5M19.5 12H22M4.93 19.07l1.8-1.8M17.27 6.73l1.8-1.8"/></g>`,
+    contrast: `<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>`,
     evening: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/><path class="kin-twinkle" d="M18 3v3M16.5 4.5h3"/>`,
     portrait: `<rect x="6" y="2.5" width="12" height="19" rx="2.2"/><line x1="10.5" y1="18.5" x2="13.5" y2="18.5"/>`,
     landscape: `<rect x="2.5" y="5" width="19" height="14" rx="2.2"/><line x1="9" y1="19" x2="15" y2="19"/>`,
@@ -255,23 +256,28 @@ export function renderMiniRingSvg(pct = 0, color = 'var(--accent)', size = 22) {
   </svg>`;
 }
 
-/**
- * Animated 4-bar kinetic telemetry micro-wave for KPI headers (replaces verbose text titles)
- */
-export function renderKpiWaveSvg(color = 'var(--accent)', seed = 0) {
+/** Real 7-day sparkline mini-bars for KPI headers (replaces static fake bars, #14) */
+export function renderKpiWaveSvg(color = 'var(--accent)', seed = 0, series = null, labels = null) {
+  if (Array.isArray(series) && series.length === 7 && series.some((v) => Number(v || 0) > 0)) {
+    const vals = series.map((v) => Math.max(0, Number(v || 0)));
+    const mx = Math.max(1, ...vals);
+    const tipParts = vals.map((v, i) => `${labels?.[i] || `D${i + 1}`}: ${v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(0)}k` : Math.round(v)}`);
+    return `<svg width="28" height="14" viewBox="0 0 28 14" class="kpi-wave-svg is-real-spark" data-tip="近 7 日走势 · ${tipParts.join(' / ')}" aria-hidden="true">
+      ${vals
+        .map((v, i) => {
+          const h = v > 0 ? Math.max(2.5, Math.round((v / mx) * 12.5)) : 1.2;
+          const op = i === 6 ? 1 : 0.42 + (i / 6) * 0.42;
+          return `<rect x="${(0.5 + i * 3.9).toFixed(1)}" y="${(14 - h).toFixed(1)}" width="2.8" height="${h.toFixed(1)}" rx="1" fill="${color}" opacity="${op.toFixed(2)}"/>`;
+        })
+        .join('')}
+    </svg>`;
+  }
   const heights = [
-    [6, 11, 8, 13],
-    [10, 6, 13, 8],
-    [7, 13, 10, 6],
-    [12, 8, 6, 12],
-  ][seed % 4];
-  return `<svg width="22" height="14" viewBox="0 0 22 14" class="kpi-wave-svg" aria-hidden="true">
-    ${heights
-      .map(
-        (h, i) =>
-          `<rect class="kin-bar b${i}" x="${1 + i * 5.5}" y="${14 - h}" width="3.2" height="${h}" rx="1.6" fill="${color}" opacity="0.72"/>`
-      )
-      .join('')}
+    [3, 3, 3, 3],
+    [3, 3, 3, 3],
+  ][seed % 2];
+  return `<svg width="22" height="14" viewBox="0 0 22 14" class="kpi-wave-svg" opacity="0.35" aria-hidden="true">
+    ${heights.map((h, i) => `<rect x="${1 + i * 5.5}" y="${14 - h}" width="3.2" height="${h}" rx="1.6" fill="${color}"/>`).join('')}
   </svg>`;
 }
 

@@ -1,6 +1,6 @@
 import { coastline } from './coast.js';
 import { emission, stratus } from './environment.js';
-import {figMesh} from './fig_mesh.js';
+import {figMesh, hasFigMesh} from './fig_mesh.js';
 import {clamp,random,tau} from './scene.js';
 
 // Y-up. All streets, vehicles and buildings are in metres. Tree vertices use
@@ -1050,7 +1050,7 @@ void main(){
 }`;
 export function arboretum(canvas,light) {
   const gl=canvas.getContext('webgl2',{alpha:true,antialias:true});
-  if(!gl)return;
+  if(!gl || !hasFigMesh())return;
   canvas.dataset.gl='1';
   const pg=gl.createProgram();
   for(const [type,src] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]]){

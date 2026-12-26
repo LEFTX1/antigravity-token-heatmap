@@ -2359,7 +2359,9 @@ function drawInstallBanner(ctx, data, x, y, w, h, pal) {
   ctx.textBaseline = 'alphabetic';
 }
 
-function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMode = false) {
+function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMode = false, opts = {}) {
+  const customTitle = String(opts?.customTitle || '').trim();
+  const customAuthor = String(opts?.customAuthor || '').trim();
   const s = data.summary || {};
   const chrono = data.chronotype || {};
   const badges = Array.isArray(data.achievements) ? data.achievements : [];
@@ -2368,11 +2370,11 @@ function drawMasthead(ctx, data, pal, L, W, y, isPortrait, maskPrivate, annualMo
   const personaTxt = (chrono.title || 'AI 极客开发者').replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '');
   const winDays = Number(data.windowDays || 0);
   const yr = String(data.lastDate || '').slice(0, 4) || String(new Date().getFullYear());
-  const mainTitle = annualMode
+  const mainTitle = customTitle || (annualMode
     ? (winDays === 7 ? '近 7 天 AI 年度战报' : winDays === 30 ? '近 30 天 AI 年度战报' : `${yr} AI 协同年度报告`)
-    : (winDays === 7 ? '近 7 天 AI 编程战绩' : winDays === 30 ? '近 30 天 AI 编程战绩' : 'AI 编程战绩档案');
+    : (winDays === 7 ? '近 7 天 AI 编程战绩' : winDays === 30 ? '近 30 天 AI 编程战绩' : 'AI 编程战绩档案'));
   const winTag = winDays === 7 ? '近 7 天 · ' : winDays === 30 ? '近 30 天 · ' : '';
-  const dateTag = `${winTag}${data.firstDate || ''} → ${data.lastDate || ''} · ${s.activeDays || 0} 天`;
+  const dateTag = `${customAuthor ? `${customAuthor} · ` : ''}${winTag}${data.firstDate || ''} → ${data.lastDate || ''} · ${s.activeDays || 0} 天`;
 
   drawBrandPrism(ctx, L, y, 30, pal);
   ctx.fillStyle = pal.accent;
@@ -2483,7 +2485,7 @@ export function getPosterDimensions(data,weeks,layout='portrait',edition='detail
 // =========================================================================
 // Layout 1: Portrait Chronicle (1080 x Dynamic Height)
 // =========================================================================
-function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null) {
+function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null, opts = {}) {
   const m = metrics || computePosterMetrics(data, weeks, 'portrait');
   const W = m.W;
   const H = m.H;
@@ -2514,7 +2516,7 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
   drawAtmosphericCanvas(ctx, W, H, pal, 840, 320, bgSpheres);
   drawEditorialTicketFrame(ctx, W, H, 28, notchY, pal);
 
-  drawMasthead(ctx, data, pal, L, W, 52, true, maskPrivate, annualMode);
+  drawMasthead(ctx, data, pal, L, W, 52, true, maskPrivate, annualMode, opts);
 
   ctx.strokeStyle = pal.hairline;
   ctx.lineWidth = 1;
@@ -2597,7 +2599,7 @@ function renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedB
 // =========================================================================
 // Layout 2: Widescreen Spread (1920 x Dynamic Height)
 // =========================================================================
-function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null) {
+function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges = [], maskPrivate = true, annualMode = false, metrics = null, opts = {}) {
   const m = metrics || computePosterMetrics(data, weeks, 'landscape');
   const W = m.W;
   const H = m.H;
@@ -2615,7 +2617,7 @@ function renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinned
   drawEditorialTicketFrame(ctx, W, H, 28, 0, pal);
 
   const L = 58;
-  drawMasthead(ctx, data, pal, L, W, 52, false, maskPrivate, annualMode);
+  drawMasthead(ctx, data, pal, L, W, 52, false, maskPrivate, annualMode, opts);
 
   // Left Narrative Spine (x = 58..690, LW = 632)
   const LW = 632;
@@ -2815,7 +2817,9 @@ function phoneCalendar(ctx,weeks,months,scale,pal,x,y,w,h) {
   ink('多',x+w-13,y+h-11,18,16,pal.fgSub,'right');
 }
 
-function collectorPhone(ctx,data,pal,land,annual,{W,H},weeks,months,scale,pinned){
+function collectorPhone(ctx,data,pal,land,annual,{W,H},weeks,months,scale,pinned,opts={}){
+  const customTitle=String(opts?.customTitle||'').trim();
+  const customAuthor=String(opts?.customAuthor||'').trim();
   const s=data.summary||{},tools=data.tools||{},chrono=data.chronotype||{};
   const badges=data.achievements||[], won=badges.filter(b=>b.unlocked);
   const stars=badges.reduce((n,b)=>n+Number(b.level||0),0);
@@ -2840,7 +2844,8 @@ function collectorPhone(ctx,data,pal,land,annual,{W,H},weeks,months,scale,pinned
   ctx.fillStyle=pal.accent;ctx.fillText('ANTIGRAVITY  //  '+(annual?'YEAR':'CODE'),x+31,48,w-278);
   const date=[data.firstDate,data.lastDate].filter(Boolean).join(' → ');
   text(date,x+w,48,w-230,17,pal.fgSub,'right');
-  text(annual?'AI 协同年度报告':'AI 编程战绩档案',x,92,w-149,38,pal.fg);
+  text(customTitle||(annual?'AI 协同年度报告':'AI 编程战绩档案'),x,92,w-149,38,pal.fg);
+  if(customAuthor)text('by '+customAuthor,x,144,w-175,15,pal.fgMuted);
   const n=drawPill(ctx,x,105,rank.title,pal.gold,pal.cardSub,pal.cardBorder,pal.gold,30,17,10);
   drawPill(ctx,x+n+9,105,'连击 '+(s.currentStreak||0)+' 天',pal.orange,pal.cardSub,pal.cardBorder,pal.orange,30,17,10);
   drawRadialChronotype(ctx,chrono.hourlyCalls||[],x+w-76,157,54,pal);
@@ -2914,11 +2919,11 @@ export function renderEditorialPoster(data, weeks, monthLabels, scale, layout = 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   if(phone){
-    collectorPhone(ctx,data,pal,isLand,annualMode,metrics,weeks,monthLabels,scale,pinnedBadges);
+    collectorPhone(ctx,data,pal,isLand,annualMode,metrics,weeks,monthLabels,scale,pinnedBadges,opts);
   }else if (isLand) {
-    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);
+    renderLandscapePoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics, opts);
   } else {
-    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics);
+    renderPortraitPoster(ctx, data, weeks, monthLabels, scale, pal, pinnedBadges, maskPrivate, annualMode, metrics, opts);
   }
   return canvas;
 }

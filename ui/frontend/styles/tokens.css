@@ -335,3 +335,64 @@ h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.015em; lin
 @keyframes kinSheen { 0%, 62% { transform: translateX(-130%); } 100% { transform: translateX(130%); } }
 @keyframes kinSeesaw { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-4.5deg); } }
 @keyframes kinSand { from { stroke-dashoffset: 10; } to { stroke-dashoffset: 0; } }
+
+/* Theme-matched custom scrollbar (#2) */
+html, body, .matrix-shell, .modal-dialog, .cmdk-results, .upd-notes, .di-table-wrap, .poster-stage {
+  scrollbar-width: thin;
+  scrollbar-color: oklch(0.45 0.02 256 / 0.55) transparent;
+}
+:root[data-theme="light"] html, :root[data-theme="light"] body {
+  scrollbar-color: oklch(0.68 0.02 254 / 0.6) transparent;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: oklch(0.46 0.02 256 / 0.52);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: oklch(0.58 0.025 256 / 0.72);
+  background-clip: padding-box;
+}
+:root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: oklch(0.70 0.02 254 / 0.56);
+  background-clip: padding-box;
+}
+
+/* Windows High-Contrast / forced-colors fallback for gradient-clipped text (#77) */
+@media (forced-colors: active) {
+  .kpi-art-word,
+  .kpi-hl,
+  .lev-tag-word {
+    background: none !important;
+    -webkit-background-clip: border-box !important;
+    background-clip: border-box !important;
+    color: CanvasText !important;
+  }
+}
+
+/* Minimum legible font-size floor helper (#81) */
+.lev-sub-pill,
+.clock-hr-cell,
+.cockpit-util-btn kbd,
+.kpi-delta,
+.ag-tip-k,
+.ag-tip-hint {
+  font-size: max(11px, 0.72rem);
+}
+
+/* Safe-area dodge for floating quota HUD overlay in top-right corner (#1) */
+body[data-hud-dodge="1"] .topbar-actions-slot {
+  margin-inline-end: 0;
+}
+body[data-hud-dodge="1"] .cockpit-nav {
+  margin-inline-end: 0;
+}
+body[data-hud-dodge="1"] .topbar {
+  padding-inline-end: min(320px, 30vw);
+}
+@media (max-width: 900px) {
+  body[data-hud-dodge="1"] .topbar { padding-inline-end: 0; }
+}

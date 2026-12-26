@@ -1,4 +1,4 @@
-import { scene, bitmap, releaseCanvas, glow, random, tau, clamp } from './scene.js';
+import { scene, whenVisible, bitmap, releaseCanvas, glow, random, tau, clamp } from './scene.js';
 
 const reserveAmount=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2});
 const money = new Intl.NumberFormat('en-US', {
@@ -1496,7 +1496,13 @@ let welcomed=false;
 export function bindCashCannonStage(scope, data) {
   const stage = scope?.querySelector('[data-cash-vault]');
   if (!stage) return;
+  const sec = stage.closest('section') || stage.parentElement;
+  whenVisible(stage, () => initCashCannonStage(stage, sec, data), sec || stage);
+}
+
+function initCashCannonStage(stage, sec, data) {
   const canvas = stage.querySelector('canvas');
+  if (!canvas) return;
   const c = canvas.getContext('2d', { alpha: false });
 
 
@@ -1514,7 +1520,6 @@ export function bindCashCannonStage(scope, data) {
   let motion=null,rate=1,entry=!welcomed&&plan.n>0;
   const REPLAY_DURATION=plan.duration;
   // UI elements inside the vault card
-  const sec = stage.closest('section') || stage.parentElement;
   const billPill = stage.querySelector('[data-vault-breakdown]');
 
   const replayBtn = stage.querySelector('[data-vault-replay]');

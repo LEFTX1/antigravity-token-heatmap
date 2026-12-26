@@ -1,6 +1,7 @@
 import {arboretum} from './arboretum.js';
+import {ensureFigMesh} from '../bridge/lazy_assets.js';
 import {scene,whenVisible,releaseCanvas} from './scene.js';
-import {weatherRequest,localPlaces} from './weather_query.js';
+import {weatherRequest,searchLocalPlacesAsync} from './weather_query.js';
 import {climateAt,precipitation} from './weather.js';
 import {EARTH_LIMB_START,atmosphere,starsVisible,warmClouds,warmEarth,releaseAtmosphereCaches} from './atmosphere.js';
 import { escapeHtml, fmtNum } from '../utils/format.js';
@@ -784,6 +785,17 @@ export function renderWorldTreeSection(data, ctx = {}) {
   const pillsHtml = WORLD_TREE_MILESTONES.filter(m=>m.meters<=maxM).map(m=>
     `<button type="button" class="wt-ms-pill is-reached" data-wt-ms="${m.id}" title="回看已达到的高度 · ${escapeHtml(m.label)} ${formatAltitude(m.meters)}"><span>${m.icon}</span><span>${escapeHtml(m.short)}</span></button>`
   ).join('');
+  // Compute next milestone ETA based on recent 7-day average (#56)
+  const nextMs = WORLD_TREE_MILESTONES.find((m) => m.meters > maxM) || null;
+  let etaChip = '';
+  if (nextMs) {
+    const needTok = Math.max(0, tokensAtHeight(nextMs.meters) - last.cumFresh);
+    const avg7 = Math.max(1, Number(data?.momentum?.cur7Fresh || 0) / 7 || Number(data?.summary?.avgDailyFresh || 1));
+    const etaDays = needTok > 0 ? Math.ceil(needTok / avg7) : 0;
+    if (needTok > 0 && etaDays < 9999) {
+      etaChip = `<span class="sec-chip wt-eta-chip" title="按近 7 日日均净耗估算距下一高度里程碑「${escapeHtml(nextMs.label)}」">下一站 ${nextMs.icon}${escapeHtml(nextMs.short)} · 差 ${fmtNum(needTok)} (~${etaDays}天)</span>`;
+    }
+  }
 
   return `
     <section class="surface world-tree-sec" id="sec-world-tree" data-mod-id="sec-world-tree">
@@ -792,6 +804,7 @@ export function renderWorldTreeSection(data, ctx = {}) {
           <h2 class="section-title">${uiIcon('worldTree', 17)} <span>算力世界树</span></h2>
           <span class="sec-chip accent" data-wt-stage-chip="1">${escapeHtml(st.badge)} · ${formatAltitude(last.meters)}</span>
           <span class="sec-chip" title="从 Antigravity 第一天 (${escapeHtml(first.date)}) 到今日 (${escapeHtml(last.date)}) 的累计净耗成长历程">${escapeHtml(first.date)} → ${escapeHtml(last.date)} · ${series.length} 天</span>
+          ${etaChip}
         </div>
         <div class="head-controls wt-head-actions">
           <button type="button" class="btn primary wt-play-btn" data-wt-play="1" title="从 Antigravity 第一天演出成长全过程">${uiIcon('play', 12)} <span>演出成长</span></button>
@@ -863,7 +876,12 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
   if (!canvas || !stage) return;
 
   if(!ready){
-    const init=()=>{_wtCleanup.delete(sec);bindWorldTreeCanvas(scope,data,{state,effectiveTheme,app},true)};
+    const init=()=>{
+      _wtCleanup.delete(sec);
+      ensureFigMesh(app).finally(()=>{
+        if(sec.isConnected)bindWorldTreeCanvas(scope,data,{state,effectiveTheme,app},true);
+      });
+    };
     _wtCleanup.set(sec,whenVisible(stage,init,sec));
     return;
   }
@@ -1101,7 +1119,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
       sky.restore();
     }
     if(engine)engine.draw(cam,animClock,H,Math.log10(Math.max(1,sample.meters)),weather);
-    else {
+    else if (ctx) {
       ctx.clearRect(0,0,w,h);
       const top=Math.max(2.12,3.85*h/w,H*1.21);
       if(H<1800){
@@ -1155,7 +1173,11 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
       const c = liveWeather.current, l = liveWeather.location;
       const place = [l.name, l.admin && l.admin !== l.name ? l.admin : '', l.country].filter(Boolean).join(' · ');
       const rise = String(c.sunrise || '').slice(-5), set = String(c.sunset || '').slice(-5);
-      locMeta.textContent = `${place} · ${c.kind} ${Math.round(c.tempC)}°C (体感 ${Math.round(c.apparentC)}°C) · 湿度 ${Math.round(c.humidity)}% · 风 ${Math.round(c.windKmh)}km/h · Open-Meteo${rise && set ? ` · 日出 ${rise}/日落 ${set}` : ''}${liveWeather.stale ? ' (离线缓存)' : ''}`;
+      const fetchedMs = liveWeather.fetchedAt ? Math.round(liveWeather.fetchedAt * 1000) : 0;
+      const ageMin = fetchedMs ? Math.max(0, Math.round((Date.now() - fetchedMs) / 60000)) : 0;
+      const freshTag = liveWeather.stale ? ' (离线缓存)' : liveWeather.cached ? ` (缓存 ${ageMin}分钟前)` : ' (刚更新)';
+      const offTag = state?.offlineLock ? ' · 纯离线锁' : '';
+      locMeta.textContent = `${place} · ${c.kind} ${Math.round(c.tempC)}°C (体感 ${Math.round(c.apparentC)}°C) · 湿度 ${Math.round(c.humidity)}% · 风 ${Math.round(c.windKmh)}km/h · Open-Meteo${rise && set ? ` · 日出 ${rise}/日落 ${set}` : ''}${freshTag}${offTag}`;
       if (locSim) locSim.hidden = false;
       if (locRefresh) locRefresh.hidden = false;
     } else {
@@ -1194,8 +1216,10 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     dismissSuggestions();
     syncLocMeta();
     if(e.isComposing||!locInput.value.trim())return;
-    suggestTimer=setTimeout(()=>{
-      if(sec.isConnected&&!locPop.hidden&&!locBusy)renderCandidates(localPlaces(locInput.value,true));
+    suggestTimer=setTimeout(async ()=>{
+      if(!sec.isConnected||locPop.hidden||locBusy)return;
+      const r=await searchLocalPlacesAsync(app,locInput.value,true);
+      if(sec.isConnected&&!locPop.hidden&&!locBusy)renderCandidates(r.matches);
     },120);
   });
   on(locInput,'keydown',e=>{
@@ -1211,7 +1235,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     if (locGo) { locGo.disabled = true; locGo.textContent = '同步中…'; }
     try {
       if(args.query||args.location||args.clear)dismissSuggestions();
-      const res = await weatherRequest(params=>app.callServerTool({name:'get_world_weather',arguments:params}),args,()=>sec.isConnected);
+      const res = await weatherRequest(params=>app.callServerTool({name:'get_world_weather',arguments:params}),args,()=>sec.isConnected,app);
       if(!sec.isConnected)return;
       const sc = res?.structuredContent;
       if (!sc || sc.ok === false) {
@@ -1240,6 +1264,7 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
       stamp = 0;
       skyStamp = undefined;
       redraw();
+      try { window.dispatchEvent(new CustomEvent('th-weather-updated')); } catch {}
     } catch (e) {
       syncLocMeta(`同步失败：${e?.message || e}`);
     } finally {
@@ -1348,4 +1373,14 @@ export function bindWorldTreeCanvas(scope, data, { state, effectiveTheme, app } 
     const m=WORLD_TREE_MILESTONES.find(it=>it.id===b.dataset.wtMs);
     if(m&&m.meters<=last.meters)seek(atHeight(m.meters));
   }));
+  const onSeekDate = (ev) => {
+    const dk = String(ev?.detail?.date || '');
+    if (!dk) return;
+    const idx = series.findIndex((it) => it.date === dk);
+    if (idx >= 0) {
+      seek((idx + 1) / series.length);
+      sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+  on(window, 'th-wt-seek-date', onSeekDate);
 }

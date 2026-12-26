@@ -32,15 +32,21 @@ export class App {
     this._hostCapabilities = null;
     this._hostInfo = null;
     this._connected = false;
+    this._hostOrigin = null;
     this._resizeObs = null;
     this.ontoolinput = null;
     this.ontoolresult = null;
     this.onhostcontextchanged = null;
 
     this._onMessage = (ev) => {
-      if (ev.source === window) return;
+      // Strictly accept messages from our direct parent frame (#29)
+      if (ev.source !== window.parent) return;
+      if (this._hostOrigin && ev.origin && ev.origin !== this._hostOrigin) return;
       const m = ev?.data;
       if (!m || m.jsonrpc !== '2.0') return;
+      if (!this._hostOrigin && ev.origin && ev.origin !== 'null') {
+        this._hostOrigin = ev.origin;
+      }
       if (m.id !== undefined && !m.method) {
         const entry = this._pending.get(m.id);
         if (!entry) return;
@@ -65,10 +71,15 @@ export class App {
     };
   }
 
+  _post(msg) {
+    const target = this._hostOrigin || '*';
+    window.parent.postMessage(msg, target);
+  }
+
   _notify(method, params) {
     const msg = { jsonrpc: '2.0', method };
     if (params !== undefined) msg.params = params;
-    window.parent.postMessage(msg, '*');
+    this._post(msg);
   }
 
   _request(method, params, timeoutMs = 60000) {
@@ -89,7 +100,7 @@ export class App {
           reject(err);
         },
       });
-      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+      this._post({ jsonrpc: '2.0', id, method, params });
     });
   }
 

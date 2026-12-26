@@ -80,7 +80,7 @@ function tickerFacts(data,fmtNum) {
       ['近七日动脑|最近七天推演|近七天思考|近七日深思',times(m.cur7Thinking)],
       ['每天平均打稿|日均深思写下|日均推演篇幅|日均脑内草稿',avg(think,days)+' 字'],
       ['单场平均草稿|每场平均推演量|对话平均思考量|每场平均打稿',avg(think,chats)+' 字'],
-      ['每页四百字约|四百字稿纸约|按四百字分页|四百字一页约',num(think/400)+' 页'],
+      ['每页五百字约|五百字分页|按五百字折合|五百字一页约',num(think/500)+' 页'],
       ['万字一章约|每章万字约|脑内万字章节约|按万字分章',num(think/10000)+' 章'],
       ['每行二十字约|按二十字换行|二十字一行约|草稿每行二十字',num(think/20)+' 行'],
     ],
@@ -144,13 +144,20 @@ function tickerFacts(data,fmtNum) {
 }
 
 // Interleave facts before reusing a phrasing. No array of thousands of DOM strings.
-export function addTickerStories(cards,data,fmtNum,format) {
+export function addTickerStories(cards,data,fmtNum,format,funMode=false) {
   const facts=tickerFacts(data,fmtNum);
   cards.forEach((card,index)=>{
     const rows=facts[card.icon].filter(([,val])=>!val.includes('—'));
     const endings=closers[card.icon];
+    const original=card.slides;
+    if (!funMode) {
+      // High-density factual slides only by default (#16)
+      card.slideCount=original.length;
+      card.slideAt=step=>original[step%original.length];
+      return;
+    }
     const variants=4*endings.length*rows.length;
-    const original=card.slides, spacing=Math.max(2,Math.floor(variants/card.slides.length));
+    const spacing=Math.max(2,Math.floor(variants/card.slides.length));
     card.slideCount=variants+original.length;
     card.slideAt=step=>{
       const pos=step%card.slideCount;

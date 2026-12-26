@@ -1,4 +1,4 @@
-import {scene,random,tau,glow,bitmap,releaseCanvas,clamp} from './scene.js';
+import {scene,whenVisible,random,tau,glow,bitmap,releaseCanvas,clamp} from './scene.js';
 
 function valley(w,h,light,horizon,canvas,plan){
   const c=bitmap(canvas.width,canvas.height),rng=random(541903);
@@ -157,7 +157,14 @@ function valley(w,h,light,horizon,canvas,plan){
 export function bindLanguageZoo(root){
   const stage=root.querySelector('[data-zoo-stage]');
   if(!stage)return;
-  const canvas=stage.querySelector('canvas'),c=canvas.getContext('2d');
+  const sec=stage.closest('#sec-lang-dna')||stage.parentElement||stage;
+  whenVisible(stage,()=>initLanguageZoo(stage),sec);
+}
+
+function initLanguageZoo(stage){
+  const canvas=stage.querySelector('canvas');
+  if(!canvas)return;
+  const c=canvas.getContext('2d');
   const animals=Array.from(stage.querySelectorAll('[data-zoo-animal]'),el=>({
     el,zone:el.dataset.zooZone,sprite:el.querySelector('.lm-flip'),size:+el.dataset.zooSz
   }));

@@ -255,6 +255,21 @@ function renderIntradayHeatmapHtml(data, { state, metric, isLight }) {
         <button type="button" class="id-scope-btn ${state.intradayScope === 'all' ? 'active' : ''}" role="tab" aria-selected="${state.intradayScope === 'all' ? 'true' : 'false'}" data-intraday-scope="all">全周期</button>
       </div>`
     : '';
+  // Optional Workday vs Weekend 24H punchcard overlay (#53)
+  let wdWeHtml = '';
+  if (state.intradayCompareWdWe && Array.isArray(data.punchcard) && data.punchcard.length) {
+    const wd = new Array(24).fill(0);
+    const we = new Array(24).fill(0);
+    for (const [d, h, cnt] of data.punchcard) {
+      if (h >= 0 && h < 24) {
+        if (d >= 5) we[h] += Number(cnt || 0);
+        else wd[h] += Number(cnt || 0);
+      }
+    }
+    const mx = Math.max(1, ...wd, ...we);
+    const poly = (arr) => arr.map((v, h) => `${(12 + h * 19.5).toFixed(1)},${(52 - (v / mx) * 44).toFixed(1)}`).join(' ');
+    wdWeHtml = `<div class="id-wdwe-box"><div class="id-wdwe-head"><span>工作日 vs 周末 24H 叠影对比</span><span><i style="background:#38bdf8"></i>工作日 <i style="background:#fb923c"></i>周末</span></div><svg viewBox="0 0 472 60" class="id-wdwe-svg" role="img" aria-label="工作日与周末24小时对比折线"><polyline points="${poly(wd)}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round"/><polyline points="${poly(we)}" fill="none" stroke="#fb923c" stroke-width="2" stroke-dasharray="4 2" stroke-linejoin="round"/></svg></div>`;
+  }
 
   return `<div class="intraday-panel" data-intraday-panel="1" data-default-hr="${defaultHr}">
     <div class="intraday-head">
@@ -267,6 +282,7 @@ function renderIntradayHeatmapHtml(data, { state, metric, isLight }) {
         ${!hasSelectedDay ? '<span class="id-hint">点选上方日历格子可看单日 24H</span>' : ''}
       </div>
       <div class="intraday-right">
+        <button type="button" class="mini-jump ${state.intradayCompareWdWe ? 'is-active' : ''}" data-toggle-wdwe="1" title="叠影对比工作日与周末的 24 小时活跃曲线">工/休对比</button>
         ${scopeSwitchHtml}
         <div class="intraday-readout" data-intraday-readout="1">
           <span class="idr-time">${fStart}:00–${fEnd}:00</span>
@@ -277,6 +293,7 @@ function renderIntradayHeatmapHtml(data, { state, metric, isLight }) {
       </div>
     </div>
     <div class="intraday-grid" role="group" aria-label="24小时日内能量热力分布">${colsHtml}</div>
+    ${wdWeHtml}
     <div class="intraday-periods">
       ${periods
         .map(
@@ -295,11 +312,50 @@ export function renderHeatmapSection(data, { state }) {
   const metric = normalizeHeatmapMetric(state.heatmapMetric);
   const metricLabel = HEATMAP_METRICS.find((x) => x.id === metric).label;
   const isLight = document.documentElement.dataset.theme === 'light';
+  const compareBanner = (() => {
+    const cr = state.compareRange;
+    if (!Array.isArray(cr) || cr.length !== 2) return '';
+    const [a, b] = cr[0] <= cr[1] ? cr : [cr[1], cr[0]];
+    let cnt = 0, fr = 0, out = 0, calls = 0;
+    for (const [k, d] of Object.entries(daysMap)) {
+      if (k >= a && k <= b && d) {
+        cnt += 1;
+        fr += Number(d.fresh || 0);
+        out += Number(d.output || 0);
+        calls += Number(d.calls || 0);
+      }
+    }
+    return `<div class="hm-compare-bar"><span>区间对比 <b>${escapeHtml(a)} → ${escapeHtml(b)}</b> · ${cnt} 天 · 净耗 <b>${fmtNum(fr)}</b> · 日均 <b>${fmtNum(Math.round(fr / Math.max(1, cnt)))}</b> · 输出 <b>${fmtNum(out)}</b> · ${calls.toLocaleString()} 轮</span><button type="button" class="mini-jump" data-clear-compare="1">清除对比</button></div>`;
+  })();
   const scale = buildContinuousScale(daysMap, metric, state.granularity);
   const mode = state.rangeMode || 'auto';
   const { weeks, targetWeeks, autoWeeks } = buildWeekMatrix(data, mode);
   const selectedKey = state.selectedDate;
   const monthLabels = computeMonthLabels(weeks);
+  const monthTotals = {};
+  for (const [dk, d] of Object.entries(daysMap)) {
+    const mk = String(dk).slice(0, 7);
+    if (!monthTotals[mk]) monthTotals[mk] = { fresh: 0, days: 0, calls: 0 };
+    monthTotals[mk].fresh += Number(d?.[metric] || 0);
+    monthTotals[mk].days += 1;
+    monthTotals[mk].calls += Number(d?.calls || 0);
+  }
+  const monthMetaAt = weeks.map((col) => {
+    const ref = col.find((c) => !c.isFuture && c.dayNum === 1) || col.find((c) => !c.isFuture);
+    return ref ? monthTotals[ref.key.slice(0, 7)] || null : null;
+  });
+  const streakLen = Number(data.summary?.currentStreak || 0);
+  const todayStr = String(data.today || '');
+  const streakDates = new Set();
+  if (streakLen > 0 && todayStr) {
+    const tDt = parseLocalDate(todayStr);
+    for (let i = 0; i < streakLen; i++) {
+      const dd = new Date(tDt);
+      dd.setDate(dd.getDate() - i);
+      const dk = formatDateKey(dd);
+      if (daysMap[dk]) streakDates.add(dk);
+    }
+  }
   const metricOptions = HEATMAP_METRICS.map((x) => [x.id, x.label, x.desc]);
   const rangeOptions = [
     ['auto', `${autoWeeks}W`],
@@ -320,7 +376,11 @@ export function renderHeatmapSection(data, { state }) {
       <div class="matrix-shell" style="--weeks:${targetWeeks}">
         <div class="matrix-header">
           <div></div>
-          ${monthLabels.map((lbl) => `<div class="month-lbl">${escapeHtml(lbl)}</div>`).join('')}
+          ${monthLabels.map((lbl, mi) => {
+            const mt = monthMetaAt[mi];
+            const mTip = lbl && mt ? `${lbl} · ${metricLabel} ${fmtNum(mt.fresh)} · 活跃 ${mt.days} 天 · ${mt.calls.toLocaleString()} 轮` : '';
+            return `<div class="month-lbl"${mTip ? ` data-tip="${escapeHtml(mTip)}"` : ''}>${escapeHtml(lbl)}</div>`;
+          }).join('')}
         </div>
 
         <div class="matrix-body">
@@ -336,17 +396,22 @@ export function renderHeatmapSection(data, { state }) {
                     const val = c.info ? Number(c.info[metric] || 0) : 0;
                     const colSpec = val > 0 ? scale.colorFor(val, isLight) : null;
                     const selCls = c.key === selectedKey ? 'selected' : '';
+                    const isTodaySq = c.key === todayStr;
+                    const isStreakSq = streakDates.has(c.key);
+                    const inCmp = Array.isArray(state.compareRange) && state.compareRange.length === 2 &&
+                      c.key >= (state.compareRange[0] <= state.compareRange[1] ? state.compareRange[0] : state.compareRange[1]) &&
+                      c.key <= (state.compareRange[0] <= state.compareRange[1] ? state.compareRange[1] : state.compareRange[0]);
                     const tip = c.info
-                      ? `${c.key} · 综合 ${fmtNum(c.info.fresh)} · 输入 ${fmtNum(c.info.input)} · 输出 ${fmtNum(c.info.output)} · 吞吐 ${fmtNum(c.info.total)} · ${c.info.calls}次`
+                      ? `${c.key}${isTodaySq ? ' (今日)' : ''} · 综合 ${fmtNum(c.info.fresh)} · 输入 ${fmtNum(c.info.input)} · 输出 ${fmtNum(c.info.output)} · 吞吐 ${fmtNum(c.info.total)} · ${c.info.calls}次`
                       : `${c.key} · 无记录`;
                     const inlineStyle = colSpec
                       ? `background:${colSpec.bg};border-color:${colSpec.border};color:${colSpec.fg};${colSpec.glow ? `--sq-glow:${colSpec.glow};` : ''}`
                       : '';
-                    return `<button type="button" class="sq ${colSpec ? 'active-sq' : 'lv0'} ${selCls}" aria-expanded="${Boolean(selCls)}" data-day="${c.key}" ${
+                    return `<button type="button" class="sq ${colSpec ? 'active-sq' : 'lv0'} ${selCls}${isTodaySq ? ' is-today' : ''}${isStreakSq ? ' is-streak' : ''}${inCmp ? ' is-in-compare' : ''}" aria-expanded="${Boolean(selCls)}" data-day="${c.key}" ${
                       val > 0 ? `data-val="${val}"` : ''
-                    } ${inlineStyle ? `style="${inlineStyle}"` : ''} data-tip="${escapeHtml(tip)}" data-tip-color="#3de066" data-tip-hint="点击查看当日明细" aria-label="${escapeHtml(tip)}">${
+                    } ${inlineStyle ? `style="${inlineStyle}"` : ''} data-tip="${escapeHtml(tip)}" data-tip-color="#3de066" data-tip-hint="点击查看明细 · Shift+点击区间对比" aria-label="${escapeHtml(tip)}">${
                       val > 0 ? `<span class="sq-num">${c.dayNum}</span>` : ''
-                    }</button>`;
+                    }${isTodaySq ? '<i class="sq-today-dot" aria-hidden="true"></i>' : ''}</button>`;
                   })
                   .join('')}
               </div>`
@@ -380,6 +445,9 @@ export function renderHeatmapSection(data, { state }) {
           <span class="gran-ico" title="拉开巅峰">${uiIcon('bright', 13)}</span>
           <span class="gran-badge" id="gran-mode-badge" title="${escapeHtml(scale.modeLabel)} · γ=${scale.gamma}">${renderGammaCurveSvg(scale.gamma)}<span>γ${scale.gamma}</span></span>
           <button type="button" class="mini-jump icon-only" id="btn-gran-reset" title="重置" style="${scale.granularity !== 50 ? '' : 'display:none'}">${uiIcon('undo', 12)}</button>
+          <div class="hm-pal-dots" role="group" aria-label="热力图配色方案">
+            ${[['aurora', '极光绿', '#15a866'], ['ocean', '冰海蓝', '#0284c7'], ['amber', '熔岩琥珀', '#f59e0b'], ['viridis', 'Viridis 色盲友好', '#21918c']].map(([pk, pl, pc]) => `<button type="button" class="hm-pal-dot${(state.hmPalette || 'aurora') === pk ? ' active' : ''}" data-hm-pal="${pk}" style="--pc:${pc}" title="色阶：${pl}" aria-label="${pl}"></button>`).join('')}
+          </div>
         </div>
       </div>
     </div>
@@ -391,6 +459,10 @@ export function renderHeatmapSection(data, { state }) {
   const dayHtml = !selectedKey ? '' : `
     <div class="day-strip">
       ${buildDayStripInnerHtml(data, selectedKey, revealed, metric, intradayOpen)}
+      <div class="day-xlink-row">
+        <button type="button" class="mini-jump" data-xlink-wt="${escapeHtml(selectedKey)}">${uiIcon('worldTree', 11)} 世界树定格至 ${escapeHtml(selectedKey.slice(5))}</button>
+        <button type="button" class="mini-jump" data-xlink-star="${escapeHtml(selectedKey)}">${uiIcon('orbit', 11)} 在星海高亮当日</button>
+      </div>
     </div>
   `;
 
@@ -432,6 +504,7 @@ export function renderHeatmapSection(data, { state }) {
       </div>
 
       <div class="heatmap-split">
+        ${compareBanner}
         ${matrixHtml}
         ${intradayHtml}
         ${dayHtml}
@@ -554,7 +627,8 @@ export function renderAchievementsSection(data, { state }) {
             const tipState = lv === 0 ? `未解锁 · 进度 ${ratioTxt}` : `Lv.${lv} ${b.tier} · 进度 ${ratioTxt}`;
             const isSprint = lv < maxLv && pct >= 85;
             const isPinned = pinnedSet.has(b.id);
-            return `<button type="button" class="medal-card lv-tier-${lv} ${lv === 0 ? 'is-locked' : ''} ${isSprint ? 'is-sprint' : ''}" data-badge-id="${escapeHtml(b.id)}" data-tip-title="${escapeHtml(b.title)}" data-tip-badge="${escapeHtml(tipState)}" data-tip-desc="${escapeHtml(b.lore ? `${b.desc} — 「${b.lore}」` : b.desc)}" data-tip-color="${tipAccent}" data-tip-hint="点击检视 10 阶阶梯与破纪录实证">
+            const isJustUp = Array.isArray(state.newlyUpgradedBadges) && state.newlyUpgradedBadges.includes(b.id);
+            return `<button type="button" class="medal-card lv-tier-${lv} ${lv === 0 ? 'is-locked' : ''} ${isSprint ? 'is-sprint' : ''}${isJustUp ? ' is-upgraded' : ''}" data-badge-id="${escapeHtml(b.id)}" data-tip-title="${escapeHtml(b.title)}" data-tip-badge="${escapeHtml(tipState)}" data-tip-desc="${escapeHtml(b.lore ? `${b.desc} — 「${b.lore}」` : b.desc)}" data-tip-color="${tipAccent}" data-tip-hint="点击检视 10 阶阶梯与破纪录实证">
               <div class="medal-card-top">
                 <span class="medal-cat-pill" style="--cc:${catMeta.color}">${renderMedalCatArt(b.category, 13)}<span>${escapeHtml(b.categoryName || catMeta.label)}</span></span>
                 <span class="tier-pill lv-${lv}">${tierLabelHtml}</span>

@@ -17,6 +17,7 @@ pub struct CurveEvent {
     pub rec: i64,
     pub miss: bool,
     pub msw: bool,
+    pub act: String,
     pub note: String,
 }
 

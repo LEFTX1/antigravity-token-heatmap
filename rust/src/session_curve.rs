@@ -31,6 +31,9 @@ struct CurveFinders {
     model: memmem::Finder<'static>,
     created_at: memmem::Finder<'static>,
     step_index: memmem::Finder<'static>,
+    tool_calls: memmem::Finder<'static>,
+    thinking: memmem::Finder<'static>,
+    error: memmem::Finder<'static>,
 }
 
 fn curve_finders() -> &'static CurveFinders {
@@ -45,6 +48,9 @@ fn curve_finders() -> &'static CurveFinders {
         model: memmem::Finder::new(b"\"model\""),
         created_at: memmem::Finder::new(b"\"created_at\""),
         step_index: memmem::Finder::new(b"\"step_index\""),
+        tool_calls: memmem::Finder::new(b"\"tool_calls\""),
+        thinking: memmem::Finder::new(b"\"thinking\""),
+        error: memmem::Finder::new(b"\"error\""),
     })
 }
 
@@ -94,6 +100,134 @@ impl<'de> Deserialize<'de> for CurveOptI64 {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+struct CurveTruthy(bool);
+impl<'de> Deserialize<'de> for CurveTruthy {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CurveTruthy;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "truthy") }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveTruthy(false)) }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveTruthy(false)) }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> { Ok(CurveTruthy(v)) }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> { Ok(CurveTruthy(v != 0)) }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> { Ok(CurveTruthy(v != 0)) }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Self::Value, E> { Ok(CurveTruthy(v != 0.0)) }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> { Ok(CurveTruthy(!v.trim().is_empty())) }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+                let mut any = false;
+                while s.next_element::<IgnoredAny>()?.is_some() { any = true; }
+                Ok(CurveTruthy(any))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> {
+                let mut any = false;
+                while m.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() { any = true; }
+                Ok(CurveTruthy(any))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct CurveToolInnerName(Option<String>);
+impl<'de> Deserialize<'de> for CurveToolInnerName {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CurveToolInnerName;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "tool inner") }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut nm = None;
+                while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                    if k.as_ref() == "name" {
+                        nm = map.next_value::<CurveLenientStr<'de>>()?.0.map(|c| c.into_owned());
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(CurveToolInnerName(nm))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> { Ok(CurveToolInnerName(None)) }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> { while s.next_element::<IgnoredAny>()?.is_some() {} Ok(CurveToolInnerName(None)) }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct CurveToolItemName(Option<String>);
+impl<'de> Deserialize<'de> for CurveToolItemName {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CurveToolItemName;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "tool item") }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut nm: Option<String> = None;
+                let mut inner_nm: Option<String> = None;
+                while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                    match k.as_ref() {
+                        "name" => nm = map.next_value::<CurveLenientStr<'de>>()?.0.map(|c| c.into_owned()),
+                        "tool" => inner_nm = map.next_value::<CurveToolInnerName>()?.0,
+                        _ => { let _ = map.next_value::<IgnoredAny>()?; }
+                    }
+                }
+                let out = nm.filter(|s| !s.is_empty()).or_else(|| inner_nm.filter(|s| !s.is_empty()));
+                Ok(CurveToolItemName(out))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> { Ok(CurveToolItemName(None)) }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> { while s.next_element::<IgnoredAny>()?.is_some() {} Ok(CurveToolItemName(None)) }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct CurveToolNames(Vec<String>);
+impl<'de> Deserialize<'de> for CurveToolNames {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CurveToolNames;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result { write!(f, "tool_calls") }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut s: A) -> Result<Self::Value, A::Error> {
+                let mut v = Vec::new();
+                while let Some(item) = s.next_element::<CurveToolItemName>()? {
+                    if let Some(nm) = item.0 {
+                        if v.len() < 8 {
+                            v.push(nm);
+                        }
+                    }
+                }
+                Ok(CurveToolNames(v))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> { Ok(CurveToolNames(Vec::new())) }
+            fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<Self::Value, A::Error> { while m.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {} Ok(CurveToolNames(Vec::new())) }
+        }
+        d.deserialize_any(V)
+    }
+}
+
 #[derive(Default)]
 struct RawCurveLine<'a> {
     created_at: Option<Cow<'a, str>>,
@@ -101,10 +235,14 @@ struct RawCurveLine<'a> {
     model: Option<Cow<'a, str>>,
     typ: Option<Cow<'a, str>>,
     source: Option<Cow<'a, str>>,
+    status: Option<Cow<'a, str>>,
     content: Option<Cow<'a, str>>,
     input_tokens: i64,
     cache_read_tokens: i64,
     output_tokens: i64,
+    has_thinking: bool,
+    has_error: bool,
+    tool_names: Vec<String>,
 }
 
 impl<'de: 'a, 'a> Deserialize<'de> for RawCurveLine<'a> {
@@ -122,10 +260,14 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawCurveLine<'a> {
                         "model" => out.model = map.next_value::<CurveLenientStr<'de>>()?.0,
                         "type" => out.typ = map.next_value::<CurveLenientStr<'de>>()?.0,
                         "source" => out.source = map.next_value::<CurveLenientStr<'de>>()?.0,
+                        "status" => out.status = map.next_value::<CurveLenientStr<'de>>()?.0,
                         "content" => out.content = map.next_value::<CurveLenientStr<'de>>()?.0,
                         "input_tokens" => out.input_tokens = map.next_value::<CurveOptI64>()?.0.unwrap_or(0),
                         "cache_read_tokens" => out.cache_read_tokens = map.next_value::<CurveOptI64>()?.0.unwrap_or(0),
                         "output_tokens" => out.output_tokens = map.next_value::<CurveOptI64>()?.0.unwrap_or(0),
+                        "thinking" => out.has_thinking = map.next_value::<CurveTruthy>()?.0,
+                        "error" => out.has_error = map.next_value::<CurveTruthy>()?.0,
+                        "tool_calls" => out.tool_names = map.next_value::<CurveToolNames>()?.0,
                         _ => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
@@ -136,6 +278,106 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawCurveLine<'a> {
         }
         d.deserialize_map(V)
     }
+}
+
+fn classify_tool_activity(tool: &str) -> &'static str {
+    let t = tool.trim().to_ascii_lowercase();
+    if matches!(
+        t.as_str(),
+        "invoke_subagent" | "send_message" | "manage_subagents" | "swarm" | "run_workflow" | "define_subagent"
+    ) {
+        return "subagent";
+    }
+    if matches!(
+        t.as_str(),
+        "edit_file"
+            | "write_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+    ) {
+        return "code";
+    }
+    if matches!(
+        t.as_str(),
+        "search_web" | "read_url_content" | "webview_browser" | "search_marketplace" | "browser_navigate"
+    ) {
+        return "search";
+    }
+    if matches!(
+        t.as_str(),
+        "run_command" | "command_status" | "manage_task" | "schedule" | "call_mcp_tool"
+    ) {
+        return "terminal";
+    }
+    if matches!(
+        t.as_str(),
+        "read_file" | "view_file" | "view_file_outline" | "find_by_name" | "grep_search" | "list_dir"
+    ) {
+        return "read";
+    }
+    if t.contains("search") || t.contains("web") || t.contains("browser") {
+        return "search";
+    }
+    if t.contains("edit") || t.contains("write") || t.contains("replace") {
+        return "code";
+    }
+    if t.contains("read") || t.contains("view") || t.contains("list") || t.contains("find") || t.contains("grep") {
+        return "read";
+    }
+    if t.contains("subagent") || t.contains("agent") || t.contains("swarm") {
+        return "subagent";
+    }
+    "terminal"
+}
+
+fn classify_step_activity(
+    tool_names: &[String],
+    has_thinking: bool,
+    has_error: bool,
+    is_ckpt: bool,
+    in_t: i64,
+    out_t: i64,
+) -> (&'static str, String) {
+    if is_ckpt {
+        return ("compact", String::new());
+    }
+    if has_error {
+        return ("error", tool_names.first().cloned().unwrap_or_default());
+    }
+    if !tool_names.is_empty() {
+        // Prioritize visually dramatic actions if multiple tools are called in one step.
+        let mut best_act: &'static str = "terminal";
+        let mut best_rank: u8 = 0;
+        let mut best_tool = tool_names[0].clone();
+        for nm in tool_names {
+            let act = classify_tool_activity(nm);
+            let rank = match act {
+                "subagent" => 5,
+                "code" => 4,
+                "search" => 3,
+                "terminal" => 2,
+                "read" => 1,
+                _ => 1,
+            };
+            if rank > best_rank {
+                best_rank = rank;
+                best_act = act;
+                best_tool = nm.clone();
+            }
+        }
+        return (best_act, best_tool);
+    }
+    if in_t >= 25_000 {
+        return ("truck", String::new());
+    }
+    if has_thinking {
+        return ("think", String::new());
+    }
+    if out_t >= 400 {
+        return ("produce", String::new());
+    }
+    ("work", String::new())
 }
 
 const MAX_RAW_CACHE_FILES: usize = 512;
@@ -170,6 +412,14 @@ pub struct RawCurveFile {
     pub pending_ckpt: bool,
     pub pending_ckpt_ctx: i64,
     pub pending_prompt: String,
+    pub pending_act: String,
+    pub last_activity: String,
+    pub last_tool: String,
+    pub recent_acts: Vec<String>,
+    pub recent_error_streak: i64,
+    pub total_errors: i64,
+    pub recent_compacted: bool,
+    pub recent_heavy_input: bool,
     pub turns: HashMap<i64, CurveTurn>,
     pub events: Vec<CurveEvent>,
 }
@@ -205,9 +455,28 @@ impl RawCurveFile {
             pending_ckpt: false,
             pending_ckpt_ctx: 0,
             pending_prompt: String::new(),
+            pending_act: String::new(),
+            last_activity: String::new(),
+            last_tool: String::new(),
+            recent_acts: Vec::new(),
+            recent_error_streak: 0,
+            total_errors: 0,
+            recent_compacted: false,
+            recent_heavy_input: false,
             turns: HashMap::new(),
             events: Vec::new(),
         }
+    }
+
+    fn push_recent_act(&mut self, act: &str) {
+        if act.is_empty() {
+            return;
+        }
+        self.last_activity = act.to_string();
+        if self.recent_acts.len() >= 8 {
+            self.recent_acts.remove(0);
+        }
+        self.recent_acts.push(act.to_string());
     }
 }
 
@@ -318,6 +587,9 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                     && cf.model.find(slice).is_none()
                     && cf.created_at.find(slice).is_none()
                     && cf.step_index.find(slice).is_none()
+                    && cf.tool_calls.find(slice).is_none()
+                    && cf.thinking.find(slice).is_none()
+                    && cf.error.find(slice).is_none()
                 {
                     return;
                 }
@@ -359,7 +631,17 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                     entry.checkpoints += 1;
                     entry.pending_ckpt = true;
                     entry.pending_ckpt_ctx = entry.prev_ctx;
+                    entry.recent_compacted = true;
+                    entry.push_recent_act("compact");
                     return;
+                }
+
+                let line_err = d.has_error || d.status.as_deref() == Some("ERROR");
+                if line_err {
+                    entry.total_errors += 1;
+                    entry.recent_error_streak += 1;
+                } else if !d.tool_names.is_empty() || d.output_tokens > 0 {
+                    entry.recent_error_streak = 0;
                 }
 
                 if src == "USER_EXPLICIT" || typ == "USER_INPUT" {
@@ -401,6 +683,21 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                 let ca_t = d.cache_read_tokens;
                 let ou_t = d.output_tokens;
                 if in_t == 0 && ca_t == 0 && ou_t == 0 {
+                    if line_err || !d.tool_names.is_empty() || d.has_thinking {
+                        let (act_s, tool_s) = classify_step_activity(
+                            &d.tool_names,
+                            d.has_thinking,
+                            line_err,
+                            false,
+                            0,
+                            0,
+                        );
+                        if !tool_s.is_empty() {
+                            entry.last_tool = tool_s;
+                        }
+                        entry.pending_act = act_s.to_string();
+                        entry.push_recent_act(act_s);
+                    }
                     return;
                 }
 
@@ -497,6 +794,32 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                     String::new()
                 };
 
+                let (mut step_act, tool_s) = classify_step_activity(
+                    &d.tool_names,
+                    d.has_thinking,
+                    line_err,
+                    entry.pending_ckpt,
+                    in_t,
+                    ou_t,
+                );
+                let step_act_str = if step_act == "work" && !entry.pending_act.is_empty() {
+                    let s = entry.pending_act.clone();
+                    step_act = "";
+                    s
+                } else {
+                    step_act.to_string()
+                };
+                if !tool_s.is_empty() {
+                    entry.last_tool = tool_s;
+                }
+                entry.push_recent_act(&step_act_str);
+                entry.pending_act.clear();
+                entry.recent_compacted = entry.pending_ckpt
+                    || entry.events.last().is_some_and(|e| e.ckpt);
+                entry.recent_heavy_input = in_t >= 25_000
+                    || entry.events.last().is_some_and(|e| e.in_t >= 25_000);
+                let _ = step_act;
+
                 entry.events.push(CurveEvent {
                     s: step_idx,
                     t: ev_ts,
@@ -511,6 +834,7 @@ pub fn parse_raw_curve_file(fp: &Path) -> Option<RawCurveFile> {
                     rec: reclaimed,
                     miss: is_cache_miss,
                     msw: is_model_switch,
+                    act: step_act_str,
                     note,
                 });
                 entry.pending_ckpt = false;
@@ -710,6 +1034,7 @@ pub fn build_session_curve_with_roots(
         "rec": 0,
         "miss": false,
         "msw": false,
+        "act": "birth",
         "note": "对话诞生 · 初始线",
     })];
 
@@ -765,6 +1090,7 @@ pub fn build_session_curve_with_roots(
             "rec": ev.rec,
             "miss": ev.miss,
             "msw": ev.msw,
+            "act": ev.act,
             "note": ev.note,
         }));
     }
@@ -805,6 +1131,7 @@ pub fn build_session_curve_with_roots(
             "rec": 0,
             "miss": false,
             "msw": false,
+            "act": "subagent",
             "note": format!("子代理归集 ({} 步)", tail_sub.len()),
         }));
     }
@@ -865,6 +1192,7 @@ pub fn build_session_curve_with_roots(
             "rec": 0,
             "miss": false,
             "msw": false,
+            "act": raw_main.as_ref().map(|r| r.last_activity.as_str()).filter(|s| !s.is_empty()).unwrap_or("work"),
             "note": "实时推演中",
         }));
     }

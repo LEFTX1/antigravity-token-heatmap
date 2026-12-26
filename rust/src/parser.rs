@@ -311,6 +311,12 @@ pub struct ParsedTranscript {
     #[serde(default)]
     pub total_flow_sec: i64,
     #[serde(default)]
+    pub human_flow_sec: i64,
+    #[serde(default)]
+    pub cache_creation_tokens: i64,
+    #[serde(default)]
+    pub daily_ext_ops: AHashMap<String, [i64; 2]>,
+    #[serde(default)]
     pub max_single_out: i64,
     #[serde(default)]
     pub max_single_in: i64,
@@ -332,7 +338,7 @@ impl ParsedTranscript {
 // ---------- Ultra-Fast Zero-Dependency Binary Cache Codec ----------
 
 const BIN_MAGIC: &[u8; 4] = b"THB9";
-const BIN_VERSION: u32 = 3;
+const BIN_VERSION: u32 = 4;
 
 struct BinWriter(Vec<u8>);
 
@@ -510,6 +516,14 @@ impl BinWriter {
                     self.i64(h[3]);
                 }
             }
+        }
+        self.i64(p.human_flow_sec);
+        self.i64(p.cache_creation_tokens);
+        self.u32(p.daily_ext_ops.len() as u32);
+        for (dk, eo) in &p.daily_ext_ops {
+            self.str(dk);
+            self.i64(eo[0]);
+            self.i64(eo[1]);
         }
     }
 }
@@ -732,6 +746,18 @@ impl<'a> BinReader<'a> {
                 p.daily_hourly.insert(dk, hrs);
             }
         }
+        if bin_ver >= 4 {
+            p.human_flow_sec = self.i64()?;
+            p.cache_creation_tokens = self.i64()?;
+            let eon = self.u32()? as usize;
+            p.daily_ext_ops = AHashMap::with_capacity(eon);
+            for _ in 0..eon {
+                let dk = self.str()?;
+                let wr = self.i64()?;
+                let sc = self.i64()?;
+                p.daily_ext_ops.insert(dk, [wr, sc]);
+            }
+        }
         Some(p)
     }
 }
@@ -754,7 +780,7 @@ pub fn decode_cache_bin(bytes: &[u8]) -> Option<AHashMap<String, std::sync::Arc<
     }
     let mut r = BinReader { buf: bytes, pos: 4 };
     let bin_ver = r.u32()?;
-    if bin_ver != 1 && bin_ver != 2 && bin_ver != BIN_VERSION {
+    if bin_ver != 1 && bin_ver != 2 && bin_ver != 3 && bin_ver != BIN_VERSION {
         return None;
     }
     let count = r.u32()? as usize;
@@ -1373,6 +1399,7 @@ struct RawTranscriptLine<'a> {
     content: Option<Cow<'a, str>>,
     input_tokens: i64,
     cache_read_tokens: i64,
+    cache_creation_tokens: i64,
     output_tokens: i64,
     thinking_len: Option<i64>,
     error: ErrorHint,
@@ -1402,6 +1429,9 @@ impl<'de: 'a, 'a> Deserialize<'de> for RawTranscriptLine<'a> {
                         "cache_read_tokens" => {
                             out.cache_read_tokens = map.next_value::<LenientI64>()?.0
                         }
+                        "cache_creation_input_tokens" | "cache_creation_tokens" => {
+                            out.cache_creation_tokens = map.next_value::<LenientI64>()?.0
+                        }
                         "output_tokens" => out.output_tokens = map.next_value::<LenientI64>()?.0,
                         "thinking" => out.thinking_len = map.next_value::<ThinkingLen>()?.0,
                         "error" => out.error = map.next_value::<ErrorHint>()?,
@@ -1428,6 +1458,9 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
 
     let mut daily: BTreeMap<String, [i64; 4]> = BTreeMap::new();
     let mut daily_ops: BTreeMap<String, [i64; 2]> = BTreeMap::new();
+    let mut daily_ext_ops: AHashMap<String, [i64; 2]> = AHashMap::new();
+    let mut cache_creation_tokens = 0i64;
+    let mut user_epochs: Vec<f64> = Vec::with_capacity(32);
     let mut hourly = [0i64; 24];
     let mut hourly_fresh = [0i64; 24];
     let mut punchcard = [[0i64; 24]; 7];
@@ -1621,6 +1654,7 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
                 let u_ep = if !created_s.is_empty() {
                     let ft = parsed_dt.unwrap_or_else(|| parse_iso_fast_local(created_s, st_mtime));
                     parsed_dt = Some(ft);
+                    user_epochs.push(ft.epoch);
                     Some(ft.epoch)
                 } else {
                     None
@@ -1668,6 +1702,7 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
 
         let in_t = d.input_tokens;
         let ca_t = d.cache_read_tokens;
+        cache_creation_tokens += d.cache_creation_tokens;
         let ou_t = d.output_tokens;
         let has_tcs = !d.tool_calls.is_empty();
         let need_dt = has_tcs || d.thinking_len.is_some() || in_t != 0 || ca_t != 0 || ou_t != 0;
@@ -1733,6 +1768,15 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
                     *v += 1;
                 } else {
                     tools.insert(nm.to_string(), 1);
+                }
+                if !cached_day_str.is_empty() && (cutoff_day.is_empty() || cached_day_str.as_str() >= cutoff_day) {
+                    let is_wr = crate::constants::is_write_tool(nm);
+                    let is_sc = matches!(nm, "search_web" | "read_url_content" | "webview_browser" | "browser_click" | "browser_navigate");
+                    if is_wr || is_sc {
+                        let eo = daily_ext_ops.entry(cached_day_str.clone()).or_insert([0, 0]);
+                        if is_wr { eo[0] += 1; }
+                        if is_sc { eo[1] += 1; }
+                    }
                 }
                 if is_file_tool(nm) && tc.args.is_object {
                     let (fpath, ext, bn, is_scratch, folder_ctx) =
@@ -1960,6 +2004,24 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         }
     }
 
+    let mut human_flow_sec = 0.0f64;
+    if user_epochs.len() >= 2 {
+        user_epochs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut cur_hf = 0.0f64;
+        for i in 1..user_epochs.len() {
+            let gap = user_epochs[i] - user_epochs[i - 1];
+            // Cap realistic human round-trip flow at 15 min between user prompts (#69)
+            if (0.0..=900.0).contains(&gap) {
+                cur_hf += gap;
+                if cur_hf > human_flow_sec {
+                    human_flow_sec = cur_hf;
+                }
+            } else {
+                cur_hf = 0.0;
+            }
+        }
+    }
+
     let first_day = daily.keys().next().cloned().unwrap_or_default();
     let last_day = daily.keys().next_back().cloned().unwrap_or_default();
 
@@ -2033,6 +2095,9 @@ pub fn parse_transcript_typed(path: &Path, cutoff_day: &str) -> Option<ParsedTra
         max_ctx,
         longest_flow_sec: longest_flow_sec.round() as i64,
         total_flow_sec: total_flow_sec.round() as i64,
+        human_flow_sec: human_flow_sec.round() as i64,
+        cache_creation_tokens,
+        daily_ext_ops,
         max_single_out,
         max_single_in,
         conv_calls,
