@@ -1433,3 +1433,103 @@ fn test_new_models_places_sha256_and_offline_lock() {
     assert_eq!(w["error_code"], json!("OFFLINE_LOCKED"));
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn test_helium_and_orchestrator_canonicalization_and_curve_top_model() {
+    use crate::constants::{model_pricing_per_m, tool_label};
+    use crate::live_sessions::get_single_session_curve_with_roots;
+    use crate::metadata::canonical_model;
+
+    // Gemini Helium variants (including tiered-xhigh & minimal) collapse cleanly into gemini-helium
+    assert_eq!(
+        canonical_model("gemini-helium-high"),
+        ("gemini-helium".into(), "Gemini Helium".into(), Some("High".into()))
+    );
+    assert_eq!(
+        canonical_model("gemini-helium-xhigh"),
+        ("gemini-helium".into(), "Gemini Helium".into(), Some("XHigh".into()))
+    );
+    assert_eq!(
+        canonical_model("gemini-helium-minimal"),
+        ("gemini-helium".into(), "Gemini Helium".into(), Some("Minimal".into()))
+    );
+    assert_eq!(
+        canonical_model("gemini-helium-tiered-xhigh"),
+        ("gemini-helium".into(), "Gemini Helium".into(), Some("Tiered".into()))
+    );
+    assert_eq!(
+        canonical_model("gemini-4-helium-high"),
+        ("gemini-helium".into(), "Gemini Helium".into(), Some("High".into()))
+    );
+    assert_eq!(model_pricing_per_m("gemini-helium"), (1.25, 0.31, 10.0));
+
+    // Orchestrator aliases (Carbon, Helium, Neon) with whitespace/casing normalization
+    assert_eq!(
+        canonical_model("gemini-pro-orchestrator"),
+        ("orchestrator-carbon".into(), "Orchestrator (Carbon)".into(), None)
+    );
+    assert_eq!(
+        canonical_model("  GEMINI-PRO-ORCHESTRATOR-HELIUM  "),
+        ("orchestrator-helium".into(), "Orchestrator (Helium)".into(), None)
+    );
+    assert_eq!(
+        canonical_model("  Gemini-Pro-Orchestrator-Neon "),
+        ("orchestrator-neon".into(), "Orchestrator (Neon)".into(), None)
+    );
+    assert_eq!(model_pricing_per_m("orchestrator-helium"), (2.00, 0.25, 10.0));
+
+    // Swarm & recent tool labels
+    assert_eq!(tool_label("post_message"), "蜂群发帖");
+    assert_eq!(tool_label("read_board"), "读取留言板");
+    assert_eq!(tool_label("swarm_wait"), "蜂群候命");
+    assert_eq!(tool_label("ask_user_question"), "需求澄清");
+
+    // Aggregator merges gemini-helium-tiered-xhigh into gemini-helium and marks orchestrator-carbon as isOrchestrator
+    let tmp = make_temp_dir("helium_agg");
+    let app_root = tmp.join("antigravity");
+    let data_dir = tmp.join("plugin_data");
+    fs::create_dir_all(&data_dir).unwrap();
+    let cid = "77777777-7777-7777-7777-777777777777";
+    let now_dt = Utc::now();
+    write_jsonl(
+        &app_root.join("brain").join(cid).join(".system_generated/logs/transcript.jsonl"),
+        &[
+            json!({"type": "USER_INPUT", "source": "USER_EXPLICIT", "step_index": 0, "created_at": iso_at(now_dt, -90), "content": "测试 Helium 归并"}),
+            json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "model": "gemini-helium-tiered-xhigh", "step_index": 1, "created_at": iso_at(now_dt, -60), "input_tokens": 1000, "cache_read_tokens": 5000, "output_tokens": 400}),
+            json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "model": "gemini-helium-minimal", "step_index": 2, "created_at": iso_at(now_dt, -40), "input_tokens": 800, "cache_read_tokens": 5500, "output_tokens": 300}),
+            json!({"type": "PLANNER_RESPONSE", "source": "MODEL", "model": "gemini-pro-orchestrator", "step_index": 3, "created_at": iso_at(now_dt, -20), "input_tokens": 600, "cache_read_tokens": 6000, "output_tokens": 200}),
+        ],
+    );
+    let conn = Connection::open(app_root.join("conversation_summaries.db")).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, parent_conversation_id TEXT, workspace_uris TEXT, nesting_depth INTEGER)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO conversation_summaries VALUES (?1, ?2, ?3, ?4, ?5)",
+        (cid, "Helium 归并验证", "", r#"["file:///E:/temp"]"#, 0i64),
+    )
+    .unwrap();
+    drop(conn);
+
+    let roots = vec![app_root];
+    let payload = collect_heatmap_data_with_roots(&roots, Some(&data_dir), 0, false);
+    let models = payload["models"].as_array().unwrap();
+    assert!(
+        !models.iter().any(|m| m["model"] == json!("gemini-helium-tiered")),
+        "gemini-helium-tiered must not split off as a separate model"
+    );
+    let he = models.iter().find(|m| m["model"] == json!("gemini-helium")).unwrap();
+    assert_eq!(he["displayName"], json!("Gemini Helium"));
+    assert_eq!(he["calls"], json!(2));
+    let oc = models.iter().find(|m| m["model"] == json!("orchestrator-carbon")).unwrap();
+    assert_eq!(oc["isOrchestrator"], json!(true));
+
+    // get_single_session_curve_with_roots must derive actual topModel from curve points even when title exists
+    let curve = get_single_session_curve_with_roots(&roots, cid, true, None, None).unwrap();
+    assert_eq!(curve["title"], json!("Helium 归并验证"));
+    assert_eq!(curve["topModel"], json!("orchestrator-carbon"));
+
+    let _ = fs::remove_dir_all(&tmp);
+}

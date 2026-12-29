@@ -212,7 +212,7 @@ fn accumulate_conv_models(
                 fresh: 0,
                 total: 0,
                 efforts: HashMap::new(),
-                is_orchestrator: canon_id == "orchestrator-neon",
+                is_orchestrator: canon_id.starts_with("orchestrator-"),
             });
             m.calls += c;
             m.input += inp;

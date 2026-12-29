@@ -200,7 +200,8 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "window_days": {"type": "integer", "default": 0}
+                        "window_days": {"type": "integer", "default": 0},
+                        "compact": {"type": "boolean", "default": true}
                     }
                 },
                 "_meta": app_only,
@@ -232,7 +233,8 @@ fn tools_list(ctx: &ServerCtx) -> Value {
                         "selected_id": {"type": "string", "default": ""},
                         "query": {"type": "string", "default": ""},
                         "pin_running": {"type": "boolean", "default": true},
-                        "exclude_archived": {"type": "boolean", "default": false}
+                        "exclude_archived": {"type": "boolean", "default": false},
+                        "limit": {"type": "integer", "default": 16}
                     }
                 },
                 "_meta": app_only,
@@ -964,7 +966,7 @@ fn dispatch_request(ctx: &ServerCtx, msg: &Value) -> Option<Value> {
                     },
                     "serverInfo": {
                         "name": "token-heatmap",
-                        "version": if ctx.server_version.is_empty() { "3.5.1" } else { ctx.server_version.as_str() },
+                        "version": if ctx.server_version.is_empty() { env!("CARGO_PKG_VERSION") } else { ctx.server_version.as_str() },
                     }
                 }
             })

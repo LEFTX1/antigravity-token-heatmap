@@ -284,7 +284,15 @@ fn classify_tool_activity(tool: &str) -> &'static str {
     let t = tool.trim().to_ascii_lowercase();
     if matches!(
         t.as_str(),
-        "invoke_subagent" | "send_message" | "manage_subagents" | "swarm" | "run_workflow" | "define_subagent"
+        "invoke_subagent"
+            | "send_message"
+            | "manage_subagents"
+            | "swarm"
+            | "post_message"
+            | "read_board"
+            | "swarm_wait"
+            | "run_workflow"
+            | "define_subagent"
     ) {
         return "subagent";
     }

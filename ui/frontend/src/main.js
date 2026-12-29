@@ -113,7 +113,7 @@ import {
   bindHeatmapRovingTabindex,
 } from './utils/a11y.js';
 
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 const DEFAULT_REPO_URL = 'https://github.com/LEFTX1/antigravity-token-heatmap';
 const app = new App({ name: 'Token Heatmap', version: APP_VERSION }, {});
 const state = createInitialState();
@@ -144,7 +144,7 @@ function syncExtPrefsToRuntime() {
 
 function persistExtPrefs(patch = {}) {
   const payload = { ...patch };
-  app.callServerTool({ name: 'save_ui_prefs_ext', arguments: payload }).catch(() => {});
+  app.callServerTool({ name: 'save_ui_prefs', arguments: payload }).catch(() => {});
 }
 
 setStageHeightsListener((map) => {

@@ -33,10 +33,13 @@ const mainSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'main.j
 const modalSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'components', 'session_modal.js'), 'utf8');
 const obsSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'visual', 'observatory.js'), 'utf8');
 assert(mainSrc.includes('function fmtUpdErr('), 'main.js must define fmtUpdErr');
+assert(!mainSrc.includes("'save_ui_prefs_ext'") && !mainSrc.includes('"save_ui_prefs_ext"'), 'main.js must call save_ui_prefs (not nonexistent save_ui_prefs_ext)');
 assert(!mainSrc.includes("'sec-rhythm'"), 'main.js must not reference dead sec-rhythm');
 assert(!modalSrc.includes("'sec-rhythm'") && !modalSrc.includes("'sec-live'"), 'session_modal.js must not link to dead sections');
 assert(!obsSrc.includes('#sec-live'), 'observatory.js must not scroll to missing #sec-live');
 assert(fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'components', 'kpi_pulse.js'), 'utf8').includes('data-kpi-drill'), 'KPI drill-downs missing');
+const iconsSrc = fs.readFileSync(path.join(ROOT, 'ui', 'frontend', 'src', 'visual', 'icons.js'), 'utf8');
+assert(iconsSrc.includes("id.includes('helium')") && iconsSrc.includes("id.includes('carbon')"), 'icons.js must define brand specs for helium and carbon');
 
 // 3. Ensure all 63 Rust achievement IDs are covered in frontend medals / bundle
 const achSrc = fs.readFileSync(ACH_RS, 'utf8');

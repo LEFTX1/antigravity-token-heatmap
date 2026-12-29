@@ -2,6 +2,17 @@
 
 All notable changes to `antigravity-token-heatmap` are documented in this file.
 
+## [3.7.1] - 2026-12-29
+
+### Fixed
+- **Gemini Helium 与 Orchestrator 模型归并及思考档位补齐 (`constants.rs` / `metadata.rs` / `aggregator.rs` / `session_curve.rs`)**：
+  - 在 `EFFORT_SUFFIXES` 补充 `-tiered-xhigh`、`-tiered-minimal` 与 `-minimal`，彻底修复 `gemini-helium-tiered-xhigh` 被错误拆分为独立 `gemini-helium-tiered` 模型的问题（全量并入 `gemini-helium` / `Gemini Helium`）。
+  - 统一规范 `gemini-4-helium` → `gemini-helium`、`gemini-pro-orchestrator` → `orchestrator-carbon`、`gemini-pro-orchestrator-helium` → `orchestrator-helium` 别名，先去空白并转小写再匹配；修复 `is_orchestrator` 判定以涵盖全部 `orchestrator-*` 变体；补齐 `post_message` / `read_board` / `swarm_wait` / `ask_user_question` 蜂群与交互工具标签及曲线活动分类。
+- **修复扩展偏好设置无法落盘的静默故障 (`ui/frontend/src/main.js`)**：`persistExtPrefs()` 此前误调用不存在的 `save_ui_prefs_ext`，已修正为调用真实注册的 `save_ui_prefs` MCP 工具，恢复纯离线锁、热力图色阶、币种/单位、防录屏脱敏、画布高度与星标对话持久化。
+- **补齐 Helium / Carbon / Haiku 品牌徽标 (`ui/frontend/src/visual/icons.js`)**：为 `getModelBrandSpec()` 补充太阳金 `He`（Gemini Helium）、曜石灰 `C`（Gemini 4 Carbon）与 Claude `Haiku` 品牌规格，消除列表、Command-K、曲线 HUD 与海报中回退为通用 `Ex` 灰色芯片的问题。
+- **修复单场曲线 `topModel` 恒为默认值的缺陷 (`live_sessions.rs`)**：`get_single_session_curve_with_roots` 现优先从 `curve.points` 末步真实模型推导 `topModel`，不再在对话已有标题时恒定回退为 `orchestrator-neon`。
+- **MCP Schema 与版本元数据对齐 (`mcp_stdio.rs` / `export_center.js` / `SKILL.md` / `gemini-extension.json`)**：补全 `get_heatmap_data.compact` 与 `get_live_sessions.limit` 参数 Schema，`serverInfo.version` 兜底改为编译期 `CARGO_PKG_VERSION`，移除导出与体检弹窗中硬编码的 `v3.6.0` 并对齐 `63-tier` 文档描述。
+
 ## [3.7.0] - 2026-12-26
 
 ### Added & Changed

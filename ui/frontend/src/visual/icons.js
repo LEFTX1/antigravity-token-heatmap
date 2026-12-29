@@ -156,6 +156,12 @@ export function getModelBrandSpec(modelId = '') {
   if (id.includes('argon')) {
     return { key: 'ar', family: 'gemini', color: '#34d399', grad: ['#34d399', '#059669'], badge: 'Ar', pip: 'Ar' };
   }
+  if (id.includes('helium')) {
+    return { key: 'he', family: 'gemini', color: '#facc15', grad: ['#fef08a', '#ca8a04'], badge: 'He', pip: 'He' };
+  }
+  if (id.includes('carbon')) {
+    return { key: 'c', family: 'gemini', color: '#94a3b8', grad: ['#e2e8f0', '#475569'], badge: 'C', pip: 'C' };
+  }
   if (id.includes('flash-worker') || id.includes('worker')) {
     return { key: 'fw', family: 'gemini-worker', color: '#60a5fa', grad: ['#60a5fa', '#4f46e5'], badge: '⚡W', pip: 'W' };
   }
@@ -184,6 +190,10 @@ export function getModelBrandSpec(modelId = '') {
       badge: `S${ver}`,
       pip: `S${ver}`,
     };
+  }
+  if (id.includes('haiku')) {
+    const ver = parseVer(id, 'Ha');
+    return { key: 'haiku', family: 'claude', color: '#f59e0b', grad: ['#fcd34d', '#d97706'], badge: `H${ver}`, pip: `H${ver}` };
   }
   if (id.includes('claude')) {
     return { key: 'claude', family: 'claude', color: '#D97757', grad: ['#f08c69', '#c95c38'], badge: 'Cl', pip: '' };

@@ -33,7 +33,7 @@ export function buildMarkdownReport(data, state) {
       lines.push(`- ${p.name}: ${fmtNum(p.fresh)} (${p.pct}%) · ${p.writes} 写入`);
     }
   }
-  lines.push('', `_导出自 Antigravity Token Heatmap v3.6.0（纯本地零上传）_`);
+  lines.push('', `_导出自 Antigravity Token Heatmap v${data.server_version || '3.7.1'}（纯本地零上传）_`);
   return lines.join('\n');
 }
 
@@ -157,7 +157,7 @@ export function renderSettingsModal(data, state) {
         </div>
       </div>
       <div class="set-diag-box">
-        <div><strong>本地数据体检</strong> · 版本 v${escapeHtml(diag.version || '3.6.0')} · 时区 UTC${Number(diag.tzOffsetMin || 0) >= 0 ? '+' : ''}${Math.round(Number(diag.tzOffsetMin || 0) / 60)}</div>
+        <div><strong>本地数据体检</strong> · 版本 v${escapeHtml(diag.version || data.server_version || '3.7.1')} · 时区 UTC${Number(diag.tzOffsetMin || 0) >= 0 ? '+' : ''}${Math.round(Number(diag.tzOffsetMin || 0) / 60)}</div>
         <div class="set-diag-grid">
           <span>缓存体积：<b>${cacheMb} MB</b></span>
           <span>索引文件：<b>${diag.indexedFiles || 0}</b></span>

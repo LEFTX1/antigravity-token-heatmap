@@ -3,7 +3,7 @@ name: token-heatmap
 description: 打开并展示「Token 热力图与战绩墙」MCP App 面板。当用户想查看 GitHub 风格 Token 贡献热力图、连续打卡天数、单指令纯活跃自主续航、我的高频指令词与 Gemini 回复高频词及风格 DNA（爱加粗/画表/贴代码/道歉率）与自定义通配符频次、API 等效参考与缓存节省、上下文窗口健康、热点源码、全历史按需单场透视、导出 Markdown 战报或生成纪念海报时使用。（100% 本地只读解析 `~/.gemini/antigravity` 对话日志，零云端上传）
 ---
 
-# Token 热力图与战绩墙 (Antigravity Token Heatmap Cockpit v3.6)
+# Token 热力图与战绩墙 (Antigravity Token Heatmap Cockpit v3.7)
 
 调用 `open_token_heatmap` 打开可视化 Token 贡献热力图与 AI 工程研发战绩驾驶舱面板：
 - **纯本地零上传**：仅只读解析 `~/.gemini/antigravity` / `antigravity-ide` / `antigravity-cli` 中的本地 `transcript.jsonl` 与会话元数据，紧凑二进制缓存存于 `data/transcript_cache_v11.bin`；支持「纯离线锁」阻断全部外网请求。

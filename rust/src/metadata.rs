@@ -38,22 +38,44 @@ fn wrapper_tag_re() -> &'static Regex {
 }
 
 pub fn canonical_model(model_id: &str) -> (String, String, Option<String>) {
-    if model_id.is_empty()
-        || model_id == "unknown"
-        || model_id == "gemini-pro-orchestrator-neon"
-        || model_id == "orchestrator-neon"
-    {
-        return (
-            "orchestrator-neon".to_string(),
-            model_labels()
-                .get("orchestrator-neon")
-                .copied()
-                .unwrap_or("Orchestrator (Neon)")
-                .to_string(),
-            None,
-        );
-    }
     let low_id = model_id.trim().to_ascii_lowercase();
+    let labels = model_labels();
+    match low_id.as_str() {
+        "" | "unknown" | "gemini-pro-orchestrator-neon" | "orchestrator-neon" => {
+            return (
+                "orchestrator-neon".to_string(),
+                labels
+                    .get("orchestrator-neon")
+                    .copied()
+                    .unwrap_or("Orchestrator (Neon)")
+                    .to_string(),
+                None,
+            );
+        }
+        "gemini-pro-orchestrator" | "gemini-pro-orchestrator-carbon" | "orchestrator-carbon" => {
+            return (
+                "orchestrator-carbon".to_string(),
+                labels
+                    .get("orchestrator-carbon")
+                    .copied()
+                    .unwrap_or("Orchestrator (Carbon)")
+                    .to_string(),
+                None,
+            );
+        }
+        "gemini-pro-orchestrator-helium" | "orchestrator-helium" => {
+            return (
+                "orchestrator-helium".to_string(),
+                labels
+                    .get("orchestrator-helium")
+                    .copied()
+                    .unwrap_or("Orchestrator (Helium)")
+                    .to_string(),
+                None,
+            );
+        }
+        _ => {}
+    }
     let mut effort: Option<String> = None;
     let mut base_id = low_id.clone();
     for (suf, lbl) in EFFORT_SUFFIXES {
@@ -63,7 +85,9 @@ pub fn canonical_model(model_id: &str) -> (String, String, Option<String>) {
             break;
         }
     }
-    let labels = model_labels();
+    if base_id == "gemini-4-helium" {
+        base_id = "gemini-helium".to_string();
+    }
     let label = if let Some(l) = labels.get(base_id.as_str()).or_else(|| labels.get(low_id.as_str())) {
         (*l).to_string()
     } else if let Some(rest) = base_id.strip_prefix("model_placeholder_") {

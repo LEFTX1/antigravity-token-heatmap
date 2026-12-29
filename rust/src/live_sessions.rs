@@ -1362,11 +1362,26 @@ pub fn get_single_session_curve_with_roots(
         .and_then(|r| r.get("hasBgTask"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let top_model = raw_main
-        .as_ref()
-        .map(|r| r.last_model.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("orchestrator-neon");
+    let curve_last_model = curve
+        .get("points")
+        .and_then(|v| v.as_array())
+        .and_then(|pts| {
+            pts.iter().rev().find_map(|p| {
+                p.get("m")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+            })
+        })
+        .map(String::from);
+    let top_model = curve_last_model
+        .or_else(|| {
+            raw_main
+                .as_ref()
+                .map(|r| r.last_model.as_str())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| "orchestrator-neon".to_string());
 
     if let Some(obj) = curve.as_object_mut() {
         obj.insert("title".into(), json!(title));
